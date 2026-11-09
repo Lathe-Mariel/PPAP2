@@ -1,0 +1,322 @@
+package com.ppap2.adapter;
+
+import java.io.IOException;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.apache.pdfbox.cos.COSArray;
+import org.apache.pdfbox.cos.COSBase;
+import org.apache.pdfbox.cos.COSDictionary;
+import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.cos.COSNumber;
+import org.apache.pdfbox.pdmodel.PDResources;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.graphics.color.PDColor;
+import org.apache.pdfbox.pdmodel.graphics.PDXObject;
+import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationInk;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLine;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationMarkup;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationTextMarkup;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDBorderStyleDictionary;
+
+import com.ppap2.model.ArrowStyle;
+import com.ppap2.model.CommentAnnotation;
+import com.ppap2.model.CommentStatus;
+import com.ppap2.model.HighlightAnnotation;
+import com.ppap2.model.ImageAnnotation;
+import com.ppap2.model.InkAnnotation;
+import com.ppap2.model.InkPoint;
+import com.ppap2.model.InkStroke;
+import com.ppap2.model.LineAnnotation;
+import com.ppap2.model.PdfAnnotationObject;
+import com.ppap2.model.PdfDocument;
+import com.ppap2.model.PdfPage;
+import com.ppap2.model.SquareAnnotation;
+import com.ppap2.model.CircleAnnotation;
+import com.ppap2.model.TextMemoAnnotation;
+import com.ppap2.model.UnsupportedAnnotation;
+
+import javafx.embed.swing.SwingFXUtils;
+import javafx.geometry.Point2D;
+import javafx.geometry.Rectangle2D;
+import javafx.scene.image.Image;
+import javafx.scene.paint.Color;
+
+/**
+ * PDF内の annotation をメモリモデルへ読み込む。
+ *
+ * <p>対応7種（Text/FreeText/Highlight/Ink/Line/Square/Circle）はモデル化し、
+ * Popup は温存リストへ、その他は {@link UnsupportedAnnotation}（表示のみ）として
+ * モデル化する。未編集の annotation は保存時に元の PDAnnotation が温存される。</p>
+ */
+public final class PdfAnnotationReader {
+
+    /** コメント状態・メモ属性・手書き不透明度の保存に使うカスタムキー。 */
+    static final COSName KEY_STATUS = COSName.getPDFName("PPAP2Status");
+    static final COSName KEY_FONT = COSName.getPDFName("PPAP2Font");
+    static final COSName KEY_ROT = COSName.getPDFName("PPAP2Rot");
+    static final COSName KEY_OPACITY = COSName.getPDFName("PPAP2Opacity");
+
+    /** 文書内の全ページの annotation をモデル化する。 */
+    public void read(PdfDocument doc) throws IOException {
+        for (PdfPage page : doc.getPages()) {
+            readPage(page);
+        }
+    }
+
+    /** 指定ページのみ annotation をモデル化する（PDF結合・他PDF挿入で追加されたページ用）。 */
+    public void readPages(List<PdfPage> pages) throws IOException {
+        for (PdfPage page : pages) {
+            readPage(page);
+        }
+    }
+
+    private void readPage(PdfPage page) throws IOException {
+        for (PDAnnotation annotation : page.getPdPage().getAnnotations()) {
+            PdfAnnotationObject model = map(annotation);
+            if (model == null) {
+                // モデル化対象外（Popup等）は温存リストへ
+                page.getPreservedAnnotations().add(annotation);
+            } else {
+                page.getAnnotations().add(model);
+            }
+        }
+    }
+
+    private PdfAnnotationObject map(PDAnnotation a) throws IOException {
+        String subtype = a.getSubtype();
+        if (subtype == null) {
+            return new UnsupportedAnnotation(a, "Unknown", toBounds(a.getRectangle()),
+                    colorOf(a, Color.GRAY));
+        }
+        return switch (subtype) {
+            case "Text" -> readComment(a);
+            case "FreeText" -> readTextMemo(a);
+            case "Highlight" -> readHighlight(a);
+            case "Ink" -> readInk(a);
+            case "Line" -> readLine(a);
+            case "Square" -> readSquare(a);
+            case "Circle" -> readCircle(a);
+            case "Popup" -> null;
+            case "Stamp" -> readStamp(a);
+            default -> new UnsupportedAnnotation(a, subtype, toBounds(a.getRectangle()),
+                    colorOf(a, Color.GRAY));
+        };
+    }
+
+    // ----------------------------------------------------------------- Text
+
+    private CommentAnnotation readComment(PDAnnotation a) {
+        PDAnnotationMarkup markup = (PDAnnotationMarkup) a;
+        LocalDateTime createdAt = markup.getCreationDate() == null
+                ? LocalDateTime.now()
+                : CommentAnnotation.fromCalendar(markup.getCreationDate());
+        String status = a.getCOSObject().getString(KEY_STATUS);
+        return new CommentAnnotation(a, toBounds(a.getRectangle()),
+                colorOf(a, CommentAnnotation.DEFAULT_COLOR),
+                orEmpty(a.getContents()),
+                orEmpty(markup.getTitlePopup()),
+                createdAt,
+                "resolved".equals(status) ? CommentStatus.RESOLVED : CommentStatus.OPEN);
+    }
+
+    // -------------------------------------------------------------- FreeText
+
+    private TextMemoAnnotation readTextMemo(PDAnnotation a) {
+        String family = a.getCOSObject().getString(KEY_FONT);
+        if (!TextMemoAnnotation.FONT_MINCHO.equals(family)) {
+            family = TextMemoAnnotation.FONT_GOTHIC;
+        }
+        int rotation = a.getCOSObject().getInt(KEY_ROT, 0);
+        return new TextMemoAnnotation(a, toBounds(a.getRectangle()),
+                colorOf(a, TextMemoAnnotation.DEFAULT_COLOR),
+                orEmpty(a.getContents()),
+                family,
+                fontSizeFromDa(a),
+                rotation);
+    }
+
+    /** DA文字列 "/F1 12 Tf 1 0 0 rg" からフォントサイズを取り出す。 */
+    private static float fontSizeFromDa(PDAnnotation a) {
+        String da = a.getCOSObject().getString(COSName.DA);
+        if (da != null) {
+            String[] tokens = da.split("\\s+");
+            for (int i = 0; i < tokens.length - 1; i++) {
+                if ("Tf".equals(tokens[i + 1])) {
+                    try {
+                        return Float.parseFloat(tokens[i]);
+                    } catch (NumberFormatException ignore) {
+                        return 12f;
+                    }
+                }
+            }
+        }
+        return 12f;
+    }
+
+    // -------------------------------------------------------------- Highlight
+
+    private HighlightAnnotation readHighlight(PDAnnotation a) {
+        PDAnnotationTextMarkup markup = (PDAnnotationTextMarkup) a;
+        List<Rectangle2D> quads = new ArrayList<>();
+        float[] quadPoints = markup.getQuadPoints();
+        if (quadPoints != null) {
+            for (int i = 0; i + 7 < quadPoints.length; i += 8) {
+                // 仕様19通り: [xUL yUL xUR yUR xLL yLL xLR yLR]
+                double minX = Math.min(Math.min(quadPoints[i], quadPoints[i + 4]),
+                        Math.min(quadPoints[i + 2], quadPoints[i + 6]));
+                double maxX = Math.max(Math.max(quadPoints[i], quadPoints[i + 4]),
+                        Math.max(quadPoints[i + 2], quadPoints[i + 6]));
+                double minY = Math.min(Math.min(quadPoints[i + 1], quadPoints[i + 5]),
+                        Math.min(quadPoints[i + 3], quadPoints[i + 7]));
+                double maxY = Math.max(Math.max(quadPoints[i + 1], quadPoints[i + 5]),
+                        Math.max(quadPoints[i + 3], quadPoints[i + 7]));
+                quads.add(new Rectangle2D(minX, minY, maxX - minX, maxY - minY));
+            }
+        }
+        // 他ツール製で色が取得できない場合は赤（仕様14）。元のまま温存するためdirtyにしない
+        return new HighlightAnnotation(a, colorOf(a, HighlightAnnotation.OTHER_TOOL_COLOR),
+                quads);
+    }
+
+    // -------------------------------------------------------------------- Ink
+
+    private InkAnnotation readInk(PDAnnotation a) {
+        PDAnnotationInk ink = (PDAnnotationInk) a;
+        List<InkStroke> strokes = new ArrayList<>();
+        float[][] inkList = ink.getInkList();
+        if (inkList != null) {
+            for (float[] raw : inkList) {
+                InkStroke stroke = new InkStroke();
+                for (int i = 0; i + 1 < raw.length; i += 2) {
+                    stroke.addPoint(new InkPoint(raw[i], raw[i + 1], 0.5));
+                }
+                strokes.add(stroke);
+            }
+        }
+        float width = borderWidthOf(a);
+        float opacity = a.getCOSObject().getFloat(KEY_OPACITY, 1f);
+        return new InkAnnotation(a, colorOf(a, Color.RED), width, opacity, strokes);
+    }
+
+    // ------------------------------------------------------------------- Line
+
+    private LineAnnotation readLine(PDAnnotation a) {
+        PDAnnotationLine line = (PDAnnotationLine) a;
+        float[] pts = line.getLine();
+        Point2D start = pts != null && pts.length >= 4
+                ? new Point2D(pts[0], pts[1]) : new Point2D(0, 0);
+        Point2D end = pts != null && pts.length >= 4
+                ? new Point2D(pts[2], pts[3]) : new Point2D(0, 0);
+        return new LineAnnotation(a, start, end, colorOf(a, Color.RED), borderWidthOf(a),
+                ArrowStyle.fromLineEndings(line.getStartPointEndingStyle(),
+                        line.getEndPointEndingStyle()));
+    }
+
+    // ---------------------------------------------------------- Square/Circle
+
+    private SquareAnnotation readSquare(PDAnnotation a) {
+        return new SquareAnnotation(a, toBounds(a.getRectangle()),
+                colorOf(a, Color.RED), borderWidthOf(a));
+    }
+
+    private CircleAnnotation readCircle(PDAnnotation a) {
+        return new CircleAnnotation(a, toBounds(a.getRectangle()),
+                colorOf(a, Color.RED), borderWidthOf(a));
+    }
+
+    // ----------------------------------------------------------------- Stamp
+
+    /**
+     * Stamp（仕様22）。/NM が自アプリマーカーなら画像注釈として編集可。
+     * 他ツール製は未対応扱い（仕様9: 温存・表示のみ）。
+     * 画像が取り出せない場合は null（温存リストへ）。
+     */
+    private PdfAnnotationObject readStamp(PDAnnotation a) throws IOException {
+        String nm = a.getCOSObject().getString(COSName.NM);
+        if (nm == null || !nm.startsWith(ImageAnnotation.NM_PREFIX)) {
+            return new UnsupportedAnnotation(a, "Stamp", toBounds(a.getRectangle()),
+                    colorOf(a, Color.GRAY));
+        }
+        PDAppearanceDictionary appearance = a.getAppearance();
+        if (appearance == null) {
+            return null;
+        }
+        var normalEntry = appearance.getNormalAppearance();
+        if (normalEntry == null || !normalEntry.isStream()) {
+            return null;
+        }
+        PDAppearanceStream normal = normalEntry.getAppearanceStream();
+        if (normal == null) {
+            return null;
+        }
+        PDResources resources = normal.getResources();
+        if (resources != null) {
+            for (COSName name : resources.getXObjectNames()) {
+                PDXObject xobject = resources.getXObject(name);
+                if (xobject instanceof PDImageXObject image) {
+                    String suffix = image.getSuffix();
+                    String format = "jpg".equalsIgnoreCase(suffix) ? "jpeg" : "png";
+                    Image fxImage = SwingFXUtils.toFXImage(image.getImage(), null);
+                    int rotation = a.getCOSObject().getInt(KEY_ROT, 0);
+                    return new ImageAnnotation(a, toBounds(a.getRectangle()),
+                            fxImage, format, rotation);
+                }
+            }
+        }
+        return null;
+    }
+
+    // ----------------------------------------------------------------- common
+
+    private static float borderWidthOf(PDAnnotation a) {
+        // /BS 辞書の W、無ければ /Border 配列 [w h d] の先頭要素を線幅として扱う
+        COSBase bsBase = a.getCOSObject().getDictionaryObject(COSName.BS);
+        if (bsBase instanceof COSDictionary bs) {
+            float width = new PDBorderStyleDictionary(bs).getWidth();
+            if (width > 0) {
+                return width;
+            }
+        }
+        COSArray border = a.getBorder();
+        if (border != null && border.getObject(0) instanceof COSNumber w && w.floatValue() > 0) {
+            return w.floatValue();
+        }
+        return 2f;
+    }
+
+    private static Rectangle2D toBounds(PDRectangle rect) {
+        if (rect == null) {
+            return new Rectangle2D(0, 0, 10, 10);
+        }
+        return new Rectangle2D(rect.getLowerLeftX(), rect.getLowerLeftY(),
+                rect.getWidth(), rect.getHeight());
+    }
+
+    /** /C 色をJavaFX Colorへ。無い場合は代替色（その場合dirtyにはならない）。 */
+    private static Color colorOf(PDAnnotation a, Color fallback) {
+        PDColor color = a.getColor();
+        if (color == null || color.getComponents() == null
+                || color.getComponents().length < 3) {
+            return fallback;
+        }
+        float[] c = color.getComponents();
+        return Color.rgb(
+                (int) Math.round(clamp01(c[0]) * 255),
+                (int) Math.round(clamp01(c[1]) * 255),
+                (int) Math.round(clamp01(c[2]) * 255));
+    }
+
+    private static double clamp01(double v) {
+        return Math.max(0, Math.min(1, v));
+    }
+
+    private static String orEmpty(String s) {
+        return s == null ? "" : s;
+    }
+}

@@ -1,0 +1,544 @@
+/* PPAP2 application stylesheet */
+
+.main-view {
+    -fx-background-color: #3c3f41;
+}
+
+/* ------------------------------------------------ status bar */
+
+.status-bar {
+    -fx-background-color: #2b2b2b;
+    -fx-padding: 4 10 4 10;
+    -fx-spacing: 10;
+}
+
+.status-bar > .label {
+    -fx-text-fill: #bbbbbb;
+    -fx-font-size: 12px;
+}
+
+.status-text-info {
+    -fx-text-fill: #e8a44c;
+    -fx-font-size: 12px;
+}
+
+.status-page {
+    -fx-alignment: center-right;
+}
+
+/* ------------------------------------------------ toolbar */
+
+.toolbar {
+    -fx-background-color: #46494c;
+    -fx-padding: 5 10 5 10;
+    -fx-alignment: center-left;
+}
+
+.toolbar > .button,
+.toolbar > .combo-box,
+.toolbar > .text-field {
+    -fx-background-color: #515457;
+    -fx-text-fill: #dddddd;
+    -fx-border-color: #5c5f62;
+    -fx-border-radius: 3;
+    -fx-background-radius: 3;
+}
+
+.toolbar > .button:hover {
+    -fx-background-color: #5d6063;
+}
+
+.toolbar > .label {
+    -fx-text-fill: #cccccc;
+    -fx-font-size: 13px;
+}
+
+.toolbar-separator {
+    -fx-background-color: #5c5f62;
+    -fx-margin: 0 4 0 4;
+}
+
+.page-field {
+    -fx-alignment: center;
+}
+
+/* ------------------------------------------------ pdf viewer */
+
+.pdf-scroll,
+.pdf-scroll > .viewport {
+    -fx-background-color: #56595c;
+}
+
+.pdf-content-holder {
+    -fx-padding: 0;
+}
+
+.page-node {
+    -fx-background-color: #8a8d90;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.55), 10, 0.2, 0, 2);
+}
+
+.page-slot {
+    -fx-background-color: transparent;
+}
+
+.empty-label {
+    -fx-text-fill: #9a9da0;
+    -fx-font-size: 16px;
+}
+
+/* ------------------------------------------------ split view */
+
+.viewer-center {
+    -fx-padding: 0;
+}
+
+.split-control-bar {
+    -fx-background-color: #3f4245;
+    -fx-padding: 4 10 4 10;
+    -fx-alignment: center-left;
+}
+
+.split-control-bar > .label {
+    -fx-text-fill: #cccccc;
+}
+
+.split-control-bar > .button,
+.split-control-bar > .combo-box {
+    -fx-background-color: #515457;
+    -fx-text-fill: #dddddd;
+    -fx-border-color: #5c5f62;
+    -fx-border-radius: 3;
+    -fx-background-radius: 3;
+}
+
+.pdf-split > .split-pane-divider {
+    -fx-background-color: #2b2b2b;
+    -fx-padding: 2;
+}
+
+/* ------------------------------------------------ thumbnails */
+
+.thumbnail-panel {
+    -fx-background-color: #46494c;
+    -fx-padding: 6;
+    -fx-min-width: 150;
+    -fx-pref-width: 160;
+}
+
+.panel-header {
+    -fx-text-fill: #dddddd;
+    -fx-font-weight: bold;
+    -fx-padding: 2 0 6 0;
+}
+
+.thumbnail-list,
+.thumbnail-list > .virtual-flow > .clipped-container {
+    -fx-background-color: #46494c;
+}
+
+.thumbnail-list {
+    -fx-background-color: #3c3f41;
+    -fx-border-color: #5c5f62;
+    -fx-border-radius: 3;
+}
+
+.thumbnail-box {
+    -fx-alignment: center;
+    -fx-padding: 4;
+}
+
+.thumbnail-cell:filled:selected .thumbnail-box {
+    -fx-background-color: #365880;
+    -fx-background-radius: 4;
+}
+
+.thumbnail-cell:filled .thumbnail-box:hover {
+    -fx-background-color: #4a5a6a;
+    -fx-background-radius: 4;
+}
+
+.thumbnail-image-holder {
+    -fx-background-color: #6a6d70;
+    -fx-border-color: #777a7d;
+    -fx-border-radius: 2;
+}
+
+.thumbnail-page-label {
+    -fx-text-fill: #cccccc;
+    -fx-font-size: 11px;
+}
+
+/* ------------------------------------------------ tool panel */
+
+.tool-panel {
+    -fx-background-color: #46494c;
+    -fx-padding: 8 6 8 6;
+    -fx-spacing: 4;
+}
+
+.tool-panel .panel-label {
+    -fx-text-fill: #cccccc;
+    -fx-font-size: 12px;
+    -fx-padding: 4 0 0 0;
+}
+
+.tool-button,
+.font-toggle {
+    -fx-background-color: #515457;
+    -fx-text-fill: #dddddd;
+    -fx-border-color: #5c5f62;
+    -fx-border-radius: 3;
+    -fx-background-radius: 3;
+    -fx-padding: 3 8 3 8;
+}
+
+.tool-button:selected,
+.font-toggle:selected {
+    -fx-background-color: #365880;
+    -fx-border-color: #6a8ab0;
+}
+
+.tool-author-field {
+    -fx-background-color: #515457;
+    -fx-text-fill: #dddddd;
+    -fx-border-color: #5c5f62;
+    -fx-border-radius: 3;
+    -fx-padding: 2 4 2 4;
+}
+
+.color-swatch {
+    -fx-min-width: 22;
+    -fx-min-height: 20;
+    -fx-border-color: #777a7d;
+    -fx-border-radius: 3;
+    -fx-padding: 0;
+}
+
+.color-swatch:selected {
+    -fx-border-color: white;
+    -fx-border-width: 2;
+}
+
+.swatch-box,
+.tool-panel .hbox {
+    -fx-alignment: center-left;
+}
+
+.tool-separator {
+    -fx-background-color: transparent;
+}
+
+/* ------------------------------------------------ annotations */
+
+.annotation-selection {
+    -fx-fill: transparent;
+    -fx-stroke: #4a90d9;
+    -fx-stroke-width: 1.5;
+    -fx-stroke-dash-array: 4 3;
+    -fx-arc-width: 4;
+    -fx-arc-height: 4;
+}
+
+.comment-icon {
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.55), 4, 0.2, 0, 1);
+}
+
+.comment-icon-emoji {
+    -fx-font-size: 13px;
+    -fx-text-fill: #333333;
+}
+
+.memo-text {
+    -fx-font-smoothing-type: gray;
+}
+
+.memo-editor {
+    -fx-background-color: rgba(255, 255, 255, 0.96);
+    -fx-text-fill: #222222;
+    -fx-border-color: #4a90d9;
+    -fx-border-width: 1.5;
+    -fx-border-radius: 2;
+}
+
+.create-preview {
+    -fx-stroke: #4a90d9;
+    -fx-stroke-width: 1;
+    -fx-stroke-dash-array: 4 3;
+}
+
+.create-preview-memo {
+    -fx-fill: rgba(74, 144, 217, 0.13);
+}
+
+.create-preview-highlight {
+    -fx-fill: rgba(255, 224, 102, 0.35);
+    -fx-stroke: #e8b931;
+}
+
+.create-preview-shape {
+    -fx-fill: rgba(74, 144, 217, 0.08);
+}
+
+.create-preview-line {
+    -fx-stroke-dash-array: 6 4;
+    -fx-stroke-line-cap: round;
+}
+
+.pen-preview {
+    -fx-fill: null;
+    -fx-stroke-line-cap: round;
+    -fx-stroke-line-join: round;
+}
+
+.tool-width-box {
+    -fx-font-size: 12px;
+}
+
+.unsupported-annotation-frame {
+    -fx-stroke: #c07030;
+    -fx-stroke-width: 1;
+    -fx-stroke-dash-array: 5 3;
+    -fx-fill: rgba(192, 112, 48, 0.08);
+}
+
+.unsupported-annotation-label {
+    -fx-text-fill: #ffd9a8;
+    -fx-font-size: 10px;
+    -fx-background-color: rgba(60, 63, 65, 0.7);
+    -fx-padding: 0 2 0 2;
+}
+
+/* ------------------------------------------------ comment list */
+
+.comment-list-panel {
+    -fx-background-color: #46494c;
+    -fx-padding: 6;
+    -fx-pref-width: 250;
+}
+
+.panel-title {
+    -fx-text-fill: #dddddd;
+    -fx-font-weight: bold;
+    -fx-padding: 2 0 6 0;
+}
+
+.comment-list {
+    -fx-background-color: #3c3f41;
+    -fx-border-color: #5c5f62;
+    -fx-border-radius: 3;
+}
+
+.comment-cell {
+    -fx-padding: 2;
+}
+
+.comment-cell-meta {
+    -fx-text-fill: #9fd0ff;
+    -fx-font-size: 11px;
+}
+
+.comment-cell-text {
+    -fx-text-fill: #dddddd;
+    -fx-font-size: 12px;
+}
+
+/* ------------------------------------------------ correction panel + text select */
+
+.right-side-panel {
+    -fx-background-color: #46494c;
+}
+
+.correction-panel {
+    -fx-background-color: #46494c;
+    -fx-padding: 6;
+    -fx-pref-width: 250;
+}
+
+.correction-list {
+    -fx-background-color: #3c3f41;
+    -fx-border-color: #5c5f62;
+    -fx-border-radius: 3;
+}
+
+.correction-cell {
+    -fx-padding: 2;
+}
+
+.correction-cell-meta {
+    -fx-text-fill: #ffb0a0;
+    -fx-font-size: 11px;
+}
+
+.correction-cell-text {
+    -fx-text-fill: #dddddd;
+    -fx-font-size: 12px;
+}
+
+.panel-hint {
+    -fx-text-fill: #999999;
+    -fx-font-size: 10px;
+    -fx-padding: 4 0 0 0;
+}
+
+.text-selection-rect {
+    -fx-fill: rgba(70, 130, 240, 0.25);
+    -fx-stroke: rgba(70, 130, 240, 0.55);
+    -fx-stroke-width: 0.5;
+}
+
+/* ------------------------------------------------ comment popup */
+
+.comment-popup {
+    -fx-background-color: #fafafa;
+    -fx-border-color: #8a8a8a;
+    -fx-border-radius: 4;
+    -fx-padding: 8;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.45), 10, 0.2, 0, 2);
+}
+
+.comment-popup .label {
+    -fx-text-fill: #333333;
+    -fx-font-size: 12px;
+}
+
+.comment-popup-author {
+    -fx-font-weight: bold;
+}
+
+.comment-popup-date {
+    -fx-text-fill: #777777;
+}
+
+.comment-popup-body {
+    -fx-text-fill: #222222;
+    -fx-background-color: white;
+    -fx-border-color: #bbbbbb;
+    -fx-border-radius: 2;
+    -fx-padding: 3;
+}
+
+.comment-popup-status {
+    -fx-text-fill: #333333;
+}
+
+.comment-popup-status:selected {
+    -fx-background-color: #4a90d9;
+    -fx-text-fill: white;
+}
+
+.comment-popup-button {
+    -fx-background-color: #e7e7e7;
+    -fx-text-fill: #333333;
+    -fx-border-color: #bbbbbb;
+    -fx-border-radius: 3;
+}
+
+.comment-popup-button:hover {
+    -fx-background-color: #dcdcdc;
+}
+
+/* ------------------------------------------------ search + linter panel */
+
+.search-panel {
+    -fx-background-color: #46494c;
+    -fx-padding: 6;
+    -fx-pref-width: 250;
+}
+
+.search-section {
+    -fx-spacing: 2;
+}
+
+.panel-section-header {
+    -fx-text-fill: #dddddd;
+    -fx-font-weight: bold;
+    -fx-padding: 2 0 2 0;
+}
+
+.search-field,
+.linter-field {
+    -fx-background-color: #3c3f41;
+    -fx-text-fill: #dddddd;
+    -fx-border-color: #5c5f62;
+    -fx-border-radius: 3;
+    -fx-padding: 2 4 2 4;
+}
+
+.search-button,
+.search-nav,
+.linter-button,
+.linter-run-button {
+    -fx-background-color: #515457;
+    -fx-text-fill: #dddddd;
+    -fx-border-color: #5c5f62;
+    -fx-border-radius: 3;
+    -fx-background-radius: 3;
+    -fx-padding: 2 8 2 8;
+}
+
+.search-button:hover,
+.search-nav:hover,
+.linter-button:hover,
+.linter-run-button:hover {
+    -fx-background-color: #5d6063;
+}
+
+.search-result-label,
+.linter-count-label {
+    -fx-text-fill: #9fd0ff;
+    -fx-font-size: 12px;
+}
+
+.search-option {
+    -fx-text-fill: #cccccc;
+    -fx-font-size: 12px;
+}
+
+.linter-word-list {
+    -fx-background-color: #3c3f41;
+    -fx-border-color: #5c5f62;
+    -fx-border-radius: 3;
+}
+
+.linter-word-cell {
+    -fx-padding: 2;
+}
+
+.linter-word-label {
+    -fx-text-fill: #dddddd;
+    -fx-font-size: 12px;
+}
+
+/* 検索・リンタのハイライト（PDFには保存しない、仕様3・16） */
+
+.search-hit-rect {
+    -fx-fill: rgba(80, 170, 255, 0.22);
+    -fx-stroke: rgba(80, 170, 255, 0.5);
+    -fx-stroke-width: 0.6;
+}
+
+.search-current-rect {
+    -fx-fill: rgba(255, 200, 60, 0.35);
+    -fx-stroke: #ffc83c;
+    -fx-stroke-width: 1;
+}
+
+.linter-hit-rect {
+    -fx-stroke: rgba(0, 0, 0, 0.3);
+    -fx-stroke-width: 0.6;
+}
+
+/* ------------------------------------------------ thumbnail D&D */
+
+.thumbnail-cell.thumbnail-drop-target .thumbnail-box {
+    -fx-background-color: rgba(74, 144, 217, 0.45);
+    -fx-background-radius: 4;
+    -fx-border-color: #4a90d9;
+}
+
+/* ------------------------------------------------ split dialog */
+
+.split-dialog-grid .label {
+    -fx-text-fill: #333333;
+}

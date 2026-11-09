@@ -1,0 +1,41 @@
+package com.ppap2.model;
+
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
+
+import javafx.geometry.Rectangle2D;
+import javafx.scene.paint.Color;
+
+/**
+ * 未対応annotation（Link/Popup/FileAttachment/Polygon/Polyline/他ツール製Stamp/
+ * Caret/Underline/StrikeOut/Squiggly/Widget/Movie/Sound/Screen/RichMedia）。
+ *
+ * <p>表示のみ。選択・編集・削除は不可。保存時は元の annotation を変更せず温存する。</p>
+ */
+public final class UnsupportedAnnotation extends PdfAnnotationObject {
+
+    private final String subtype;
+
+    public UnsupportedAnnotation(PDAnnotation original, String subtype, Rectangle2D bounds,
+            Color color) {
+        super(original, bounds, color);
+        this.subtype = subtype;
+    }
+
+    @Override
+    public String getSubtype() {
+        return subtype;
+    }
+
+    /** 編集不可のため markDirty は無効。 */
+    @Override
+    public void markDirty() {
+        // 未対応annotationは保存時に温存されるためdirtyにしない
+    }
+
+    /** 表示対象外（Popupなど親に従属するもの）か。 */
+    public boolean isDependent() {
+        return getOriginal()
+                .map(a -> "Popup".equals(a.getSubtype()))
+                .orElse(false);
+    }
+}

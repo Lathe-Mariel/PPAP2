@@ -1,0 +1,168 @@
+# PPAP2 開発引き継ぎドキュメント
+
+最終更新: 2026-11-09
+
+## 1. プロジェクト概要
+
+**PPAP2 — PDF校正・レビューシステム**。雑誌編集者・筆者向け、紙ゲラ赤字校正の電子化デスクトップアプリ。
+
+| 項目 | 内容 |
+| --- | --- |
+| 技術スタック | Java 21 LTS + JavaFX 21.0.13 + Apache PDFBox 3.0.7 (Windows 11、液晶タブレット対応) |
+| アーキテクチャ | MVVM + Command Pattern + UndoManager (View → ViewModel → UndoManager → Command → Model) |
+| 仕様 | `specification/要求仕様.md` (25領域・823行) / `specification/UML.md` / `specification/MVVM設計.md` |
+
+## 2. 現在の状態
+
+- **計画フェーズ0〜7 すべて完了**。仕様25領域すべて実装済み。
+- 自動テスト **74件すべて合格** (`./mvnw verify` = BUILD SUCCESS)
+- スモークテスト (`timeout 40 ./mvnw javafx:run`、exit 143 はタイムアウトkillによる正常) エラーなし
+- 2026-11-09: ユーザー指摘のズーム不具合4件を修正済み
+  1. `PageLayoutEngine.setZoom` が実体化済みページの画像・annotationオーバーレイを更新していなかった → `updateSize(zoom)` + 再ラスタ依頼を追加
+  2. Ctrl+ホイールの方向が逆だった → 上回転=拡大へ修正
+  3. マウス位置中心のズーム補正が無効だった（pickedノード相対座標の誤用 + レイアウト前の古い寸法で計算）→ シーン座標 + 二重runLaterでレイアウト確定後に補正
+  4. ピンチズームに中心補正がなかった → ZOOM_STARTED でアンカー記録、ZOOM で冪等補正
+- **残作業**: `docs/manual-test.md` の手動確認の実施（特に ペンタブ実機、保存PDFをAcrobat/Chromeで開く確認）
+
+## 3. 新PCでの環境構築
+
+### 3.1 JDK 21
+
+Adoptium API から Temurin JDK 21 (Windows x64 zip) をダウンロード・展開:
+
+```
+https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jdk/hotspot/normal/eclipse
+```
+
+`C:\tools\jdk-21` へ展開推奒（任意の場所で可）。`JAVA_HOME` を設定するだけでよく、システムPATHへの登録は不要。
+
+### 3.2 その他
+
+- **Maven 不要** — リポジトリに mvnw / mvnw.cmd / .mvn/ 同梱（ラッパーがMavenを自動ダウンロード）
+- Git 2.x（clone用）
+- アプリ起動にJavaFX SDKの別途インストール不要（Maven依存で解決）
+
+## 4. ビルド・実行・テスト
+
+```bash
+# コマンドプロンプト
+set JAVA_HOME=C:\tools\jdk-21
+mvnw.cmd verify          # コンパイル + JUnit 74件
+mvnw.cmd javafx:run      # アプリ起動 (com.ppap2.view.App)
+
+# Git Bash
+export JAVA_HOME=/c/tools/jdk-21
+./mvnw verify && ./mvnw javafx:run
+```
+
+- `javac` のエラーメッセージは MS932 文字化けするが実害なし
+- 手動テスト手順書: `docs/manual-test.md`（25領域の全項目）
+- テスト用PDF生成: `src/test/java/com/ppap2/testutil/TestPdfGenerator.java`
+
+## 5. ソース構成 (98ファイル / 約11,300行 + テスト15ファイル)
+
+```
+src/main/java/com/ppap2/
+  model/      真実の源となるメモリモデル。PdfDocument, PdfPage,
+              PdfAnnotationObject(abstract), Text/FreeText/Highlight/Ink/Line/
+              Square/Circle/Image/Unsupported Annotation, InkStroke, InkPoint,
+              CorrectionObject, CorrectionType, AnnotationGroup, PdfSelection,
+              LinterWord, SearchHit ほか
+  adapter/    PdfBoxDocumentAdapter(load/render/save), PdfAnnotationReader/Writer,
+              AppearanceStreamGenerator(保存時appearance自前生成),
+              TextRectangleExtractor(PDFTextStripper継承・文字矩形抽出),
+              UnsupportedAppearanceRenderer(未対応annotation表示), PdfFontResolver,
+              PageRenderCache(ラスタキャッシュ・0.25刻みスケール), AppPreferences
+  command/    UndoableCommand(if), UndoManager(100件上限), annotation系
+              (Add/Move/Delete/PropertyChange等), ページ系
+              (InsertPage/DeletePages/RotatePages/DuplicatePages/MovePages/
+              InsertPdf/MergePdf/SplitPdf), CompositeCommand
+  service/    SearchService, LinterService(最長一致), TextNormalizer,
+              AnnotationHitTestService, CorrectionRenderer(9種の校正指示),
+              WebSearchService
+  viewmodel/  MainViewModel, PdfViewerViewModel(viewA/viewB・ミラー同期),
+              ViewerState(page/zoom/scroll), ThumbnailViewModel, 各ツールViewModel,
+              PageEditorViewModel, UndoRedoViewModel ほか
+  view/       App, MainView, PdfViewerView, PageLayoutEngine(単一/連続/見開き
+              仮想化), PageNode, AnnotationNodeFactory, 各annotation Node,
+              CommentPopupView, ThumbnailPanelView, ToolPanelView, SearchPanelView,
+              CommentListView, CorrectionPanelView, StatusBarView,
+              ContextMenuBuilder, AnnotationOverlayController ほか
+src/main/resources/css/app.css
+src/test/java/com/ppap2/...  (JUnit 74件 + TestPdfGenerator)
+```
+
+## 6. 主要アーキテクチャ決定
+
+- **ページ構造の真実の源は PDDocument**（PdfDocument が ReadWriteLayout 付きで同期ラップ）。ページ操作コマンドは PDPage 参照を保持し、undo は逆操作（insert/remove/rotation復元）
+- **annotation はメモリモデルが真実の源**。保存時、未編集（dirty=false）annotation は元 PDAnnotation を温存し、dirty のみ再生成 → 他ツール製 annotation を破壊しない
+- **描画**: `PDFRenderer.setAnnotationsFilter(a -> false)` でページ本体のみラスタライズ（annotationは二重描画防止＋PDFBoxのappearance自動生成による未編集annotation破壊を防止）。annotation は全て JavaFX ノードでオーバーレイ
+- **保存**: `AppearanceStreamGenerator` が全 annotation の appearance stream を自前生成（Ink可変幅・FreeText日本語フォント埋め込み・Highlight quad塗り・矢印先端・画像XObject）。NeedAppearances は使わない
+- **画像注釈**: `Subtype=Stamp` + appearance内画像XObject + `/NM` に `ppap2-image:<uuid>` マーカー（自アプリ製=編集可 vs 他ツール製Stamp=未対応扱いの判別）
+- **annotation カスタムキー**: `/PPAP2Status`(コメント状態), `/PPAP2Font`(ゴシック/明朝), `/PPAP2Rot`(メモ・画像回転), `/PPAP2Opacity`(Ink不透明度)
+- **校正指示9種**（削除/挿入/修正/改行/トルツメ/ツメ/アキ/移動/要確認）: `AnnotationGroup`(UUID)で束ね、セッション内はグループ単位で選択・移動・Undo。保存時はメンバー個別の PDAnnotation（FreeText+Line/Square/Circle）へ分解。**groupId は保存PDFに含まれない**（仕様20: 再読込は個別annotation扱い）
+- **Text Select**: `TextRectangleExtractor extends PDFTextStripper` で文字矩形（Glyph=表示空間矩形）を抽出。ドラッグ矩形→文字中心点の包含、ダブルクリック=単語、トリプル=行、Shift=範囲延長。選択行矩形を QuadPoints 化 → ハイライト/トルツメ生成
+- **分割表示**: SplitPane(vertical) に PdfViewerView を2インスタンス。ViewerState（page/zoom/scroll）独立、ミラーON時は page/scroll のみ同期（再帰防止ガードあり、ズームは独立）、Swap で状態入替
+- **仮想化**: PageLayoutEngine が全ページ分のスロットを保持し、可視±3倍程度のみ PageNode 実体化、スクロールで差し替え。見開きは表紙（1ページ目）を右側単独配置
+- **ペン入力**: 1ストローク=1 InkAnnotation=1 Undo。筆圧は JavaFX API に存在しないため `InkPoint.pressure` を 0.5 固定で記録（モデルは筆圧保持）。直線補正=移動平均+端点シフト（InkStrokeSmoother）
+- **消しゴム**: ユーザー空間での点線分距離ヒット、release時にまとめ削除=1 Undo
+- **設定**: `java.util.prefs.Preferences` でリンタワード（最大20・アプリ再起動で保持・PDFには保存しない）と最近のファイル（最大10）
+- **UndoManager**: 100操作上限、101操作目で最古を破棄。redo() は execute() 再呼び出しのため各コマンドの execute は多回呼び出し安全。Redo 履歴は新操作でクリア。検索・スクロール・ズーム・ページ移動・表示切替は Undo 対象外
+- **ページ構造変更の伝播**: PageEditCommand マーカー → UndoManager afterCommandListener → MainViewModel.refreshAfterCommand → structureVersion++ → PdfViewerView（engine再構築）と MainView（thumbnailVm.rebuild）がリスン
+
+## 7. 既知の制限・仕様上の決定
+
+- 筆圧非対応（JavaFX公開APIに筆圧なし）→ 0.5 固定記録
+- ズーム中心補正は MARGIN/GAP 定数がズーム倍率に乗らないため数pxのドリットがあり得る（許容）
+- 元PDFのテキスト・画像・図形はモデルに取り込まないため編集は構造的に不可（仕様6どおり）
+- スキャンPDF（文字数0ページ）は Text Select 不可、ステータスバーに「テキスト情報が存在しません」（ダイアログ無し）
+- 未対応annotation 15種（Link/Popup/FileAttachment/Polygon/Polyline/Stamp/Caret/Underline/StrikeOut/Squiggly/Widget/Movie/Sound/Screen/RichMedia）: 表示のみ・選択不可・削除不可・保存時温存。appearance 持ちは一時ページ経由でラスタライズ表示、無しは破線枠+Subtypeラベル
+
+## 8. 技術知見（PDFBox 3.0.7 / JavaFX）
+
+### PDFBox 3 API 罠
+
+- `Loader.loadPDF(File)`（2.x の PDDocument.load は無い）
+- `PDPageTree`: `add`, `insertBefore`, `insertAfter`, `remove(int)`。`insert(PDPage,int)` は**無い**
+- `PDType1Font` に static 定数は**無い** → `new PDType1Font(Standard14Fonts.FontName.HELVETICA)`
+- `PDFRenderer.setRenderAnnotations` は**無い** → `setAnnotationsFilter(AnnotationFilter)`
+- **PageDrawer.showAnnotation は annotation を変更する**（appearance 欠損時に自動生成、NoRotate+透過時に再構築）→ ページラスタは全 annotation 抑止
+- `PDFCloneUtility` の ctor は **protected** → 浅いコピー `new COSDictionary() + addAll` + `PDAnnotation.createAnnotation` で分離
+- `PDAnnotation.getAppearance()` は呼び出し毎に**新ラッパー**を返す → 同一性検証は `getCOSObject().getDictionaryObject(COSName.AP)` の COSBase 参照比較
+- `COSDictionary.getDictionaryObject(COSName, Class)` は**無い** → instanceof チェック
+- `TextPosition.getXDirAdj()/getYDirAdj()` は**表示空間**（CropBox左上原点・Y下向き・回転適用済み）
+- `PDAnnotationStrikeout.constructAppearances(doc)` は /Rect をパディング分**拡大する**（テスト期待値は実 /Rect から導出）
+- PDFBox A4 高度は 841.89。`Rectangle2D.isEmpty()` は無い（getWidth()>0 で判定）
+- ARGB 指定で背景透過の BufferedImage。SwingFXUtils.toFXImage で透過保持
+
+### JavaFX 知見
+
+- **祖先ノードの event filter 内で `e.getX()/getY()` は picked ノード相対**（filterを付けたノードではない）→ `e.getSceneX()/getSceneY()` + `sceneToLocal` を使う
+- **単一 `Platform.runLater` は pulse 先頭で CSS/layout 前に実行** → 直後のレイアウト確定後寸法が必要なら**二重 runLater**
+- ScrollPane のスクロール範囲は `getViewportBounds()` の寸法で計算（scrollPane 幅高と scrollbar 分ずれる）
+- Slot(StackPane) は子を引き伸ばすが Pane は子をリサイズしない → ズーム変更時に実体化済み PageNode へ明示 `updateSize(zoom)` が必要
+- メニューアクセラレータは TextArea の Ctrl+Z を横取りする → root の addEventFilter + TextInputControl チェックで回避
+- `ClipboardContent.put(DataFormat, Integer)` は OK。List.of は null 要素不可（Arrays.asList を使う）
+
+### その他
+
+- ペン座標は annotation bounds と同じくユーザー空間（/Rect と同一）で保持。Glyph は表示空間矩形 → PageCoordinateMapper で相互変換（ページ回転考慮）
+- 弱参照リスナ（WeakListChangeListener）はフィールド強参照で保持しないと即GCされる
+- mvnw 環境では javap で jar API 確認できる: `/c/tools/jdk-21/bin/javap.exe -cp <Windowsパス> クラス名`
+
+## 9. ドキュメント一覧
+
+| ファイル | 内容 |
+| --- | --- |
+| `specification/要求仕様.md` | 25領域の要求仕様（823行） |
+| `specification/UML.md` | クラス図 |
+| `specification/MVVM設計.md` | MVVM アーキテクチャ設計 |
+| `docs/manual-test.md` | 手動テスト手順書（25領域全項目） |
+| `docs/handoff.md` | 本ドキュメント |
+
+## 10. リポジトリ・転送の注意
+
+- リモート: `origin = https://github.com/Lathe-Mariel/PPAP2.git`
+- **src/、pom.xml、mvnw、docs/、specification/ は必ずコミット・プッシュしてからPCを移行する**（未コミットの作業は転送されない）
+- `user_test/`（実業務PDF）と `.claude/`（ローカル設定）はコミット対象外推奨（.gitignore 追加を検討）
+- Claude Code のプロジェクトメモは `~/.claude/projects/C--git-PPAP2/memory/` にある。新PCで `C:\git\PPAP2` と同じパスにcloneすれば同ディレクトリをコピーするだけで引き継げる（本ドキュメントに主要知見は統合済み）

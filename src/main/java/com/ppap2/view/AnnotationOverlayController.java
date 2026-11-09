@@ -1,0 +1,768 @@
+package com.ppap2.view;
+
+import java.io.File;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import com.ppap2.model.ArrowStyle;
+import com.ppap2.model.CircleAnnotation;
+import com.ppap2.model.CommentAnnotation;
+import com.ppap2.model.CommentStatus;
+import com.ppap2.model.HighlightAnnotation;
+import com.ppap2.model.ImageAnnotation;
+import com.ppap2.model.InkAnnotation;
+import com.ppap2.model.InkPoint;
+import com.ppap2.model.InkStroke;
+import com.ppap2.model.LineAnnotation;
+import com.ppap2.model.PdfAnnotationObject;
+import com.ppap2.model.PdfPage;
+import com.ppap2.model.PdfSelection;
+import com.ppap2.model.SearchHit;
+import com.ppap2.model.SquareAnnotation;
+import com.ppap2.model.TextMemoAnnotation;
+import com.ppap2.service.AnnotationHitTestService;
+import com.ppap2.service.InkStrokeSmoother;
+import com.ppap2.service.PageCoordinateMapper;
+import com.ppap2.viewmodel.AnnotationViewModel;
+import com.ppap2.viewmodel.SearchViewModel;
+import com.ppap2.viewmodel.TextSelectionViewModel;
+import com.ppap2.viewmodel.ToolPanelViewModel;
+import com.ppap2.viewmodel.ToolType;
+
+import javafx.collections.ListChangeListener;
+import javafx.collections.WeakListChangeListener;
+import javafx.geometry.Point2D;
+import javafx.geometry.Rectangle2D;
+import javafx.scene.Group;
+import javafx.scene.control.ContextMenu;
+import javafx.scene.image.Image;
+import javafx.scene.input.ContextMenuEvent;
+import javafx.scene.input.MouseEvent;
+import javafx.scene.shape.Line;
+import javafx.scene.shape.LineTo;
+import javafx.scene.shape.MoveTo;
+import javafx.scene.shape.Path;
+import javafx.scene.shape.Rectangle;
+import javafx.stage.FileChooser;
+
+/**
+ * 1ページ分の annotation オーバーレイを管理する。
+ *
+ * <p>表示ノードの生成・選択枠の更新に加え、Selectツール（選択・ドラッグ移動）と
+ * 作成ツール（コメント・テキストメモ・ハイライト・ペン・図形・消しゴム・画像）の
+ * マウス操作を担当する。スロットの仮想化に合わせて生成・破棄される。</p>
+ */
+final class AnnotationOverlayController implements AnnotationNode.InteractionHandler {
+
+    /** 消しゴムの判定半径（pt。ユーザー空間と表示空間で距離は等しい）。 */
+    private static final double ERASER_RADIUS = 4;
+
+    private final PdfViewerView owner;
+    private final PageNode pageNode;
+    private final PdfPage page;
+    private final AnnotationViewModel annotations;
+    private final ToolPanelViewModel tools;
+    private final AnnotationHitTestService hitTest = new AnnotationHitTestService();
+
+    private final Group overlay;
+    private final Map<PdfAnnotationObject, AnnotationNode> nodes = new IdentityHashMap<>();
+
+    private final ListChangeListener<PdfAnnotationObject> listListener = c -> rebuild();
+    private final ListChangeListener<PdfAnnotationObject> selectionListener =
+            c -> updateSelectionStyles();
+    /** 選択表示の更新に使う2つのプロパティ共通リスナ（dispose で解除する）。 */
+    private final javafx.beans.value.ChangeListener<Object> overlayListener =
+            (o, ov, nv) -> updateSelectionOverlay();
+
+    /** 矩形作成ツール（テキストメモ・ハイライト・四角・円）のドラッグプレビュー。 */
+    private final Rectangle createPreview = new Rectangle();
+    /** 直線・矢印のドラッグプレビュー。 */
+    private final Line linePreview = new Line();
+    /** ペンの描画中プレビュー。 */
+    private final Path penPreview = new Path();
+    /** Text Select の選択範囲表示（半透明矩形、仕様10）。 */
+    private final Group selectionOverlay = new Group();
+    /** このビューアの Text Select 選択状態。 */
+    private final TextSelectionViewModel textSelection;
+    /** 検索・リンタのハイライト表示（仕様3・16。PDFへ保存しない）。 */
+    private final Group searchOverlay = new Group();
+    /** 検索結果・フォーカス移動の追随用リスナ（dispose で解除する）。 */
+    private final ListChangeListener<SearchHit> searchResultsListener =
+            c -> updateSearchOverlay();
+    private final ListChangeListener<SearchHit> linterHitsListener =
+            c -> updateSearchOverlay();
+    private final javafx.beans.value.ChangeListener<SearchHit> currentHitListener =
+            (o, ov, nv) -> updateSearchOverlay();
+
+    // --- Selectツールのドラッグ移動状態（グループ選択時は全メンバー） ---
+    private List<PdfAnnotationObject> moveTargets = List.of();
+    private Point2D lastDisplay;
+    private double totalUserDx;
+    private double totalUserDy;
+    private boolean dragMoved;
+
+    // --- 作成ツールのドラッグ状態 ---
+    private Point2D createStart;
+
+    // --- Text Select（仕様10）のドラッグ状態 ---
+    private boolean textSelecting;
+
+    // --- ペン（仕様11） ---
+    /** 描画中ストローク（ユーザー空間）。 */
+    private InkStroke currentStroke;
+
+    // --- 消しゴム（仕様11） ---
+    private boolean erasing;
+    private final Set<PdfAnnotationObject> eraserTargets = new LinkedHashSet<>();
+
+    private boolean disposed;
+
+    AnnotationOverlayController(PdfViewerView owner, PageNode pageNode) {
+        this.owner = owner;
+        this.pageNode = pageNode;
+        this.page = pageNode.getPage();
+        this.annotations = owner.getMainVm().getAnnotations();
+        this.tools = owner.getMainVm().getToolPanel();
+        this.overlay = pageNode.getAnnotationOverlay();
+
+        createPreview.getStyleClass().add("create-preview");
+        createPreview.setMouseTransparent(true);
+        createPreview.setVisible(false);
+
+        linePreview.getStyleClass().add("create-preview-line");
+        linePreview.setMouseTransparent(true);
+        linePreview.setVisible(false);
+
+        penPreview.getStyleClass().add("pen-preview");
+        penPreview.setMouseTransparent(true);
+        penPreview.setVisible(false);
+
+        selectionOverlay.getStyleClass().add("text-selection-overlay");
+        selectionOverlay.setMouseTransparent(true);
+
+        searchOverlay.getStyleClass().add("search-hit-overlay");
+        searchOverlay.setMouseTransparent(true);
+
+        textSelection = owner.getTextSelection();
+        textSelection.selectionProperty().addListener(overlayListener);
+        tools.selectedToolProperty().addListener(overlayListener);
+
+        SearchViewModel searchVm = owner.getMainVm().getSearch();
+        searchVm.getResults().addListener(searchResultsListener);
+        searchVm.getLinterHits().addListener(linterHitsListener);
+        searchVm.currentHitProperty().addListener(currentHitListener);
+
+        page.getAnnotations().addListener(
+                new WeakListChangeListener<>(listListener));
+        annotations.getSelection().addListener(
+                new WeakListChangeListener<>(selectionListener));
+        // 弱参照リスナがGCされないようフィールドで強参照を保持する
+        // （listListener / selectionListener 自体が強参照）
+
+        pageNode.setOnMousePressed(this::handlePagePressed);
+        pageNode.setOnMouseDragged(this::handlePageDragged);
+        pageNode.setOnMouseReleased(this::handlePageReleased);
+        pageNode.setOnContextMenuRequested(this::handleContextMenuRequested);
+        rebuild();
+    }
+
+    void dispose() {
+        if (disposed) {
+            return;
+        }
+        disposed = true;
+        owner.hideCommentPopup();
+        for (AnnotationNode node : nodes.values()) {
+            node.dispose();
+        }
+        nodes.clear();
+        overlay.getChildren().clear();
+        textSelection.selectionProperty().removeListener(overlayListener);
+        tools.selectedToolProperty().removeListener(overlayListener);
+        SearchViewModel searchVm = owner.getMainVm().getSearch();
+        searchVm.getResults().removeListener(searchResultsListener);
+        searchVm.getLinterHits().removeListener(linterHitsListener);
+        searchVm.currentHitProperty().removeListener(currentHitListener);
+    }
+
+    // ------------------------------------------------------------------ build
+
+    private void rebuild() {
+        for (AnnotationNode node : nodes.values()) {
+            node.dispose();
+        }
+        nodes.clear();
+        overlay.getChildren().clear();
+        for (PdfAnnotationObject model : page.getAnnotations()) {
+            AnnotationNode node = AnnotationNodeFactory.create(model, page);
+            node.setInteractionHandler(this);
+            node.setOnContextMenuRequested(e -> showContextMenu(model, node, e));
+            nodes.put(model, node);
+            overlay.getChildren().add(node);
+        }
+        overlay.getChildren().addAll(searchOverlay, selectionOverlay,
+                createPreview, linePreview, penPreview);
+        updateSelectionStyles();
+        updateSelectionOverlay();
+        updateSearchOverlay();
+    }
+
+    /** Text Select の選択範囲矩形を更新する（表示空間＝オーバーレイ座標系）。 */
+    private void updateSelectionOverlay() {
+        selectionOverlay.getChildren().clear();
+        PdfSelection selection = textSelection.getSelection();
+        if (selection == null || selection.isEmpty()
+                || selection.getPageIndex() != page.getPageIndex()
+                || tools.getSelectedTool() != ToolType.TEXT_SELECT) {
+            return;
+        }
+        for (Rectangle2D rect : selection.getLineRects()) {
+            Rectangle node = new Rectangle(
+                    rect.getMinX(), rect.getMinY(), rect.getWidth(), rect.getHeight());
+            node.getStyleClass().add("text-selection-rect");
+            node.setMouseTransparent(true);
+            selectionOverlay.getChildren().add(node);
+        }
+    }
+
+    /**
+     * 検索・リンタのハイライト矩形を更新する（表示空間＝オーバーレイ座標系）。
+     * リンタのハイライトはワード色、現在の検索候補は強調色で描く。
+     */
+    private void updateSearchOverlay() {
+        searchOverlay.getChildren().clear();
+        int pageIndex = page.getPageIndex();
+        if (pageIndex < 0) {
+            return;
+        }
+        SearchViewModel searchVm = owner.getMainVm().getSearch();
+        for (SearchHit hit : searchVm.getLinterHits()) {
+            if (hit.getPageIndex() != pageIndex || hit.getLinterWord() == null) {
+                continue;
+            }
+            Rectangle node = hitRect(hit);
+            node.getStyleClass().add("linter-hit-rect");
+            node.setFill(hit.getLinterWord().getColor());
+            searchOverlay.getChildren().add(node);
+        }
+        for (SearchHit hit : searchVm.getResults()) {
+            if (hit.getPageIndex() != pageIndex) {
+                continue;
+            }
+            Rectangle node = hitRect(hit);
+            boolean current = hit == searchVm.getCurrentHit();
+            node.getStyleClass().add(current
+                    ? "search-current-rect" : "search-hit-rect");
+            searchOverlay.getChildren().add(node);
+        }
+    }
+
+    private static Rectangle hitRect(SearchHit hit) {
+        Rectangle2D bounds = hit.getBounds();
+        Rectangle node = new Rectangle(bounds.getMinX(), bounds.getMinY(),
+                bounds.getWidth(), bounds.getHeight());
+        node.setMouseTransparent(true);
+        return node;
+    }
+
+    /** Selectツールで annotation を右クリックした際の編集メニュー（仕様8）。 */
+    private void showContextMenu(PdfAnnotationObject model, AnnotationNode node,
+            ContextMenuEvent e) {
+        if (tools.getSelectedTool() != ToolType.SELECT) {
+            return;
+        }
+        annotations.select(model, page);
+        ContextMenu menu = ContextMenuBuilder.build(model, annotations,
+                () -> owner.showCommentPopup((CommentAnnotation) model, node));
+        if (menu != null) {
+            menu.show(node, e.getScreenX(), e.getScreenY());
+        }
+        e.consume();
+    }
+
+    private void updateSelectionStyles() {
+        for (Map.Entry<PdfAnnotationObject, AnnotationNode> entry : nodes.entrySet()) {
+            entry.getValue().setSelected(annotations.isSelected(entry.getKey()));
+        }
+    }
+
+    /**
+     * Text Select で選択範囲を右クリックした際のコンテキストメニュー（仕様10: 7項目）。
+     * 選択範囲外を右クリックした場合は選択を解除する。
+     */
+    private void handleContextMenuRequested(ContextMenuEvent e) {
+        if (tools.getSelectedTool() != ToolType.TEXT_SELECT) {
+            return;
+        }
+        PdfSelection selection = textSelection.getSelection();
+        if (selection == null || selection.isEmpty()
+                || selection.getPageIndex() != page.getPageIndex()) {
+            return;
+        }
+        if (!selection.getBounds().contains(toDisplay(e))) {
+            textSelection.clear();
+            return;
+        }
+        ContextMenu menu = ContextMenuBuilder.buildSelection(selection, page,
+                annotations, owner.getMainVm().getCorrections(), tools,
+                added -> {
+                    AnnotationNode node = nodes.get(added);
+                    if (node != null && added instanceof CommentAnnotation comment) {
+                        owner.showCommentPopup(comment, node);
+                    }
+                },
+                owner.getMainVm()::addLinterWord,
+                members -> {
+                    // 作成後は選択ツールへ戻し、グループを選択して移動できるようにする
+                    tools.setSelectedTool(ToolType.SELECT);
+                    textSelection.clear();
+                    annotations.select(members.get(0), page);
+                });
+        if (menu != null) {
+            menu.show(pageNode, e.getScreenX(), e.getScreenY());
+            e.consume();
+        }
+    }
+
+    // ----------------------------------------------------------- coordinates
+
+    private Point2D toDisplay(MouseEvent e) {
+        return toDisplay(e.getSceneX(), e.getSceneY());
+    }
+
+    private Point2D toDisplay(ContextMenuEvent e) {
+        return toDisplay(e.getSceneX(), e.getSceneY());
+    }
+
+    private Point2D toDisplay(double sceneX, double sceneY) {
+        Point2D local = pageNode.sceneToLocal(sceneX, sceneY);
+        double zoom = owner.getState().getZoom();
+        return new Point2D(local.getX() / zoom, local.getY() / zoom);
+    }
+
+    private Point2D toUser(Point2D display) {
+        return PageCoordinateMapper.toUser(display.getX(), display.getY(), page);
+    }
+
+    // ---------------------------------------------------------- page mouse
+
+    private void handlePagePressed(MouseEvent e) {
+        owner.hideCommentPopup();
+        owner.requestFocusForViewer();
+        moveTargets = List.of();
+        createStart = null;
+        currentStroke = null;
+        erasing = false;
+        textSelecting = false;
+        eraserTargets.clear();
+        Point2D display = toDisplay(e);
+        switch (tools.getSelectedTool()) {
+            case SELECT -> annotations.select(null, null);
+            case COMMENT -> createComment(display);
+            case PEN -> beginPen(display);
+            case ERASER -> {
+                erasing = true;
+                eraseAt(display);
+            }
+            case IMAGE -> placeImage(display);
+            case TEXT_SELECT -> {
+                // ドラッグ選択 / ダブルクリック=単語 / トリプルクリック=行 / Shift選択（仕様10）
+                if (e.getClickCount() >= 3) {
+                    textSelection.selectLineAt(page, display);
+                } else if (e.getClickCount() == 2) {
+                    textSelection.selectWordAt(page, display);
+                } else if (e.isShiftDown()) {
+                    textSelection.extendTo(page, display);
+                } else {
+                    textSelection.beginDrag(page, display);
+                    textSelecting = true;
+                }
+            }
+            default -> createStart = display;
+        }
+        e.consume();
+    }
+
+    private void handlePageDragged(MouseEvent e) {
+        if (currentStroke != null) {
+            addPenPoint(toDisplay(e));
+            e.consume();
+            return;
+        }
+        if (erasing) {
+            eraseAt(toDisplay(e));
+            e.consume();
+            return;
+        }
+        if (textSelecting) {
+            textSelection.dragTo(page, toDisplay(e));
+            e.consume();
+            return;
+        }
+        if (createStart == null) {
+            return;
+        }
+        updateCreatePreview(toDisplay(e));
+        e.consume();
+    }
+
+    private void handlePageReleased(MouseEvent e) {
+        if (currentStroke != null) {
+            finishPen();
+            e.consume();
+            return;
+        }
+        if (erasing) {
+            erasing = false;
+            commitErase();
+            e.consume();
+            return;
+        }
+        if (textSelecting) {
+            textSelecting = false;
+            e.consume();
+            return;
+        }
+        if (createStart == null) {
+            return;
+        }
+        Point2D end = toDisplay(e);
+        finishCreation(createStart, end);
+        createStart = null;
+
+        createPreview.setVisible(false);
+        linePreview.setVisible(false);
+        e.consume();
+    }
+
+    // ------------------------------------------------------------ create preview
+
+    private void updateCreatePreview(Point2D current) {
+        ToolType tool = tools.getSelectedTool();
+        if (tool == ToolType.LINE || tool == ToolType.ARROW) {
+            linePreview.setStartX(createStart.getX());
+            linePreview.setStartY(createStart.getY());
+            linePreview.setEndX(current.getX());
+            linePreview.setEndY(current.getY());
+            linePreview.setStroke(tools.getColor());
+            linePreview.setStrokeWidth(Math.max(0.5, tools.getStrokeWidth()));
+            linePreview.setVisible(true);
+            return;
+        }
+        Rectangle2D rect = rectBetween(createStart, current);
+        createPreview.setX(rect.getMinX());
+        createPreview.setY(rect.getMinY());
+        createPreview.setWidth(rect.getWidth());
+        createPreview.setHeight(rect.getHeight());
+        createPreview.getStyleClass().setAll("create-preview", switch (tool) {
+            case TEXT_MEMO -> "create-preview-memo";
+            case HIGHLIGHT -> "create-preview-highlight";
+            default -> "create-preview-shape";
+        });
+        createPreview.setVisible(true);
+    }
+
+    private void finishCreation(Point2D start, Point2D end) {
+        Rectangle2D displayRect = rectBetween(start, end);
+        switch (tools.getSelectedTool()) {
+            case TEXT_MEMO -> {
+                if (displayRect.getWidth() < 8 || displayRect.getHeight() < 8) {
+                    // クリックのみ → 既定サイズのメモ
+                    displayRect = new Rectangle2D(start.getX(), start.getY(), 120, 40);
+                }
+                createTextMemo(displayRect);
+            }
+            case HIGHLIGHT -> {
+                if (displayRect.getWidth() < 4 || displayRect.getHeight() < 4) {
+                    return;
+                }
+                Rectangle2D userRect = PageCoordinateMapper.rectToUser(displayRect, page);
+                annotations.addHighlight(page,
+                        new HighlightAnnotation(List.of(userRect), tools.getHighlightColor()));
+            }
+            case SQUARE -> {
+                if (displayRect.getWidth() < 8 || displayRect.getHeight() < 8) {
+                    return;
+                }
+                Rectangle2D userRect = PageCoordinateMapper.rectToUser(displayRect, page);
+                annotations.addShape(page, new SquareAnnotation(
+                        userRect, tools.getColor(), (float) tools.getStrokeWidth()));
+            }
+            case CIRCLE -> {
+                if (displayRect.getWidth() < 8 || displayRect.getHeight() < 8) {
+                    return;
+                }
+                Rectangle2D userRect = PageCoordinateMapper.rectToUser(displayRect, page);
+                annotations.addShape(page, new CircleAnnotation(
+                        userRect, tools.getColor(), (float) tools.getStrokeWidth()));
+            }
+            case LINE -> createLine(start, end, ArrowStyle.NONE);
+            case ARROW -> createLine(start, end, ArrowStyle.END_ARROW);
+            default -> {
+            }
+        }
+    }
+
+    private void createLine(Point2D start, Point2D end, ArrowStyle arrowStyle) {
+        if (start.distance(end) < 3) {
+            return;
+        }
+        LineAnnotation line = new LineAnnotation(toUser(start), toUser(end),
+                tools.getColor(), (float) tools.getStrokeWidth(), arrowStyle);
+        annotations.addShape(page, line);
+    }
+
+    // ---------------------------------------------------------------- pen
+
+    /** ペンの描画開始（仕様11: 筆圧は0.5固定で記録）。 */
+    private void beginPen(Point2D display) {
+        currentStroke = new InkStroke();
+        penPreview.getElements().clear();
+        penPreview.setStroke(tools.getColor());
+        penPreview.setStrokeWidth(Math.max(0.5, tools.getStrokeWidth()));
+        penPreview.setVisible(true);
+        addPenPoint(display);
+    }
+
+    private void addPenPoint(Point2D display) {
+        Point2D user = toUser(display);
+        List<InkPoint> points = currentStroke.getPoints();
+        if (!points.isEmpty()) {
+            InkPoint last = points.get(points.size() - 1);
+            // 近すぎる点は間引く（保存サイズ・描画負荷の抑制）
+            if (Math.hypot(user.getX() - last.getX(), user.getY() - last.getY()) < 0.5) {
+                return;
+            }
+        }
+        currentStroke.addPoint(new InkPoint(user.getX(), user.getY(), 0.5));
+        if (points.size() == 1) {
+            penPreview.getElements().add(new MoveTo(display.getX(), display.getY()));
+        } else {
+            penPreview.getElements().add(new LineTo(display.getX(), display.getY()));
+        }
+    }
+
+    /** ペンの描画確定。1ストローク = 1 annotation = 1 undo。直線補正を適用する。 */
+    private void finishPen() {
+        penPreview.setVisible(false);
+        InkStroke stroke = currentStroke;
+        currentStroke = null;
+        if (stroke == null || stroke.getPoints().isEmpty()) {
+            return;
+        }
+        stroke = InkStrokeSmoother.smooth(stroke);
+        InkAnnotation ink = new InkAnnotation(
+                tools.getColor(), (float) tools.getStrokeWidth(), 1.0);
+        ink.addStroke(stroke);
+        annotations.addInk(page, ink);
+    }
+
+    // ---------------------------------------------------------------- eraser
+
+    private void eraseAt(Point2D display) {
+        Point2D user = toUser(display);
+        for (InkAnnotation hit : hitTest.inkHits(page, user, ERASER_RADIUS)) {
+            if (eraserTargets.add(hit)) {
+                AnnotationNode node = nodes.get(hit);
+                if (node != null) {
+                    node.setOpacity(0.35);
+                }
+            }
+        }
+    }
+
+    /** ドラッグ中に消した annotation をまとめて1 undo で削除する。 */
+    private void commitErase() {
+        if (eraserTargets.isEmpty()) {
+            return;
+        }
+        for (AnnotationNode node : nodes.values()) {
+            node.setOpacity(1);
+        }
+        List<PdfAnnotationObject> targets = new ArrayList<>(eraserTargets);
+        eraserTargets.clear();
+        annotations.delete(targets);
+    }
+
+    // ---------------------------------------------------------------- image
+
+    /** 画像注釈の配置（仕様22: PNG/JPEG。ドラッグ移動で位置調整できる）。 */
+    private void placeImage(Point2D display) {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("画像ファイルを選択");
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(
+                "画像ファイル", "*.png", "*.jpg", "*.jpeg"));
+        File file = chooser.showOpenDialog(pageNode.getScene() == null
+                ? null : pageNode.getScene().getWindow());
+        if (file == null) {
+            return;
+        }
+        Image image;
+        try {
+            image = new Image(file.toURI().toString());
+        } catch (RuntimeException ex) {
+            return;
+        }
+        if (image.isError() || image.getWidth() <= 0 || image.getHeight() <= 0) {
+            return;
+        }
+        String format = file.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".png")
+                ? "png" : "jpeg";
+        // 自然サイズ（96dpi前提 → pt換算）、大きすぎる場合はページの40%まで縮小
+        double w = image.getWidth() * 72.0 / 96.0;
+        double h = image.getHeight() * 72.0 / 96.0;
+        double maxW = page.getDisplayWidth() * 0.4;
+        double maxH = page.getDisplayHeight() * 0.4;
+        double scale = Math.min(1, Math.min(maxW / w, maxH / h));
+        w *= scale;
+        h *= scale;
+        // クリック位置を中心に配置し、ページ内に収める
+        double x = Math.max(0, Math.min(display.getX() - w / 2,
+                page.getDisplayWidth() - w));
+        double y = Math.max(0, Math.min(display.getY() - h / 2,
+                page.getDisplayHeight() - h));
+        Rectangle2D userRect = PageCoordinateMapper.rectToUser(
+                new Rectangle2D(x, y, w, h), page);
+        annotations.addImage(page, new ImageAnnotation(image, format, userRect));
+        tools.setSelectedTool(ToolType.SELECT);
+    }
+
+    // ---------------------------------------------------------- annotation add
+
+    private void createComment(Point2D display) {
+        Point2D user = toUser(display);
+        double size = CommentAnnotation.ICON_SIZE;
+        Rectangle2D iconBounds = new Rectangle2D(
+                user.getX() - size / 2, user.getY() - size / 2, size, size);
+        CommentAnnotation comment = new CommentAnnotation(iconBounds, "",
+                tools.getAuthor(), LocalDateTime.now(), CommentStatus.OPEN, tools.getColor());
+        annotations.addComment(page, comment);
+        AnnotationNode node = nodes.get(comment);
+        if (node != null) {
+            owner.showCommentPopup(comment, node);
+        }
+    }
+
+    private void createTextMemo(Rectangle2D displayRect) {
+        Rectangle2D userRect = PageCoordinateMapper.rectToUser(displayRect, page);
+        TextMemoAnnotation memo = new TextMemoAnnotation(userRect, "", tools.getColor(),
+                tools.getMemoFontFamily(), 12);
+        annotations.addTextMemo(page, memo);
+        AnnotationNode node = nodes.get(memo);
+        if (node instanceof TextMemoNode memoNode) {
+            memoNode.startEdit(annotations);
+        }
+    }
+
+    // ----------------------------------------------------------- node mouse
+
+    /** 作成ツール・Text Select 系のドラッグが進行中か（ノード上で始まってもページ操作として扱う）。 */
+    private boolean pageLevelDragActive() {
+        return createStart != null || currentStroke != null || erasing || textSelecting;
+    }
+
+    @Override
+    public void pressed(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
+        owner.hideCommentPopup();
+        owner.requestFocusForViewer();
+        moveTargets = List.of();
+        createStart = null;
+        currentStroke = null;
+        erasing = false;
+        textSelecting = false;
+        eraserTargets.clear();
+        if (tools.getSelectedTool() != ToolType.SELECT) {
+            // テキストメモ本文も Text Select の対象（仕様10）
+            if (tools.getSelectedTool() == ToolType.TEXT_SELECT
+                    && model instanceof TextMemoAnnotation memo
+                    && !memo.getText().isBlank()) {
+                textSelection.selectMemo(page, memo);
+                e.consume();
+                return;
+            }
+            // 作成・テキスト選択ツールでは既存ノード上でもページ操作を行う
+            handlePagePressed(e);
+            return;
+        }
+        annotations.select(model, page);
+        if (isMoveable(model)) {
+            // グループメンバーは全メンバーを一緒に移動する（仕様17: グループ単位）
+            moveTargets = List.copyOf(annotations.getSelection());
+            lastDisplay = toDisplay(e);
+            totalUserDx = 0;
+            totalUserDy = 0;
+            dragMoved = false;
+        }
+        e.consume();
+    }
+
+    @Override
+    public void dragged(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
+        if (pageLevelDragActive()) {
+            // 既存ノード上で開始した作成ドラッグもページ操作と同様に扱う
+            handlePageDragged(e);
+            return;
+        }
+        if (!moveTargets.isEmpty()) {
+            Point2D now = toDisplay(e);
+            Point2D nowUser = toUser(now);
+            Point2D lastUser = toUser(lastDisplay);
+            double dx = nowUser.getX() - lastUser.getX();
+            double dy = nowUser.getY() - lastUser.getY();
+            if (dx != 0 || dy != 0) {
+                annotations.translateDirect(moveTargets, dx, dy);
+                totalUserDx += dx;
+                totalUserDy += dy;
+                dragMoved = true;
+            }
+            lastDisplay = now;
+            e.consume();
+        }
+    }
+
+    @Override
+    public void released(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
+        if (pageLevelDragActive()) {
+            handlePageReleased(e);
+            return;
+        }
+        if (moveTargets.contains(model)) {
+            List<PdfAnnotationObject> targets = moveTargets;
+            moveTargets = List.of();
+            annotations.commitMove(targets, totalUserDx, totalUserDy);
+            if (!dragMoved && model instanceof CommentAnnotation comment) {
+                // アイコンクリック → ミニウィンドウ（仕様12）
+                owner.showCommentPopup(comment, node);
+            }
+            e.consume();
+        }
+    }
+
+    @Override
+    public void clicked(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
+        if (e.getClickCount() == 2 && tools.getSelectedTool() == ToolType.SELECT
+                && model instanceof TextMemoAnnotation
+                && node instanceof TextMemoNode memoNode) {
+            memoNode.startEdit(annotations);
+            e.consume();
+        }
+    }
+
+    private boolean isMoveable(PdfAnnotationObject model) {
+        // Highlight は移動不可（仕様8: 色変更・削除のみ）
+        return !(model instanceof HighlightAnnotation);
+    }
+
+    private static Rectangle2D rectBetween(Point2D a, Point2D b) {
+        return new Rectangle2D(
+                Math.min(a.getX(), b.getX()),
+                Math.min(a.getY(), b.getY()),
+                Math.abs(a.getX() - b.getX()),
+                Math.abs(a.getY() - b.getY()));
+    }
+}

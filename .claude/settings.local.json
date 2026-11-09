@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(/tmp/DebugGlyphs.java:*)",
+      "Bash(export:*)",
+      "Bash(/c/tools/jdk-21/bin/javap:*)",
+      "Bash(JAR=~/.m2/repository/org/apache/pdfbox/pdfbox/3.0.7/pdfbox-3.0.7.jar unzip -l \"$JAR\")",
+      "Bash(JAR=~/.m2/repository/org/apache/pdfbox/pdfbox/3.0.7/pdfbox-3.0.7.jar)",
+      "Bash(unzip -l \"$JAR\")",
+      "Bash(unzip:*)",
+      "Bash(cd:*)",
+      "Bash(/c/tools/jdk-21/bin/jar tf:*)",
+      "Bash(file:*)",
+      "Bash(sed:*)",
+      "Bash(grep:*)",
+      "Bash($J:*)",
+      "Bash(\"$J\":*)",
+      "Bash(tr ';' '\\\\n')",
+      "Bash(echo HOME=$HOME)",
+      "Bash(/c/tools/jdk-21/bin/javap.exe:*)",
+      "Bash(ls:*)",
+      "Bash(head:*)",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "Bash(/c/tools/jdk-21/bin/jar.exe:*)",
+      "Bash(wc:*)",
+      "Bash(ls mvnw*:*)"
+    ]
+  }
+}

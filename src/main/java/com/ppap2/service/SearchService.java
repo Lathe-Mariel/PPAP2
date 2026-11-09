@@ -1,0 +1,92 @@
+package com.ppap2.service;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.ppap2.adapter.TextRectangleExtractor;
+import com.ppap2.adapter.TextRectangleExtractor.Glyph;
+import com.ppap2.model.PdfDocument;
+import com.ppap2.model.PdfPage;
+import com.ppap2.model.SearchHit;
+
+import javafx.geometry.Rectangle2D;
+
+/**
+ * 全文検索（仕様3: 筆者向け検索機能）。
+ *
+ * <p>各ページの文字矩形（表示空間）を連結した文字列に対して正規化一致を行い、
+ * 一致範囲の文字矩形を包含する矩形を {@link SearchHit} として返す。</p>
+ */
+public final class SearchService {
+
+    private final TextRectangleExtractor extractor;
+
+    public SearchService(TextRectangleExtractor extractor) {
+        this.extractor = extractor;
+    }
+
+    /**
+     * 全ページを対象に検索する。
+     *
+     * @param word           検索語（空の場合は結果なし）
+     * @param caseSensitive  大文字小文字を区別するか
+     * @param widthSensitive 全角半角を区別するか
+     */
+    public List<SearchHit> search(PdfDocument doc, String word,
+            boolean caseSensitive, boolean widthSensitive) {
+        List<SearchHit> hits = new ArrayList<>();
+        if (doc == null || word == null || word.isEmpty()) {
+            return hits;
+        }
+        for (int pageIndex = 0; pageIndex < doc.getPageCount(); pageIndex++) {
+            searchPage(doc.getPage(pageIndex), pageIndex, word,
+                    caseSensitive, widthSensitive, hits);
+        }
+        return hits;
+    }
+
+    private void searchPage(PdfPage page, int pageIndex, String word,
+            boolean caseSensitive, boolean widthSensitive, List<SearchHit> hits) {
+        List<Glyph> glyphs = extractor.getGlyphs(page);
+        if (glyphs.isEmpty()) {
+            return;
+        }
+        StringBuilder raw = new StringBuilder(glyphs.size());
+        for (Glyph g : glyphs) {
+            raw.append(g.text());
+        }
+        String text = raw.toString();
+        String normalizedText = TextNormalizer.normalize(text, caseSensitive, widthSensitive);
+        String normalizedWord = TextNormalizer.normalize(word, caseSensitive, widthSensitive);
+        if (normalizedWord.isEmpty()) {
+            return;
+        }
+        int from = 0;
+        while (from <= normalizedText.length() - normalizedWord.length()) {
+            int at = normalizedText.indexOf(normalizedWord, from);
+            if (at < 0) {
+                break;
+            }
+            int to = at + normalizedWord.length();   // exclusive
+            hits.add(new SearchHit(pageIndex, text.substring(at, to),
+                    unionBounds(glyphs, at, to)));
+            from = to;
+        }
+    }
+
+    /** 一致範囲 [from, to) の文字矩形を包含する矩形。 */
+    private static Rectangle2D unionBounds(List<Glyph> glyphs, int from, int to) {
+        double minX = Double.MAX_VALUE;
+        double minY = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
+        for (int i = from; i < to; i++) {
+            Rectangle2D b = glyphs.get(i).bounds();
+            minX = Math.min(minX, b.getMinX());
+            minY = Math.min(minY, b.getMinY());
+            maxX = Math.max(maxX, b.getMaxX());
+            maxY = Math.max(maxY, b.getMaxY());
+        }
+        return new Rectangle2D(minX, minY, maxX - minX, maxY - minY);
+    }
+}

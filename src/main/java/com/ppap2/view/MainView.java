@@ -1,0 +1,725 @@
+package com.ppap2.view;
+
+import java.io.File;
+import java.nio.file.Path;
+import java.text.MessageFormat;
+import java.util.List;
+import java.util.function.UnaryOperator;
+
+import com.ppap2.model.PdfAnnotationObject;
+import com.ppap2.viewmodel.MainViewModel;
+import com.ppap2.viewmodel.PageEditorViewModel;
+import com.ppap2.viewmodel.PdfViewerViewModel;
+import com.ppap2.viewmodel.ThumbnailViewModel;
+import com.ppap2.viewmodel.ViewerState;
+
+import javafx.beans.binding.Bindings;
+import javafx.collections.ListChangeListener;
+import javafx.scene.control.Alert;
+import javafx.scene.control.Button;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.CheckMenuItem;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.Menu;
+import javafx.scene.control.MenuBar;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.RadioMenuItem;
+import javafx.scene.control.SeparatorMenuItem;
+import javafx.scene.control.SplitPane;
+import javafx.scene.control.TextField;
+import javafx.scene.control.TextFormatter;
+import javafx.scene.control.TextInputControl;
+import javafx.scene.control.Toggle;
+import javafx.scene.control.ToggleGroup;
+import javafx.scene.input.Dragboard;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.input.KeyCombination;
+import javafx.scene.input.TransferMode;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.GridPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.VBox;
+import javafx.stage.FileChooser;
+import javafx.stage.Stage;
+import javafx.util.StringConverter;
+
+/**
+ * アプリケーションのメインウィンドウ。
+ * メニューバー・ツールバー・サムネイル・PDFビューア（分割対応）・ステータスバーで構成する。
+ */
+public class MainView {
+
+    private static final double[] ZOOM_PRESETS = {0.25, 0.5, 1.0, 1.5, 2.0, 4.0};
+
+    private final Stage stage;
+    private final MainViewModel vm;
+    private final BorderPane root;
+    private final StatusBarView statusBar;
+    private final PdfViewerView viewerA;
+    private final PdfViewerView viewerB;
+    private final SplitPane splitPane;
+    private final HBox splitControlBar;
+    private final ThumbnailPanelView thumbnailPanel;
+    private final ToolPanelView toolPanel;
+    private final SearchPanelView searchPanel;
+    private final CommentListView commentList;
+    private final CorrectionPanelView correctionPanel;
+    private final Menu recentMenu;
+    private final ComboBox<Double> zoomCombo;
+    private final TextField pageField;
+    private final Label pageCountLabel;
+    private final ThumbnailViewModel thumbnailVm = new ThumbnailViewModel();
+
+    public MainView(Stage stage) {
+        this.stage = stage;
+        this.vm = new MainViewModel();
+
+        root = new BorderPane();
+        root.getStyleClass().add("main-view");
+
+        statusBar = new StatusBarView();
+
+        viewerA = new PdfViewerView(vm, vm.getViewer().getViewA(), true);
+        viewerB = new PdfViewerView(vm, vm.getViewer().getViewB(), false);
+
+        splitPane = new SplitPane();
+        splitPane.getStyleClass().add("pdf-split");
+        splitPane.setOrientation(javafx.geometry.Orientation.VERTICAL);
+        splitPane.getItems().add(viewerA.getNode());
+
+        splitControlBar = buildSplitControlBar();
+
+        VBox centerBox = new VBox();
+        centerBox.getStyleClass().add("viewer-center");
+        centerBox.getChildren().addAll(splitControlBar, splitPane);
+        VBox.setVgrow(splitPane, Priority.ALWAYS);
+
+        toolPanel = new ToolPanelView(vm.getToolPanel());
+        searchPanel = new SearchPanelView(vm);
+        commentList = new CommentListView(vm);
+        correctionPanel = new CorrectionPanelView(vm);
+        VBox rightBox = new VBox(searchPanel.getNode(),
+                commentList.getNode(), correctionPanel.getNode());
+        rightBox.getStyleClass().add("right-side-panel");
+        VBox.setVgrow(commentList.getNode(), Priority.ALWAYS);
+        VBox.setVgrow(correctionPanel.getNode(), Priority.ALWAYS);
+        HBox centerHolder = new HBox(toolPanel.getNode(), centerBox);
+        centerHolder.getStyleClass().add("center-holder");
+        HBox.setHgrow(centerBox, Priority.ALWAYS);
+
+        thumbnailPanel = new ThumbnailPanelView(vm, thumbnailVm);
+        recentMenu = new Menu("最近開いたファイル");
+        zoomCombo = buildZoomCombo();
+        pageField = new TextField("1");
+        pageCountLabel = new Label("/ 0");
+
+        root.setTop(new VBox(buildMenuBar(), buildToolbar()));
+        root.setCenter(centerHolder);
+        root.setBottom(statusBar.getNode());
+        root.setLeft(thumbnailPanel.getNode());
+        root.setRight(rightBox);
+
+        bindState();
+        installDragAndDrop();
+        installEditShortcuts();
+        stage.titleProperty().bind(Bindings.createStringBinding(() -> {
+            Path file = vm.getCurrentFile();
+            String mod = vm.isModified() ? " *" : "";
+            return file == null ? "PPAP2 - PDF校正・レビュー"
+                    : "PPAP2 - " + file.getFileName() + mod;
+        }, vm.currentFileProperty(), vm.modifiedProperty()));
+
+        stage.setOnCloseRequest(e -> vm.close());
+    }
+
+    public BorderPane getRoot() {
+        return root;
+    }
+
+    public StatusBarView getStatusBar() {
+        return statusBar;
+    }
+
+    // ---------------------------------------------------------------- menus
+
+    private MenuBar buildMenuBar() {
+        Menu fileMenu = new Menu("ファイル");
+
+        MenuItem openItem = new MenuItem("開く...");
+        openItem.setAccelerator(KeyCombination.keyCombination("Ctrl+O"));
+        openItem.setOnAction(e -> showOpenFileChooser());
+
+        MenuItem saveItem = new MenuItem("上書き保存");
+        saveItem.setAccelerator(KeyCombination.keyCombination("Ctrl+S"));
+        saveItem.disableProperty().bind(vm.currentFileProperty().isNull());
+        saveItem.setOnAction(e -> vm.save());
+
+        MenuItem saveAsItem = new MenuItem("名前を付けて保存...");
+        saveAsItem.disableProperty().bind(vm.getViewer().documentProperty().isNull());
+        saveAsItem.setOnAction(e -> showSaveFileChooser());
+
+        MenuItem exitItem = new MenuItem("終了");
+        exitItem.setOnAction(e -> {
+            vm.close();
+            stage.close();
+        });
+
+        fileMenu.getItems().addAll(openItem, recentMenu, new SeparatorMenuItem(),
+                saveItem, saveAsItem, new SeparatorMenuItem(), exitItem);
+
+        Menu editMenu = new Menu("編集");
+
+        MenuItem undoItem = new MenuItem("元に戻す");
+        undoItem.disableProperty().bind(vm.getUndoRedo().canUndoProperty().not());
+        undoItem.setOnAction(e -> vm.getUndoRedo().undo());
+
+        MenuItem redoItem = new MenuItem("やり直し");
+        redoItem.disableProperty().bind(vm.getUndoRedo().canRedoProperty().not());
+        redoItem.setOnAction(e -> vm.getUndoRedo().redo());
+
+        MenuItem deleteItem = new MenuItem("削除");
+        deleteItem.disableProperty().bind(Bindings.isEmpty(vm.getAnnotations().getSelection()));
+        deleteItem.setOnAction(e -> deleteSelection());
+
+        editMenu.getItems().addAll(undoItem, redoItem,
+                new SeparatorMenuItem(), deleteItem);
+
+        // ページ編集（仕様21: 各操作 = 1 Undo）
+        Menu pageMenu = new Menu("ページ");
+        pageMenu.disableProperty().bind(vm.getViewer().documentProperty().isNull());
+
+        MenuItem insertBlankItem = new MenuItem("空白ページを挿入");
+        insertBlankItem.setOnAction(e -> vm.getPageEditor().insertBlankPageAfterCurrent());
+
+        MenuItem deletePageItem = new MenuItem("現在ページを削除");
+        deletePageItem.setOnAction(e -> vm.getPageEditor().deleteCurrentPage());
+
+        MenuItem rotateLeftItem = new MenuItem("左90°回転");
+        rotateLeftItem.setOnAction(e -> vm.getPageEditor().rotateCurrentPage(-90));
+
+        MenuItem rotateRightItem = new MenuItem("右90°回転");
+        rotateRightItem.setOnAction(e -> vm.getPageEditor().rotateCurrentPage(90));
+
+        MenuItem duplicatePageItem = new MenuItem("現在ページを複製");
+        duplicatePageItem.setOnAction(e -> vm.getPageEditor().duplicateCurrentPage());
+
+        Menu insertPdfMenu = new Menu("他PDFを挿入");
+        insertPdfMenu.getItems().addAll(
+                insertPdfItem("現在ページの前...", PageEditorViewModel.InsertPosition.BEFORE),
+                insertPdfItem("現在ページの後...", PageEditorViewModel.InsertPosition.AFTER),
+                insertPdfItem("先頭...", PageEditorViewModel.InsertPosition.TOP),
+                insertPdfItem("末尾...", PageEditorViewModel.InsertPosition.BOTTOM));
+
+        MenuItem mergeItem = new MenuItem("PDFを結合...");
+        mergeItem.setOnAction(e -> {
+            Path file = choosePdfFile("結合するPDFを選択");
+            if (file != null) {
+                vm.getPageEditor().mergePdf(file);
+            }
+        });
+
+        MenuItem splitPdfItem = new MenuItem("PDFを分割...");
+        splitPdfItem.setOnAction(e -> showSplitDialog());
+
+        pageMenu.getItems().addAll(insertBlankItem, deletePageItem,
+                new SeparatorMenuItem(), rotateLeftItem, rotateRightItem, duplicatePageItem,
+                new SeparatorMenuItem(), insertPdfMenu, new SeparatorMenuItem(),
+                mergeItem, splitPdfItem);
+
+        Menu viewMenu = new Menu("表示");
+        for (MenuItem zoomItem : buildZoomMenuItems()) {
+            viewMenu.getItems().add(zoomItem);
+        }
+        viewMenu.getItems().add(new SeparatorMenuItem());
+
+        ToggleGroup layoutGroup = new ToggleGroup();
+        for (PdfViewerViewModel.PageLayout layout : PdfViewerViewModel.PageLayout.values()) {
+            RadioMenuItem item = new RadioMenuItem(layoutName(layout));
+            item.setToggleGroup(layoutGroup);
+            item.selectedProperty().bind(
+                    vm.getViewer().pageLayoutProperty().isEqualTo(layout));
+            item.setOnAction(e -> vm.getViewer().setPageLayout(layout));
+            viewMenu.getItems().add(item);
+        }
+        viewMenu.getItems().add(new SeparatorMenuItem());
+
+        CheckMenuItem thumbnailItem = new CheckMenuItem("サムネイル表示");
+        thumbnailItem.setSelected(true);
+        thumbnailItem.selectedProperty().addListener((o, ov, nv) ->
+                thumbnailPanel.getNode().setVisible(nv));
+        viewMenu.getItems().add(thumbnailItem);
+
+        CheckMenuItem splitItem = new CheckMenuItem("分割表示");
+        splitItem.selectedProperty().bindBidirectional(vm.getViewer().splitModeProperty());
+        viewMenu.getItems().add(splitItem);
+
+        CheckMenuItem searchPanelItem = new CheckMenuItem("検索パネル表示");
+        searchPanelItem.setSelected(true);
+        searchPanelItem.selectedProperty().addListener((o, ov, nv) -> {
+            searchPanel.getNode().setVisible(nv);
+            searchPanel.getNode().setManaged(nv);
+        });
+        viewMenu.getItems().add(searchPanelItem);
+
+        CheckMenuItem commentListItem = new CheckMenuItem("コメント一覧表示");
+        commentListItem.setSelected(true);
+        commentListItem.selectedProperty().addListener((o, ov, nv) -> {
+            commentList.getNode().setVisible(nv);
+            commentList.getNode().setManaged(nv);
+        });
+        viewMenu.getItems().add(commentListItem);
+
+        CheckMenuItem correctionListItem = new CheckMenuItem("校正指示一覧表示");
+        correctionListItem.setSelected(true);
+        correctionListItem.selectedProperty().addListener((o, ov, nv) -> {
+            correctionPanel.getNode().setVisible(nv);
+            correctionPanel.getNode().setManaged(nv);
+        });
+        viewMenu.getItems().add(correctionListItem);
+
+        Menu helpMenu = new Menu("ヘルプ");
+        MenuItem aboutItem = new MenuItem("バージョン情報");
+        aboutItem.setOnAction(e -> {
+            Alert alert = new Alert(Alert.AlertType.INFORMATION);
+            alert.setTitle("PPAP2");
+            alert.setHeaderText("PPAP2 PDF校正・レビューシステム");
+            alert.setContentText("Java 21 + JavaFX + Apache PDFBox");
+            alert.initOwner(stage);
+            alert.showAndWait();
+        });
+        helpMenu.getItems().add(aboutItem);
+
+        MenuBar menuBar = new MenuBar();
+        menuBar.getMenus().addAll(fileMenu, editMenu, pageMenu, viewMenu, helpMenu);
+        return menuBar;
+    }
+
+    /** 他PDF挿入のメニュー項目（ファイル選択 → 指定位置へ挿入）。 */
+    private MenuItem insertPdfItem(String label, PageEditorViewModel.InsertPosition position) {
+        MenuItem item = new MenuItem(label);
+        item.setOnAction(e -> {
+            Path file = choosePdfFile("挿入するPDFを選択");
+            if (file != null) {
+                vm.getPageEditor().insertPdf(file, position);
+            }
+        });
+        return item;
+    }
+
+    /** PDF選択ダイアログ。キャンセル時は null を返す。 */
+    private Path choosePdfFile(String title) {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle(title);
+        chooser.getExtensionFilters().add(
+                new FileChooser.ExtensionFilter("PDFファイル (*.pdf)", "*.pdf"));
+        if (vm.getCurrentFile() != null) {
+            Path dir = vm.getCurrentFile().toAbsolutePath().getParent();
+            if (dir != null) {
+                chooser.setInitialDirectory(dir.toFile());
+            }
+        }
+        File file = chooser.showOpenDialog(stage);
+        return file == null ? null : file.toPath();
+    }
+
+    /** PDF分割ダイアログ（範囲入力 → 保存先選択 → 分割実行、仕様21）。 */
+    private void showSplitDialog() {
+        int pageCount = vm.getViewer().getPageCount();
+        if (pageCount < 2) {
+            showInfoAlert("分割には2ページ以上の文書が必要です。");
+            return;
+        }
+        TextField fromField = new TextField("1");
+        TextField toField = new TextField(String.valueOf(pageCount));
+        fromField.setPrefWidth(64);
+        toField.setPrefWidth(64);
+        GridPane grid = new GridPane();
+        grid.getStyleClass().add("split-dialog-grid");
+        grid.setHgap(8);
+        grid.setVgap(8);
+        grid.add(new Label("開始ページ (1〜" + pageCount + "):"), 0, 0);
+        grid.add(fromField, 1, 0);
+        grid.add(new Label("終了ページ:"), 0, 1);
+        grid.add(toField, 1, 1);
+
+        Alert dialog = new Alert(Alert.AlertType.CONFIRMATION);
+        dialog.setTitle("PDFを分割");
+        dialog.setHeaderText("指定範囲を別ファイルへ保存し、現在の文書からは除去します");
+        dialog.getDialogPane().setContent(grid);
+        dialog.initOwner(stage);
+        dialog.showAndWait().ifPresent(button -> {
+            if (button != ButtonType.OK) {
+                return;
+            }
+            int from;
+            int to;
+            try {
+                from = Integer.parseInt(fromField.getText());
+                to = Integer.parseInt(toField.getText());
+            } catch (NumberFormatException ex) {
+                showInfoAlert("ページ番号は数値で入力してください。");
+                return;
+            }
+            if (from < 1 || to < from || to > pageCount) {
+                showInfoAlert("範囲は 1〜" + pageCount
+                        + " 内で 開始≦終了 となるように指定してください。");
+                return;
+            }
+            FileChooser chooser = new FileChooser();
+            chooser.setTitle("分割先の保存先");
+            chooser.getExtensionFilters().add(
+                    new FileChooser.ExtensionFilter("PDFファイル (*.pdf)", "*.pdf"));
+            if (vm.getCurrentFile() != null) {
+                Path dir = vm.getCurrentFile().toAbsolutePath().getParent();
+                if (dir != null) {
+                    chooser.setInitialDirectory(dir.toFile());
+                }
+            }
+            File target = chooser.showSaveDialog(stage);
+            if (target != null) {
+                vm.getPageEditor().splitPdf(from - 1, to - 1, target.toPath());
+            }
+        });
+    }
+
+    private void showInfoAlert(String message) {
+        Alert alert = new Alert(Alert.AlertType.WARNING);
+        alert.setTitle("PPAP2");
+        alert.setHeaderText(null);
+        alert.setContentText(message);
+        alert.initOwner(stage);
+        alert.showAndWait();
+    }
+
+    /** 選択中の annotation を全て削除する。 */
+    private void deleteSelection() {
+        vm.getAnnotations().delete(List.copyOf(vm.getAnnotations().getSelection()));
+    }
+
+    /**
+     * Undo/Redo/削除のショートカット（Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z / Delete）。
+     * テキスト入力中は適用しない（仕様24：テキスト編集は確定時に1 Undo）。
+     */
+    private void installEditShortcuts() {
+        root.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
+            if (e.getTarget() instanceof TextInputControl) {
+                return;
+            }
+            if (e.isControlDown() && e.getCode() == KeyCode.Z && !e.isShiftDown()) {
+                if (vm.getUndoRedo().canUndoProperty().get()) {
+                    vm.getUndoRedo().undo();
+                    e.consume();
+                }
+            } else if (e.isControlDown()
+                    && (e.getCode() == KeyCode.Y
+                        || (e.getCode() == KeyCode.Z && e.isShiftDown()))) {
+                if (vm.getUndoRedo().canRedoProperty().get()) {
+                    vm.getUndoRedo().redo();
+                    e.consume();
+                }
+            } else if (e.getCode() == KeyCode.DELETE) {
+                if (!vm.getAnnotations().getSelection().isEmpty()) {
+                    deleteSelection();
+                    e.consume();
+                }
+            }
+        });
+    }
+
+    private String layoutName(PdfViewerViewModel.PageLayout layout) {
+        return switch (layout) {
+            case SINGLE -> "単ページ";
+            case CONTINUOUS -> "連続";
+            case FACING -> "見開き";
+        };
+    }
+
+    private MenuItem[] buildZoomMenuItems() {
+        MenuItem[] items = new MenuItem[ZOOM_PRESETS.length];
+        for (int i = 0; i < ZOOM_PRESETS.length; i++) {
+            double preset = ZOOM_PRESETS[i];
+            items[i] = new MenuItem(MessageFormat.format("ズーム {0,number,percent}", preset));
+            items[i].setOnAction(e -> vm.getViewer().setZoom(preset));
+        }
+        return items;
+    }
+
+    private void rebuildRecentMenu(List<Path> files) {
+        recentMenu.getItems().clear();
+        if (files.isEmpty()) {
+            MenuItem empty = new MenuItem("（履歴なし）");
+            empty.setDisable(true);
+            recentMenu.getItems().add(empty);
+            return;
+        }
+        for (Path file : files) {
+            MenuItem item = new MenuItem(file.toString());
+            item.setOnAction(e -> vm.loadFile(file));
+            recentMenu.getItems().add(item);
+        }
+    }
+
+    // ------------------------------------------------------- split control
+
+    /** 分割表示制御バー（同期コンボ / Swap / 分割解除）。分割ON時のみ表示。 */
+    private HBox buildSplitControlBar() {
+        HBox bar = new HBox(6);
+        bar.getStyleClass().add("split-control-bar");
+        bar.setManaged(false);
+        bar.setVisible(false);
+
+        Label syncLabel = new Label("同期:");
+        syncLabel.getStyleClass().add("split-label");
+
+        ComboBox<String> syncCombo = new ComboBox<>();
+        syncCombo.getStyleClass().add("sync-combo");
+        syncCombo.getItems().addAll("OFF", "ミラー");
+        syncCombo.getSelectionModel().selectFirst();
+        syncCombo.getSelectionModel().selectedItemProperty().addListener((o, ov, nv) ->
+                vm.getViewer().mirrorModeProperty().set("ミラー".equals(nv)));
+
+        Button swapButton = new Button("Swap");
+        swapButton.getStyleClass().add("split-button");
+        swapButton.setOnAction(e -> vm.getViewer().swapViews());
+
+        Button unsplitButton = new Button("分割解除");
+        unsplitButton.getStyleClass().add("split-button");
+        unsplitButton.setOnAction(e -> vm.getViewer().splitModeProperty().set(false));
+
+        bar.getChildren().addAll(syncLabel, syncCombo, swapButton, unsplitButton);
+
+        vm.getViewer().splitModeProperty().addListener((o, ov, nv) -> {
+            boolean wasInSplit = splitPane.getItems().size() > 1;
+            if (nv && !wasInSplit) {
+                splitPane.getItems().add(viewerB.getNode());
+                splitPane.setDividerPosition(0, 0.5);
+            } else if (!nv && wasInSplit) {
+                splitPane.getItems().remove(viewerB.getNode());
+            }
+            bar.setManaged(nv);
+            bar.setVisible(nv);
+        });
+        return bar;
+    }
+
+    // -------------------------------------------------------------- toolbar
+
+    private ComboBox<Double> buildZoomCombo() {
+        ComboBox<Double> combo = new ComboBox<Double>();
+        combo.getStyleClass().add("zoom-combo");
+        combo.setEditable(true);
+        combo.setPrefWidth(84);
+        for (double preset : ZOOM_PRESETS) {
+            combo.getItems().add(preset);
+        }
+        StringConverter<Double> converter = new StringConverter<>() {
+            @Override
+            public String toString(Double value) {
+                if (value == null) {
+                    return "";
+                }
+                return MessageFormat.format("{0,number,percent}", value);
+            }
+
+            @Override
+            public Double fromString(String text) {
+                if (text == null || text.isBlank()) {
+                    return null;
+                }
+                try {
+                    String t = text.replace("%", "").trim();
+                    double v = Double.parseDouble(t);
+                    return t.contains(".") || v > 1 ? v : v / 100.0;
+                } catch (NumberFormatException e) {
+                    return null;
+                }
+            }
+        };
+        combo.setConverter(converter);
+        // ドロップダウン選択・Enter確定の両方でエディタのテキストを解釈してズームへ反映する
+        combo.setOnAction(e -> {
+            Double value = combo.getConverter().fromString(combo.getEditor().getText());
+            if (value != null) {
+                vm.getViewer().setZoom(value);
+            } else {
+                syncZoomEditor(vm.getViewer().getState().getZoom());
+            }
+        });
+        return combo;
+    }
+
+    private HBox buildToolbar() {
+        HBox toolbar = new HBox(6);
+        toolbar.getStyleClass().add("toolbar");
+
+        Button openButton = new Button("開く");
+        openButton.setOnAction(e -> showOpenFileChooser());
+        Button saveButton = new Button("保存");
+        saveButton.disableProperty().bind(vm.currentFileProperty().isNull());
+        saveButton.setOnAction(e -> vm.save());
+
+        Button prevButton = new Button("‹");
+        prevButton.getStyleClass().add("page-nav");
+        prevButton.setOnAction(e -> vm.getViewer().previousPage());
+        Button nextButton = new Button("›");
+        nextButton.getStyleClass().add("page-nav");
+        nextButton.setOnAction(e -> vm.getViewer().nextPage());
+
+        pageField.getStyleClass().add("page-field");
+        pageField.setPrefWidth(48);
+        TextFormatter<String> formatter = new TextFormatter<>((UnaryOperator<TextFormatter.Change>) change ->
+                change.getControlNewText().matches("\\d*") ? change : null);
+        pageField.setTextFormatter(formatter);
+        pageField.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
+            if (e.getCode() == KeyCode.ENTER) {
+                try {
+                    vm.getViewer().goToPage(Integer.parseInt(pageField.getText()));
+                } catch (NumberFormatException ignore) {
+                    // 不正入力は無視
+                }
+                e.consume();
+            }
+        });
+
+        pageCountLabel.getStyleClass().add("page-count");
+
+        Button splitButton = new Button("分割");
+        splitButton.getStyleClass().add("split-toggle");
+        splitButton.setOnAction(e ->
+                vm.getViewer().splitModeProperty().set(!vm.getViewer().isSplitMode()));
+
+        toolbar.getChildren().addAll(openButton, saveButton,
+                toolbarSeparator(), prevButton, pageField, pageCountLabel, nextButton,
+                toolbarSeparator(), zoomCombo, toolbarSeparator(), splitButton);
+        return toolbar;
+    }
+
+    private Region toolbarSeparator() {
+        Region separator = new Region();
+        separator.getStyleClass().add("toolbar-separator");
+        separator.setPrefWidth(2);
+        separator.setPrefHeight(22);
+        return separator;
+    }
+
+    // ------------------------------------------------------------- bindings
+
+    private void bindState() {
+        ViewerState state = vm.getViewer().getState();
+
+        statusBar.messageProperty().bind(vm.statusMessageProperty());
+        statusBar.textInfoStatusProperty().bind(vm.textInfoStatusProperty());
+
+        vm.getViewer().pageCountProperty().addListener((o, ov, nv) -> {
+            pageCountLabel.setText("/ " + nv.intValue());
+            updateStatusBarPage();
+        });
+        state.pageProperty().addListener((o, ov, nv) -> {
+            if (!pageField.isFocused()) {
+                pageField.setText(String.valueOf(nv.intValue()));
+            }
+            thumbnailVm.setCurrentPage(nv.intValue());
+            updateStatusBarPage();
+        });
+        state.zoomProperty().addListener((o, ov, nv) -> {
+            syncZoomEditor(nv.doubleValue());
+            updateStatusBarPage();
+        });
+        syncZoomEditor(state.getZoom());
+        pageCountLabel.setText("/ " + vm.getViewer().getPageCount());
+        thumbnailVm.setCurrentPage(state.getPage());
+        updateStatusBarPage();
+
+        vm.getRecentFiles().addListener((ListChangeListener<Path>) change ->
+                rebuildRecentMenu(vm.getRecentFiles()));
+        rebuildRecentMenu(vm.getRecentFiles());
+
+        // 文書変更 → サムネイル再構築
+        vm.getViewer().documentProperty().addListener((o, ov, nv) ->
+                thumbnailVm.rebuild(nv));
+        // ページ編集（挿入・削除・回転・複製・並べ替え・結合・分割）→ サムネイル再構築
+        vm.structureVersionProperty().addListener((o, ov, nv) ->
+                thumbnailVm.rebuild(vm.getViewer().getDocument()));
+        thumbnailVm.rebuild(vm.getViewer().getDocument());
+    }
+
+    private void syncZoomEditor(double zoom) {
+        zoomCombo.getEditor().setText(MessageFormat.format("{0,number,percent}", zoom));
+    }
+
+    private void updateStatusBarPage() {
+        ViewerState state = vm.getViewer().getState();
+        int page = state.getPage();
+        int count = vm.getViewer().getPageCount();
+        double zoom = state.getZoom();
+        statusBar.pageInfoProperty().set(MessageFormat.format(
+                "{0} / {1} ページ  •  ズーム {2,number,percent}", page, count, zoom));
+    }
+
+    // ------------------------------------------------------------- file I/O
+
+    private void showOpenFileChooser() {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("PDFを開く");
+        chooser.getExtensionFilters().add(
+                new FileChooser.ExtensionFilter("PDFファイル (*.pdf)", "*.pdf"));
+        if (vm.getCurrentFile() != null) {
+            Path dir = vm.getCurrentFile().toAbsolutePath().getParent();
+            if (dir != null) {
+                chooser.setInitialDirectory(dir.toFile());
+            }
+        }
+        File file = chooser.showOpenDialog(stage);
+        if (file != null) {
+            vm.loadFile(file.toPath());
+        }
+    }
+
+    private void showSaveFileChooser() {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("名前を付けて保存");
+        chooser.getExtensionFilters().add(
+                new FileChooser.ExtensionFilter("PDFファイル (*.pdf)", "*.pdf"));
+        Path current = vm.getCurrentFile();
+        if (current != null) {
+            chooser.setInitialDirectory(current.toAbsolutePath().getParent().toFile());
+            chooser.setInitialFileName(current.getFileName().toString());
+        }
+        File file = chooser.showSaveDialog(stage);
+        if (file != null) {
+            vm.saveAs(file.toPath());
+        }
+    }
+
+    // ------------------------------------------------------------ drag&drop
+
+    private void installDragAndDrop() {
+        root.setOnDragOver(e -> {
+            Dragboard board = e.getDragboard();
+            if (board.hasFiles() && board.getFiles().stream()
+                    .anyMatch(f -> f.getName().toLowerCase().endsWith(".pdf"))) {
+                e.acceptTransferModes(TransferMode.COPY);
+            }
+            e.consume();
+        });
+        root.setOnDragDropped(e -> {
+            Dragboard board = e.getDragboard();
+            boolean done = false;
+            if (board.hasFiles()) {
+                List<File> pdfs = board.getFiles().stream()
+                        .filter(f -> f.getName().toLowerCase().endsWith(".pdf"))
+                        .toList();
+                if (!pdfs.isEmpty()) {
+                    vm.loadFile(pdfs.get(0).toPath());
+                    done = true;
+                }
+            }
+            e.setDropCompleted(done);
+            e.consume();
+        });
+    }
+}

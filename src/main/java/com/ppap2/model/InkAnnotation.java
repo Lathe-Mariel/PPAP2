@@ -1,0 +1,100 @@
+package com.ppap2.model;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
+
+import javafx.geometry.Rectangle2D;
+import javafx.scene.paint.Color;
+
+/** 手書き注釈（Subtype=Ink）。複数ストロークで構成される。 */
+public final class InkAnnotation extends PdfAnnotationObject {
+
+    private final List<InkStroke> strokes = new ArrayList<>();
+    private float strokeWidth;
+    /** 不透明度（0.0〜1.0）。 */
+    private double opacity;
+
+    public InkAnnotation(PDAnnotation original, Color color, float strokeWidth, double opacity,
+            List<InkStroke> strokes) {
+        super(original, unionOf(strokes, strokeWidth), color);
+        this.strokes.addAll(strokes);
+        this.strokeWidth = strokeWidth;
+        this.opacity = opacity;
+    }
+
+    public InkAnnotation(Color color, float strokeWidth, double opacity) {
+        super(null, new Rectangle2D(0, 0, 1, 1), color);
+        this.strokeWidth = strokeWidth;
+        this.opacity = opacity;
+    }
+
+    @Override
+    public String getSubtype() {
+        return "Ink";
+    }
+
+    public List<InkStroke> getStrokes() {
+        return strokes;
+    }
+
+    public void addStroke(InkStroke stroke) {
+        strokes.add(stroke);
+        setBounds(unionOf(strokes, strokeWidth));
+    }
+
+    public float getStrokeWidth() {
+        return strokeWidth;
+    }
+
+    public void setStrokeWidth(float strokeWidth) {
+        this.strokeWidth = Math.max(0.1f, strokeWidth);
+        markDirty();
+    }
+
+    public double getOpacity() {
+        return opacity;
+    }
+
+    public void setOpacity(double opacity) {
+        this.opacity = Math.max(0.05, Math.min(1, opacity));
+        markDirty();
+    }
+
+    @Override
+    public void translate(double dx, double dy) {
+        List<InkStroke> moved = new ArrayList<>(strokes.size());
+        for (InkStroke s : strokes) {
+            InkStroke t = new InkStroke();
+            for (InkPoint p : s.getPoints()) {
+                t.addPoint(new InkPoint(p.getX() + dx, p.getY() + dy, p.getPressure()));
+            }
+            moved.add(t);
+        }
+        strokes.clear();
+        strokes.addAll(moved);
+        super.translate(dx, dy);
+    }
+
+    private static Rectangle2D unionOf(List<InkStroke> strokes, float strokeWidth) {
+        if (strokes == null || strokes.isEmpty()) {
+            return new Rectangle2D(0, 0, 1, 1);
+        }
+        double minX = Double.MAX_VALUE;
+        double minY = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
+        for (InkStroke s : strokes) {
+            for (InkPoint p : s.getPoints()) {
+                minX = Math.min(minX, p.getX());
+                minY = Math.min(minY, p.getY());
+                maxX = Math.max(maxX, p.getX());
+                maxY = Math.max(maxY, p.getY());
+            }
+        }
+        double pad = strokeWidth;
+        return new Rectangle2D(minX - pad, minY - pad,
+                (maxX - minX) + pad * 2, (maxY - minY) + pad * 2);
+    }
+}

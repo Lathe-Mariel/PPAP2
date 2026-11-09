@@ -1,0 +1,273 @@
+package com.ppap2.adapter;
+
+import java.io.IOException;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
+
+import org.apache.pdfbox.cos.COSArray;
+import org.apache.pdfbox.cos.COSBase;
+import org.apache.pdfbox.cos.COSDictionary;
+import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.graphics.color.PDColor;
+import org.apache.pdfbox.pdmodel.graphics.color.PDDeviceRGB;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationCircle;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationFreeText;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationHighlight;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationInk;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLine;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationMarkup;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationRubberStamp;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationSquare;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationText;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationTextMarkup;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDBorderStyleDictionary;
+
+import com.ppap2.model.ArrowStyle;
+import com.ppap2.model.CircleAnnotation;
+import com.ppap2.model.CommentAnnotation;
+import com.ppap2.model.CommentStatus;
+import com.ppap2.model.HighlightAnnotation;
+import com.ppap2.model.ImageAnnotation;
+import com.ppap2.model.InkAnnotation;
+import com.ppap2.model.InkStroke;
+import com.ppap2.model.LineAnnotation;
+import com.ppap2.model.PdfAnnotationObject;
+import com.ppap2.model.PdfDocument;
+import com.ppap2.model.PdfPage;
+import com.ppap2.model.SquareAnnotation;
+import com.ppap2.model.TextMemoAnnotation;
+
+import javafx.geometry.Rectangle2D;
+import javafx.scene.paint.Color;
+
+/**
+ * 保存時にメモリモデルの annotation を PDDocument へ反映する。
+ *
+ * <p>ポリシー：未編集（dirty=false）の annotation は元の PDAnnotation を一切変更しない。
+ * dirty のみ内容を更新して appearance を再生成する。新規は作成して /Annots へ追加する。
+ * モデルから削除済み（参照されなくなった）ものだけを /Annots から取り除く。
+ * Popup などモデル化対象外はページの温存リストにより保持される。</p>
+ */
+public final class PdfAnnotationWriter {
+
+    private final AppearanceStreamGenerator appearanceGenerator;
+
+    public PdfAnnotationWriter(PDDocument pdDocument) {
+        this.appearanceGenerator = new AppearanceStreamGenerator(pdDocument);
+    }
+
+    /** 保存前に呼び、全ページのモデル変更を PDDocument へ反映する。 */
+    public void apply(PdfDocument doc) throws IOException {
+        try {
+            for (PdfPage page : doc.getPages()) {
+                applyPage(page);
+            }
+        } finally {
+            appearanceGenerator.close();
+        }
+    }
+
+    private void applyPage(PdfPage page) throws IOException {
+        COSArray annots = annotsArrayOf(page.getPdPage());
+        Set<COSDictionary> keep = Collections.newSetFromMap(new IdentityHashMap<>());
+
+        for (PDAnnotation preserved : page.getPreservedAnnotations()) {
+            keep.add(preserved.getCOSObject());
+        }
+
+        for (PdfAnnotationObject model : page.getAnnotations()) {
+            PDAnnotation target = model.getOriginal().orElse(null);
+            if (target == null) {
+                target = createAnnotation(model);
+                annots.add(target.getCOSObject());
+                model.setOriginal(target);
+                populate(target, model);
+            } else if (model.isDirty()) {
+                populate(target, model);
+            }
+            keep.add(target.getCOSObject());
+        }
+
+        // モデルから削除された annotation を /Annots から除去する
+        for (int i = annots.size() - 1; i >= 0; i--) {
+            COSBase el = annots.getObject(i);
+            if (!(el instanceof COSDictionary dict) || !keep.contains(dict)) {
+                annots.remove(i);
+            }
+        }
+    }
+
+    private COSArray annotsArrayOf(PDPage pdPage) {
+        COSBase annotsBase = pdPage.getCOSObject().getDictionaryObject(COSName.ANNOTS);
+        if (annotsBase instanceof COSArray annots) {
+            return annots;
+        }
+        COSArray created = new COSArray();
+        pdPage.getCOSObject().setItem(COSName.ANNOTS, created);
+        return created;
+    }
+
+    /** モデルに対応する新規 PDAnnotation を作成する。 */
+    private PDAnnotation createAnnotation(PdfAnnotationObject model) throws IOException {
+        return switch (model) {
+            case CommentAnnotation a -> new PDAnnotationText();
+            case TextMemoAnnotation a -> new PDAnnotationFreeText();
+            case HighlightAnnotation a -> new PDAnnotationHighlight();
+            case InkAnnotation a -> new PDAnnotationInk();
+            case LineAnnotation a -> new PDAnnotationLine();
+            case SquareAnnotation a -> new PDAnnotationSquare();
+            case CircleAnnotation a -> new PDAnnotationCircle();
+            case ImageAnnotation a -> new PDAnnotationRubberStamp();
+            default -> throw new IOException("保存未対応のannotation: " + model.getSubtype());
+        };
+    }
+
+    /** annotation へモデルの内容を反映し、appearance を再生成する。 */
+    private void populate(PDAnnotation target, PdfAnnotationObject model) throws IOException {
+        Rectangle2D b = model.getBounds();
+        target.setRectangle(new PDRectangle((float) b.getMinX(), (float) b.getMinY(),
+                (float) b.getWidth(), (float) b.getHeight()));
+        target.setPrinted(true);
+        switch (model) {
+            case CommentAnnotation c -> populateComment(target, c);
+            case TextMemoAnnotation memo -> populateTextMemo(target, memo);
+            case HighlightAnnotation h -> populateHighlight(target, h);
+            case InkAnnotation ink -> populateInk(target, ink);
+            case LineAnnotation line -> populateLine(target, line);
+            case SquareAnnotation s -> {
+                setRgbColor(target, s.getColor());
+                setBorderWidth(target, s.getStrokeWidth());
+            }
+            case CircleAnnotation c -> {
+                setRgbColor(target, c.getColor());
+                setBorderWidth(target, c.getStrokeWidth());
+            }
+            case ImageAnnotation image -> populateImage(target, image);
+            default -> throw new IOException("保存未対応のannotation: " + model.getSubtype());
+        }
+        appearanceGenerator.generate(model, target);
+    }
+
+    private void populateComment(PDAnnotation target, CommentAnnotation c) throws IOException {
+        target.setContents(c.getText());
+        PDAnnotationMarkup markup = (PDAnnotationMarkup) target;
+        markup.setTitlePopup(c.getAuthor());
+        markup.setCreationDate(c.toCalendar());
+        COSDictionary dict = target.getCOSObject();
+        if (c.getStatus() == CommentStatus.RESOLVED) {
+            dict.setString(PdfAnnotationReader.KEY_STATUS, "resolved");
+        } else {
+            dict.removeItem(PdfAnnotationReader.KEY_STATUS);
+        }
+        setRgbColor(target, c.getColor());
+    }
+
+    private void populateTextMemo(PDAnnotation target, TextMemoAnnotation memo) throws IOException {
+        target.setContents(memo.getText());
+        COSDictionary dict = target.getCOSObject();
+        dict.setString(PdfAnnotationReader.KEY_FONT, memo.getFontFamily());
+        dict.setInt(PdfAnnotationReader.KEY_ROT, memo.getRotation());
+        setRgbColor(target, memo.getColor());
+        Color color = memo.getColor();
+        String da = "/F1 " + memo.getFontSize() + " Tf "
+                + (float) color.getRed() + " " + (float) color.getGreen() + " "
+                + (float) color.getBlue() + " rg";
+        ((PDAnnotationFreeText) target).setDefaultAppearance(da);
+    }
+
+    private void populateHighlight(PDAnnotation target, HighlightAnnotation h) throws IOException {
+        setRgbColor(target, h.getColor());
+        ((PDAnnotationTextMarkup) target).setQuadPoints(toQuadPoints(h));
+    }
+
+    private void populateInk(PDAnnotation target, InkAnnotation ink) throws IOException {
+        setRgbColor(target, ink.getColor());
+        setBorderWidth(target, ink.getStrokeWidth());
+        if (ink.getOpacity() >= 1) {
+            target.getCOSObject().removeItem(PdfAnnotationReader.KEY_OPACITY);
+        } else {
+            target.getCOSObject().setFloat(PdfAnnotationReader.KEY_OPACITY,
+                    (float) ink.getOpacity());
+        }
+        float[][] inkList = new float[ink.getStrokes().size()][];
+        for (int i = 0; i < ink.getStrokes().size(); i++) {
+            InkStroke stroke = ink.getStrokes().get(i);
+            float[] pts = new float[stroke.getPoints().size() * 2];
+            for (int j = 0; j < stroke.getPoints().size(); j++) {
+                pts[j * 2] = (float) stroke.getPoints().get(j).getX();
+                pts[j * 2 + 1] = (float) stroke.getPoints().get(j).getY();
+            }
+            inkList[i] = pts;
+        }
+        ((PDAnnotationInk) target).setInkList(inkList);
+    }
+
+    private void populateLine(PDAnnotation target, LineAnnotation line) throws IOException {
+        setRgbColor(target, line.getColor());
+        setBorderWidth(target, line.getStrokeWidth());
+        PDAnnotationLine pdLine = (PDAnnotationLine) target;
+        pdLine.setLine(new float[]{
+                (float) line.getStart().getX(), (float) line.getStart().getY(),
+                (float) line.getEnd().getX(), (float) line.getEnd().getY()});
+        String[] endings = line.getArrowStyle().toLineEndings();
+        pdLine.setStartPointEndingStyle(endings[0]);
+        pdLine.setEndPointEndingStyle(endings[1]);
+    }
+
+    /** 画像注釈（仕様22: /NM にマーカーを持ち自アプリ製を判別する）。 */
+    private void populateImage(PDAnnotation target, ImageAnnotation image) {
+        String nm = target.getCOSObject().getString(COSName.NM);
+        if (nm == null || !nm.startsWith(ImageAnnotation.NM_PREFIX)) {
+            target.setAnnotationName(image.markerName());
+        }
+        target.getCOSObject().setInt(PdfAnnotationReader.KEY_ROT,
+                (int) Math.round(image.getRotation()));
+    }
+
+    private void setBorderWidth(PDAnnotation target, float width) {
+        // PDFBox 3 は PDAnnotation に BS 辞書アクセサを持たないため /BS を直接操作する
+        COSBase bsBase = target.getCOSObject().getDictionaryObject(COSName.BS);
+        PDBorderStyleDictionary style = bsBase instanceof COSDictionary bs
+                ? new PDBorderStyleDictionary(bs)
+                : new PDBorderStyleDictionary();
+        style.setWidth(Math.max(0.3f, width));
+        target.getCOSObject().setItem(COSName.BS, style);
+    }
+
+    private void setRgbColor(PDAnnotation target, Color color) {
+        target.setColor(new PDColor(new float[]{
+                (float) color.getRed(), (float) color.getGreen(), (float) color.getBlue()},
+                PDDeviceRGB.INSTANCE));
+    }
+
+    /** モデルの矩形群を QuadPoints（仕様19通り）へ変換する。 */
+    private float[] toQuadPoints(HighlightAnnotation h) {
+        float[] out = new float[h.getQuads().size() * 8];
+        int i = 0;
+        for (Rectangle2D q : h.getQuads()) {
+            out[i++] = (float) q.getMinX();
+            out[i++] = (float) q.getMaxY();
+            out[i++] = (float) q.getMaxX();
+            out[i++] = (float) q.getMaxY();
+            out[i++] = (float) q.getMinX();
+            out[i++] = (float) q.getMinY();
+            out[i++] = (float) q.getMaxX();
+            out[i++] = (float) q.getMinY();
+        }
+        return out;
+    }
+
+    /** 保存成功後に全モデルの編集フラグを落とす。 */
+    public static void markAllClean(PdfDocument doc) {
+        for (PdfPage page : doc.getPages()) {
+            for (PdfAnnotationObject model : page.getAnnotations()) {
+                model.markClean();
+            }
+        }
+    }
+}

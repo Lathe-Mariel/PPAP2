@@ -1,0 +1,179 @@
+package com.ppap2.testutil;
+
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName;
+import org.apache.pdfbox.pdmodel.graphics.color.PDColor;
+import org.apache.pdfbox.pdmodel.graphics.color.PDDeviceRGB;
+import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
+import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationStrikeout;
+
+/**
+ * テスト用PDFを生成するユーティリティ。
+ *
+ * <ul>
+ *   <li>複数ページのテキストを含むPDF</li>
+ *   <li>スキャン相当（画像のみ・テキストなし）ページ</li>
+ *   <li>他ツール製annotation（フェーズ3以降のテストで使用）</li>
+ * </ul>
+ */
+public final class TestPdfGenerator {
+
+    private TestPdfGenerator() {
+    }
+
+    /** 指定ページ数のテキストPDFを生成する。各ページに「Page N」と日本語テキスト行を含む。 */
+    public static Path generateTextPdf(Path file, int pageCount) throws IOException {
+        try (PDDocument doc = new PDDocument()) {
+            for (int i = 0; i < pageCount; i++) {
+                PDPage page = new PDPage(PDRectangle.A4);
+                doc.addPage(page);
+                try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                    cs.beginText();
+                    cs.setFont(new PDType1Font(FontName.HELVETICA), 18);
+                    cs.newLineAtOffset(72, 770);
+                    cs.showText("Page " + (i + 1));
+                    cs.endText();
+                    cs.beginText();
+                    cs.setFont(new PDType1Font(FontName.HELVETICA), 12);
+                    cs.newLineAtOffset(72, 740);
+                    cs.showText("The quick brown fox jumps over the lazy dog. OpenAI and AI are here.");
+                    cs.endText();
+                    cs.beginText();
+                    cs.setFont(new PDType1Font(FontName.HELVETICA), 12);
+                    cs.newLineAtOffset(72, 720);
+                    cs.showText("Line 2: linter words AI OpenAI appear here.");
+                    cs.endText();
+                }
+            }
+            doc.save(file.toFile());
+        }
+        return file;
+    }
+
+    /** 画像のみのページ（スキャン相当・テキストなし）を末尾に1ページ追加したPDFを生成する。 */
+    public static Path generateScanPdf(Path file) throws IOException {
+        try (PDDocument doc = new PDDocument()) {
+            // テキスト1ページ + スキャン相当1ページ
+            PDPage textPage = new PDPage(PDRectangle.A4);
+            doc.addPage(textPage);
+            try (PDPageContentStream cs = new PDPageContentStream(doc, textPage)) {
+                cs.beginText();
+                cs.setFont(new PDType1Font(FontName.HELVETICA), 18);
+                cs.newLineAtOffset(72, 770);
+                cs.showText("Text page");
+                cs.endText();
+            }
+
+            PDPage scanPage = new PDPage(PDRectangle.A4);
+            doc.addPage(scanPage);
+            PDImageXObject image = LosslessFactory.createFromImage(doc,
+                    createScanLikeImage());
+            try (PDPageContentStream cs = new PDPageContentStream(doc, scanPage)) {
+                cs.drawImage(image, 0, 0, PDRectangle.A4.getWidth(), PDRectangle.A4.getHeight());
+            }
+            doc.save(file.toFile());
+        }
+        return file;
+    }
+
+    /** スキャン風の画像（白地に灰色の「走り書き」風ノイズ）を作成する。 */
+    private static BufferedImage createScanLikeImage() {
+        int w = 595;
+        int h = 842;
+        BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setColor(Color.WHITE);
+        g.fillRect(0, 0, w, h);
+        g.setColor(Color.DARK_GRAY);
+        g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 20));
+        for (int line = 0; line < 12; line++) {
+            g.drawString("scanned line " + (line + 1), 40, 60 + line * 50);
+        }
+        g.dispose();
+        return img;
+    }
+
+    /**
+     * 他ツール製annotationを含むPDFを生成する。
+     *
+     * <ul>
+     *   <li>ページ1: appearance付き StrikeOut（Acrobat等は保存時に /AP を生成する）
+     *       + appearance無し Link（フォールバック表示対象）</li>
+     *   <li>ページ2: 90度回転したページ + appearance付き StrikeOut</li>
+     * </ul>
+     */
+    public static Path generateForeignAnnotationPdf(Path file) throws IOException {
+        try (PDDocument doc = new PDDocument()) {
+            PDPage page = new PDPage(PDRectangle.A4);
+            doc.addPage(page);
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                cs.beginText();
+                cs.setFont(new PDType1Font(FontName.HELVETICA), 12);
+                cs.newLineAtOffset(72, 720);
+                cs.showText("Foreign annotations page 1");
+                cs.endText();
+            }
+            page.getAnnotations().add(strikeOut(72, 690, 300, 14, doc));
+            PDAnnotationLink link = new PDAnnotationLink();
+            link.setRectangle(new PDRectangle(72, 660, 200, 14));
+            page.getAnnotations().add(link);
+
+            PDPage rotated = new PDPage(PDRectangle.A4);
+            rotated.setRotation(90);
+            doc.addPage(rotated);
+            rotated.getAnnotations().add(strikeOut(100, 600, 200, 14, doc));
+
+            doc.save(file.toFile());
+        }
+        return file;
+    }
+
+    /** appearance stream を生成した StrikeOut を作成する（QuadPoints は仕様19通り）。 */
+    private static PDAnnotationStrikeout strikeOut(float x, float y, float w, float h,
+            PDDocument doc) throws IOException {
+        PDAnnotationStrikeout strikeOut = new PDAnnotationStrikeout();
+        strikeOut.setRectangle(new PDRectangle(x, y, w, h));
+        strikeOut.setQuadPoints(new float[]{x, y + h, x + w, y + h, x, y, x + w, y});
+        strikeOut.setColor(new PDColor(new float[]{1, 0, 0}, PDDeviceRGB.INSTANCE));
+        strikeOut.constructAppearances(doc);
+        return strikeOut;
+    }
+
+    /** テスト用の一時ファイルパス（target/test-pdfs 配下）。 */
+    public static Path tempPath(String name) throws IOException {
+        File dir = new File("target/test-pdfs");
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new IOException("cannot create " + dir);
+        }
+        return dir.toPath().resolve(name);
+    }
+
+    /** 複数ページPDFの各ページテキスト（検索テスト用の期待値）。 */
+    public static List<String> samplePageTexts(int pageCount) {
+        List<String> texts = new ArrayList<>();
+        for (int i = 0; i < pageCount; i++) {
+            texts.add("Page " + (i + 1)
+                    + " The quick brown fox jumps over the lazy dog. OpenAI and AI are here."
+                    + " Line 2: linter words AI OpenAI appear here.");
+        }
+        return texts;
+    }
+}

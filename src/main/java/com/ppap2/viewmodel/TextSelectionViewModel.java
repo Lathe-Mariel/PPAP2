@@ -1,0 +1,202 @@
+package com.ppap2.viewmodel;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.ppap2.adapter.TextRectangleExtractor;
+import com.ppap2.adapter.TextRectangleExtractor.Glyph;
+import com.ppap2.model.PdfPage;
+import com.ppap2.model.PdfSelection;
+import com.ppap2.model.TextMemoAnnotation;
+import com.ppap2.service.PageCoordinateMapper;
+
+import javafx.beans.property.ObjectProperty;
+import javafx.beans.property.SimpleObjectProperty;
+import javafx.geometry.Point2D;
+import javafx.geometry.Rectangle2D;
+
+/**
+ * Text Selectツール（仕様10）の選択状態。1ビューアに1インスタンス。
+ *
+ * <p>文字矩形（表示空間）へのヒットテストで選択範囲を決める。
+ * 操作: ドラッグ選択 / ダブルクリック=単語 / トリプルクリック=行 / Shift選択。</p>
+ */
+public final class TextSelectionViewModel {
+
+    private final TextRectangleExtractor extractor;
+
+    private final ObjectProperty<PdfSelection> selection = new SimpleObjectProperty<>();
+    /** Shift選択の基準点（表示空間）。 */
+    private Point2D anchor;
+
+    public TextSelectionViewModel(TextRectangleExtractor extractor) {
+        this.extractor = extractor;
+    }
+
+    public ObjectProperty<PdfSelection> selectionProperty() {
+        return selection;
+    }
+
+    public PdfSelection getSelection() {
+        return selection.get();
+    }
+
+    public void clear() {
+        anchor = null;
+        selection.set(null);
+    }
+
+    /** ドラッグ選択開始（表示空間）。既存選択を解除する。 */
+    public void beginDrag(PdfPage page, Point2D start) {
+        anchor = start;
+        // ドラッグ中の空選択状態
+        selection.set(new PdfSelection(page.getPageIndex(), "", List.of()));
+    }
+
+    /** ドラッグ選択の更新（表示空間矩形に中心点が含まれる文字を選ぶ）。 */
+    public void dragTo(PdfPage page, Point2D current) {
+        if (anchor == null) {
+            return;
+        }
+        applyRange(page, anchor, current);
+    }
+
+    /** Shift選択: 前回の基準点から現在位置まで選ぶ。 */
+    public void extendTo(PdfPage page, Point2D current) {
+        Point2D from = anchor != null ? anchor : current;
+        anchor = from;
+        applyRange(page, from, current);
+    }
+
+    /** ダブルクリック = 単語選択。 */
+    public void selectWordAt(PdfPage page, Point2D point) {
+        anchor = point;
+        List<Glyph> glyphs = extractor.getGlyphs(page);
+        int index = glyphAt(glyphs, point);
+        if (index < 0) {
+            selection.set(new PdfSelection(page.getPageIndex(), "", List.of()));
+            return;
+        }
+        // 前後に空白を挟まない範囲を単語とする
+        int from = index;
+        while (from > 0 && !glyphs.get(from - 1).isWhitespace()) {
+            from--;
+        }
+        int to = index;
+        while (to + 1 < glyphs.size() && !glyphs.get(to + 1).isWhitespace()) {
+            to++;
+        }
+        setSelected(page, glyphs.subList(from, to + 1));
+    }
+
+    /** トリプルクリック = 行選択。 */
+    public void selectLineAt(PdfPage page, Point2D point) {
+        anchor = point;
+        List<Glyph> glyphs = extractor.getGlyphs(page);
+        int index = glyphAt(glyphs, point);
+        if (index < 0) {
+            selection.set(new PdfSelection(page.getPageIndex(), "", List.of()));
+            return;
+        }
+        List<Integer> line = sameLineGlyphs(glyphs, index);
+        List<Glyph> selected = new ArrayList<>();
+        for (int i : line) {
+            selected.add(glyphs.get(i));
+        }
+        setSelected(page, selected);
+    }
+
+    /**
+     * テキストメモ本文を丸ごと選択する（仕様10: 対象 = 元PDFテキスト + テキストメモ本文）。
+     * メモの表示空間矩形を選択範囲として扱う。
+     */
+    public void selectMemo(PdfPage page, TextMemoAnnotation memo) {
+        anchor = null;
+        Rectangle2D display = PageCoordinateMapper.rectToDisplay(memo.getBounds(), page);
+        selection.set(new PdfSelection(page.getPageIndex(), memo.getText(), List.of(display)));
+    }
+
+    // ------------------------------------------------------------------ core
+
+    private void applyRange(PdfPage page, Point2D from, Point2D to) {
+        Rectangle2D range = new Rectangle2D(
+                Math.min(from.getX(), to.getX()),
+                Math.min(from.getY(), to.getY()),
+                Math.abs(to.getX() - from.getX()),
+                Math.abs(to.getY() - from.getY()));
+        List<Glyph> glyphs = extractor.getGlyphs(page);
+        List<Glyph> selected = new ArrayList<>();
+        for (Glyph g : glyphs) {
+            if (range.contains(g.getCenterX(), g.getCenterY())) {
+                selected.add(g);
+            }
+        }
+        setSelected(page, selected);
+    }
+
+    private void setSelected(PdfPage page, List<Glyph> selected) {
+        if (selected.isEmpty()) {
+            selection.set(new PdfSelection(page.getPageIndex(), "", List.of()));
+            return;
+        }
+        StringBuilder text = new StringBuilder();
+        List<Rectangle2D> lineRects = new ArrayList<>();
+        List<Glyph> line = new ArrayList<>();
+        for (Glyph g : selected) {
+            if (!line.isEmpty() && !sameLine(line.getLast(), g)) {
+                lineRects.add(union(line));
+                text.append('\n');
+                line.clear();
+            }
+            text.append(g.text());
+            line.add(g);
+        }
+        if (!line.isEmpty()) {
+            lineRects.add(union(line));
+        }
+        selection.set(new PdfSelection(page.getPageIndex(), text.toString(), lineRects));
+    }
+
+    /** 2文字が同じ視覚行に属するか（高さの過半が重なる）。 */
+    private static boolean sameLine(Glyph a, Glyph b) {
+        double top = Math.max(a.bounds().getMinY(), b.bounds().getMinY());
+        double bottom = Math.min(a.bounds().getMaxY(), b.bounds().getMaxY());
+        return bottom - top > Math.min(a.bounds().getHeight(), b.bounds().getHeight()) / 2;
+    }
+
+    /** index と同じ行の文字インデックス一覧。 */
+    private static List<Integer> sameLineGlyphs(List<Glyph> glyphs, int index) {
+        List<Integer> result = new ArrayList<>();
+        for (int i = 0; i < glyphs.size(); i++) {
+            if (sameLine(glyphs.get(i), glyphs.get(index))) {
+                result.add(i);
+            }
+        }
+        return result;
+    }
+
+    private static Rectangle2D union(List<Glyph> glyphs) {
+        double minX = Double.MAX_VALUE;
+        double minY = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
+        for (Glyph g : glyphs) {
+            minX = Math.min(minX, g.bounds().getMinX());
+            minY = Math.min(minY, g.bounds().getMinY());
+            maxX = Math.max(maxX, g.bounds().getMaxX());
+            maxY = Math.max(maxY, g.bounds().getMaxY());
+        }
+        return new Rectangle2D(minX, minY, maxX - minX, maxY - minY);
+    }
+
+    /** 点を含む最前面の文字（表示空間）。 */
+    private static int glyphAt(List<Glyph> glyphs, Point2D point) {
+        for (int i = 0; i < glyphs.size(); i++) {
+            Rectangle2D b = glyphs.get(i).bounds();
+            if (b.contains(point)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+}

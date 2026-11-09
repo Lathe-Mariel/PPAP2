@@ -1,0 +1,341 @@
+package com.ppap2.view;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+import com.ppap2.model.PdfDocument;
+import com.ppap2.model.PdfPage;
+import com.ppap2.viewmodel.PdfViewerViewModel.PageLayout;
+
+import javafx.geometry.Rectangle2D;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
+
+/**
+ * 単一・連続・見開きの3表示方式を扱う仮想化ページレイアウト。
+ *
+ * <p>全ページ分のスロット（プレースホルダ）を保持し、可視範囲±1ページ分のみ
+ * {@link PageNode} を実体化する（スクロールに応じて差し替え）。
+ * 見開き表示では表紙（1ページ目）は右側に単独配置する。</p>
+ */
+final class PageLayoutEngine extends Region {
+
+    /** 1ページ分のスロット。実体化中は PageNode を子に持つ。 */
+    static final class Slot extends StackPane {
+
+        final int pageIndex;
+        PageNode node;
+        double x;
+        double y;
+        double w;
+        double h;
+
+        Slot(int pageIndex) {
+            this.pageIndex = pageIndex;
+            getStyleClass().add("page-slot");
+        }
+
+        boolean isRealized() {
+            return node != null;
+        }
+    }
+
+    private static final double GAP = 16;
+    private static final double MARGIN = 24;
+    /** 可視範囲の前後に実体化する余裕（ビューポート高の倍率）。 */
+    private static final double REALIZE_MARGIN = 3.0;
+
+    private final Consumer<Slot> realizeHandler;
+
+    private PdfDocument document;
+    private PageLayout mode = PageLayout.SINGLE;
+    private double zoom = 1.0;
+    private int currentPageIndex = 0;
+    private final List<Slot> slots = new ArrayList<>();
+    private Rectangle2D visibleRect = new Rectangle2D(0, 0, 0, 0);
+    private double contentWidth;
+    private double contentHeight;
+
+    PageLayoutEngine(Consumer<Slot> realizeHandler) {
+        this.realizeHandler = realizeHandler;
+        getStyleClass().add("page-layout-engine");
+    }
+
+    // ------------------------------------------------------------- settings
+
+    void setDocument(PdfDocument document) {
+        this.document = document;
+        rebuild();
+    }
+
+    void setMode(PageLayout mode) {
+        this.mode = mode;
+        rebuild();
+    }
+
+    void setZoom(double zoom) {
+        this.zoom = zoom;
+        recomputeLayout();
+        // 実体化済みスロットは再実体化されないため、ページ表示サイズと
+        // annotation オーバーレイの倍率・ラスタを新しいズームへ更新する
+        for (Slot slot : slots) {
+            if (slot.isRealized()) {
+                slot.node.updateSize(zoom);
+                realizeHandler.accept(slot);
+            }
+        }
+        applyRealization();
+        requestLayout();
+    }
+
+    /** SINGLE表示で表示するページを変更する。 */
+    void setCurrentPageIndex(int index) {
+        this.currentPageIndex = index;
+        if (mode == PageLayout.SINGLE) {
+            rebuild();
+        }
+    }
+
+    // ------------------------------------------------------------- geometry
+
+    /** ビューワから呼ばれる。エンジンlocal座標系での可視矩形。 */
+    void updateVisibleRect(Rectangle2D rect) {
+        this.visibleRect = rect == null ? new Rectangle2D(0, 0, 0, 0) : rect;
+        applyRealization();
+    }
+
+    /** 可視範囲の最上位ページ（0始まり）。特定不能時は -1。 */
+    int getTopVisiblePage() {
+        if (mode == PageLayout.SINGLE) {
+            return slots.isEmpty() ? -1 : slots.get(0).pageIndex;
+        }
+        for (Slot slot : slots) {
+            if (visibleRect.intersects(slot.x, slot.y, slot.w, slot.h)) {
+                return slot.pageIndex;
+            }
+        }
+        return -1;
+    }
+
+    /** スクロール位置合わせ用：スロット上端のY座標（エンジンlocal、余白GAP分上）。 */
+    double slotTopY(int pageIndex) {
+        for (Slot slot : slots) {
+            if (slot.pageIndex == pageIndex) {
+                return Math.max(0, slot.y - GAP);
+            }
+        }
+        return 0;
+    }
+
+    /** 指定ページを含むスロットを返す。 */
+    Slot findSlot(int pageIndex) {
+        for (Slot slot : slots) {
+            if (slot.pageIndex == pageIndex) {
+                return slot;
+            }
+        }
+        return null;
+    }
+
+    PdfPage pageOf(Slot slot) {
+        return document == null ? null : document.getPage(slot.pageIndex);
+    }
+
+    double getContentHeight() {
+        return contentHeight;
+    }
+
+    double getContentWidth() {
+        return contentWidth;
+    }
+
+    // -------------------------------------------------------------- rebuild
+
+    /** モード・文書変更時にスロット構成を作り直す。 */
+    private void rebuild() {
+        for (Slot slot : slots) {
+            if (slot.isRealized()) {
+                unrealize(slot);
+            }
+        }
+        slots.clear();
+        getChildren().clear();
+        if (document == null || document.getPageCount() == 0) {
+            contentWidth = 0;
+            contentHeight = 0;
+            setPrefSize(0, 0);
+            return;
+        }
+        int pageCount = document.getPageCount();
+        switch (mode) {
+            case SINGLE -> slots.add(new Slot(clampIndex(currentPageIndex)));
+            case CONTINUOUS -> {
+                for (int i = 0; i < pageCount; i++) {
+                    slots.add(new Slot(i));
+                }
+            }
+            case FACING -> {
+                for (int i = 0; i < pageCount; i++) {
+                    slots.add(new Slot(i));
+                }
+            }
+            default -> throw new AssertionError(mode);
+        }
+        getChildren().addAll(slots);
+        recomputeLayout();
+        applyRealization();
+        requestLayout();
+    }
+
+    /** スロットの位置・サイズを再計算する（ズーム変更含む）。 */
+    private void recomputeLayout() {
+        if (document == null || slots.isEmpty()) {
+            return;
+        }
+        double maxRowWidth = 0;
+        double y = MARGIN;
+        switch (mode) {
+            case SINGLE -> {
+                Slot slot = slots.get(0);
+                PdfPage page = document.getPage(slot.pageIndex);
+                slot.w = page.getDisplayWidth() * zoom;
+                slot.h = page.getDisplayHeight() * zoom;
+                slot.x = MARGIN;
+                slot.y = MARGIN;
+                maxRowWidth = slot.w;
+                y = MARGIN + slot.h + MARGIN;
+                slot.setPrefSize(slot.w, slot.h);
+            }
+            case CONTINUOUS -> {
+                for (Slot slot : slots) {
+                    PdfPage page = document.getPage(slot.pageIndex);
+                    slot.w = page.getDisplayWidth() * zoom;
+                    slot.h = page.getDisplayHeight() * zoom;
+                    slot.x = MARGIN;
+                    slot.y = y;
+                    maxRowWidth = Math.max(maxRowWidth, slot.w);
+                    y += slot.h + GAP;
+                    slot.setPrefSize(slot.w, slot.h);
+                }
+                y += MARGIN - GAP;
+            }
+            case FACING -> {
+                // 2ページ目以降の左列幅（表紙の右寄せ基準）
+                double leftColumnWidth = document.getPageCount() > 1
+                        ? document.getPage(1).getDisplayWidth() * zoom
+                        : document.getPage(0).getDisplayWidth() * zoom;
+                int i = 0;
+                while (i < slots.size()) {
+                    Slot left;
+                    Slot right;
+                    if (i == 0) {
+                        // 表紙（1ページ目）は右側に単独
+                        left = null;
+                        right = slots.get(i);
+                        right.w = document.getPage(right.pageIndex).getDisplayWidth() * zoom;
+                        right.h = document.getPage(right.pageIndex).getDisplayHeight() * zoom;
+                        right.x = MARGIN + leftColumnWidth + GAP;
+                        right.y = y;
+                        right.setPrefSize(right.w, right.h);
+                        maxRowWidth = Math.max(maxRowWidth, right.x + right.w - MARGIN);
+                        y += right.h + GAP;
+                        i++;
+                        continue;
+                    }
+                    left = slots.get(i);
+                    right = (i + 1 < slots.size()) ? slots.get(i + 1) : null;
+                    left.w = document.getPage(left.pageIndex).getDisplayWidth() * zoom;
+                    left.h = document.getPage(left.pageIndex).getDisplayHeight() * zoom;
+                    left.x = MARGIN;
+                    left.y = y;
+                    left.setPrefSize(left.w, left.h);
+                    double rowHeight = left.h;
+                    double rowWidth = left.w;
+                    if (right != null) {
+                        right.w = document.getPage(right.pageIndex).getDisplayWidth() * zoom;
+                        right.h = document.getPage(right.pageIndex).getDisplayHeight() * zoom;
+                        right.x = MARGIN + left.w + GAP;
+                        right.y = y;
+                        right.setPrefSize(right.w, right.h);
+                        rowHeight = Math.max(rowHeight, right.h);
+                        rowWidth += GAP + right.w;
+                    }
+                    maxRowWidth = Math.max(maxRowWidth, rowWidth);
+                    y += rowHeight + GAP;
+                    i += right != null ? 2 : 1;
+                }
+                y += MARGIN - GAP;
+            }
+            default -> throw new AssertionError(mode);
+        }
+        contentWidth = maxRowWidth + MARGIN * 2;
+        contentHeight = y;
+        setPrefSize(contentWidth, contentHeight);
+    }
+
+    private int clampIndex(int index) {
+        if (document == null || document.getPageCount() == 0) {
+            return 0;
+        }
+        return Math.max(0, Math.min(document.getPageCount() - 1, index));
+    }
+
+    // -------------------------------------------------------- virtualization
+
+    private void applyRealization() {
+        Rectangle2D expanded = new Rectangle2D(
+                visibleRect.getMinX() - visibleRect.getWidth() * (REALIZE_MARGIN - 1) / 2,
+                visibleRect.getMinY() - visibleRect.getHeight() * (REALIZE_MARGIN - 1) / 2,
+                visibleRect.getWidth() * REALIZE_MARGIN,
+                visibleRect.getHeight() * REALIZE_MARGIN);
+        for (Slot slot : slots) {
+            boolean near = slot.w <= 0
+                    ? mode == PageLayout.SINGLE
+                    : expanded.intersects(slot.x, slot.y, slot.w, slot.h);
+            if (near && !slot.isRealized()) {
+                realize(slot);
+            } else if (!near && slot.isRealized()) {
+                unrealize(slot);
+            }
+        }
+    }
+
+    private void realize(Slot slot) {
+        PdfPage page = pageOf(slot);
+        if (page == null) {
+            return;
+        }
+        PageNode node = new PageNode(page);
+        node.updateSize(zoom);
+        slot.node = node;
+        slot.getChildren().setAll(node);
+        realizeHandler.accept(slot);
+    }
+
+    private void unrealize(Slot slot) {
+        if (slot.node != null) {
+            // annotation オーバーレイのモデル変更リスナ等を解放
+            slot.node.disposeOverlay();
+        }
+        slot.node = null;
+        slot.getChildren().clear();
+    }
+
+    /** 実体化ノードを再構築する（annotation 変更の反映用）。 */
+    void refreshRealized() {
+        for (Slot slot : slots) {
+            if (slot.isRealized()) {
+                unrealize(slot);
+                realize(slot);
+            }
+        }
+    }
+
+    @Override
+    protected void layoutChildren() {
+        for (Slot slot : slots) {
+            slot.resizeRelocate(slot.x, slot.y, slot.w, slot.h);
+        }
+    }
+}

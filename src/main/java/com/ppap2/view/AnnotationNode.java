@@ -1,0 +1,125 @@
+package com.ppap2.view;
+
+import com.ppap2.model.PdfAnnotationObject;
+import com.ppap2.model.PdfPage;
+import com.ppap2.service.PageCoordinateMapper;
+
+import javafx.event.EventHandler;
+import javafx.geometry.Bounds;
+import javafx.geometry.Rectangle2D;
+import javafx.scene.Group;
+import javafx.scene.input.MouseEvent;
+import javafx.scene.shape.Rectangle;
+
+/**
+ * annotation 表示ノードの基底。オーバーレイはページ表示倍率で一括スケールされるため、
+ * ノードの座標系は表示空間（CropBox左上原点・Y下向き・PDFポイント）。
+ */
+public abstract class AnnotationNode extends Group {
+
+    /** ノード上のマウス操作をコントローラへ横流しする口。 */
+    public interface InteractionHandler {
+        void pressed(PdfAnnotationObject model, AnnotationNode node, MouseEvent e);
+
+        void dragged(PdfAnnotationObject model, AnnotationNode node, MouseEvent e);
+
+        void released(PdfAnnotationObject model, AnnotationNode node, MouseEvent e);
+
+        void clicked(PdfAnnotationObject model, AnnotationNode node, MouseEvent e);
+    }
+
+    private final PdfAnnotationObject model;
+    /** この annotation が属するページ（表示座標変換用）。 */
+    protected final PdfPage page;
+    /** annotation の本体（選択枠より下層）。 */
+    protected final Group content = new Group();
+    private final Rectangle selectionRect = new Rectangle();
+    private final Runnable changeListener = this::updateView;
+
+    private InteractionHandler handler;
+
+    protected AnnotationNode(PdfAnnotationObject model, PdfPage page) {
+        this.model = model;
+        this.page = page;
+        selectionRect.getStyleClass().add("annotation-selection");
+        selectionRect.setManaged(false);
+        selectionRect.setVisible(false);
+        selectionRect.setMouseTransparent(true);
+        getChildren().addAll(content, selectionRect);
+    }
+
+    public PdfAnnotationObject getModel() {
+        return model;
+    }
+
+    public final PdfPage getPage() {
+        return page;
+    }
+
+    /** コントローラからマウス操作の受け口を設定する。 */
+    public final void setInteractionHandler(InteractionHandler handler) {
+        this.handler = handler;
+        setOnMousePressed(e -> forwardPressed(e));
+        setOnMouseDragged(e -> forward(e, h -> h.dragged(model, this, e)));
+        setOnMouseReleased(e -> forward(e, h -> h.released(model, this, e)));
+        setOnMouseClicked(e -> forward(e, h -> h.clicked(model, this, e)));
+    }
+
+    private void forwardPressed(MouseEvent e) {
+        if (handler != null) {
+            handler.pressed(model, this, e);
+        }
+    }
+
+    private void forward(MouseEvent e, java.util.function.Consumer<InteractionHandler> action) {
+        if (handler != null) {
+            action.accept(handler);
+        }
+    }
+
+    /** モデル変更通知の購読を開始する（コントローラが生成直後に呼ぶ）。 */
+    public final void attach() {
+        model.addChangeListener(changeListener);
+    }
+
+    /** 購読を解除し、破棄可能にする。 */
+    public final void dispose() {
+        model.removeChangeListener(changeListener);
+    }
+
+    /** 選択枠の表示を切り替える。 */
+    public final void setSelected(boolean selected) {
+        selectionRect.setVisible(selected);
+        updateSelectionRect();
+    }
+
+    /** モデルの内容から見た目を更新する。 */
+    public final void updateView() {
+        layoutFromModel();
+        updateSelectionRect();
+    }
+
+    private void updateSelectionRect() {
+        if (!selectionRect.isVisible()) {
+            return;
+        }
+        Bounds b = content.getLayoutBounds();
+        if (b.isEmpty()) {
+            Rectangle2D d = displayBounds();
+            b = new javafx.geometry.BoundingBox(d.getMinX(), d.getMinY(),
+                    d.getWidth(), d.getHeight());
+        }
+        selectionRect.setX(b.getMinX() - 3);
+        selectionRect.setY(b.getMinY() - 3);
+        selectionRect.setWidth(Math.max(4, b.getWidth() + 6));
+        selectionRect.setHeight(Math.max(4, b.getHeight() + 6));
+    }
+
+    /** モデルの内容から子ノードを再構築・再配置する。 */
+    protected abstract void layoutFromModel();
+
+    /** 表示空間での外接矩形。 */
+    protected final Rectangle2D displayBounds() {
+        return PageCoordinateMapper.rectToDisplay(model.getBounds(), page);
+    }
+}

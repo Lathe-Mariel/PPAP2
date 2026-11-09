@@ -1,0 +1,53 @@
+package com.ppap2.command;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.ppap2.model.PdfAnnotationObject;
+import com.ppap2.model.PdfPage;
+
+/**
+ * annotation の削除。undo で元の位置（リスト末尾ではない）へ戻す。
+ */
+public final class DeleteObjectCommand implements UndoableCommand {
+
+    private final PdfPage page;
+    private final List<PdfAnnotationObject> targets;
+    /** undo 復元用の各オブジェクトの挿入位置。 */
+    private final List<Integer> insertPositions = new ArrayList<>();
+
+    public DeleteObjectCommand(PdfPage page, List<PdfAnnotationObject> targets) {
+        this.page = page;
+        this.targets = new ArrayList<>(targets);
+        for (PdfAnnotationObject ignored : targets) {
+            insertPositions.add(-1);
+        }
+    }
+
+    @Override
+    public void execute() {
+        for (int i = 0; i < targets.size(); i++) {
+            PdfAnnotationObject target = targets.get(i);
+            insertPositions.set(i, page.getAnnotations().indexOf(target));
+            page.getAnnotations().remove(target);
+        }
+    }
+
+    @Override
+    public void undo() {
+        for (int i = targets.size() - 1; i >= 0; i--) {
+            int pos = insertPositions.get(i);
+            PdfAnnotationObject target = targets.get(i);
+            if (pos >= 0 && pos <= page.getAnnotations().size()) {
+                page.getAnnotations().add(pos, target);
+            } else {
+                page.getAnnotations().add(target);
+            }
+        }
+    }
+
+    @Override
+    public String getDescription() {
+        return targets.size() == 1 ? "削除" : "削除（" + targets.size() + "オブジェクト）";
+    }
+}

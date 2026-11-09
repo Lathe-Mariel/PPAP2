@@ -1,0 +1,388 @@
+package com.ppap2.viewmodel;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+
+import com.ppap2.command.AddCommentCommand;
+import com.ppap2.command.AddHighlightCommand;
+import com.ppap2.command.AddImageCommand;
+import com.ppap2.command.AddInkCommand;
+import com.ppap2.command.AddShapeCommand;
+import com.ppap2.command.AddTextMemoCommand;
+import com.ppap2.command.CompositeCommand;
+import com.ppap2.command.DeleteObjectCommand;
+import com.ppap2.command.MoveObjectCommand;
+import com.ppap2.command.PropertyChangeCommand;
+import com.ppap2.command.UndoManager;
+import com.ppap2.command.UndoableCommand;
+import com.ppap2.model.CommentAnnotation;
+import com.ppap2.model.CommentStatus;
+import com.ppap2.model.HighlightAnnotation;
+import com.ppap2.model.ImageAnnotation;
+import com.ppap2.model.InkAnnotation;
+import com.ppap2.model.LineAnnotation;
+import com.ppap2.model.PdfAnnotationObject;
+import com.ppap2.model.PdfPage;
+import com.ppap2.model.ShapeAnnotation;
+import com.ppap2.model.TextMemoAnnotation;
+
+import javafx.beans.property.ObjectProperty;
+import javafx.beans.property.SimpleObjectProperty;
+import javafx.collections.FXCollections;
+import javafx.collections.ObservableList;
+import javafx.scene.paint.Color;
+
+/**
+ * annotation の選択状態と編集操作（View → 本クラス → UndoManager → Command → Model）。
+ * ViewModel が Model を直接変更するのはドラッグ中のライブ移動のみで、
+ * 確定時に addExecutedMove で履歴へ登録する。
+ */
+public final class AnnotationViewModel {
+
+    /** annotation が所属するページを解決する（MainViewModel が実装）。 */
+    public interface PageLookup {
+        PdfPage pageOf(PdfAnnotationObject annotation);
+    }
+
+    private final UndoManager undoManager;
+    private final PageLookup pageLookup;
+    private final Runnable modifiedNotifier;
+
+    private final ObservableList<PdfAnnotationObject> selection = FXCollections.observableArrayList();
+    /** 選択中 annotation が属するページ。 */
+    private final ObjectProperty<PdfPage> selectionPage = new SimpleObjectProperty<>();
+
+    public AnnotationViewModel(UndoManager undoManager, PageLookup pageLookup,
+            Runnable modifiedNotifier) {
+        this.undoManager = undoManager;
+        this.pageLookup = pageLookup;
+        this.modifiedNotifier = modifiedNotifier;
+    }
+
+    // -------------------------------------------------------------- selection
+
+    public ObservableList<PdfAnnotationObject> getSelection() {
+        return selection;
+    }
+
+    public ObjectProperty<PdfPage> selectionPageProperty() {
+        return selectionPage;
+    }
+
+    /**
+     * 選択を1件にする（null で全解除）。
+     * 校正指示グループのメンバーは構成メンバー全体を選択する（仕様17: グループ単位）。
+     */
+    public void select(PdfAnnotationObject annotation, PdfPage page) {
+        if (annotation == null) {
+            selection.clear();
+            selectionPage.set(null);
+            return;
+        }
+        UUID groupId = annotation.getGroupId().orElse(null);
+        if (groupId != null && page != null) {
+            List<PdfAnnotationObject> members = new ArrayList<>();
+            for (PdfAnnotationObject a : page.getAnnotations()) {
+                if (a.getGroupId().filter(groupId::equals).isPresent()) {
+                    members.add(a);
+                }
+            }
+            selection.setAll(members);
+        } else {
+            selection.setAll(annotation);
+        }
+        selectionPage.set(page);
+    }
+
+    public boolean isSelected(PdfAnnotationObject annotation) {
+        return selection.contains(annotation);
+    }
+
+    // ------------------------------------------------------------------- add
+
+    public void addComment(PdfPage page, CommentAnnotation annotation) {
+        execute(new AddCommentCommand(page, annotation));
+        select(annotation, page);
+    }
+
+    public void addTextMemo(PdfPage page, TextMemoAnnotation annotation) {
+        execute(new AddTextMemoCommand(page, annotation));
+        select(annotation, page);
+    }
+
+    public void addHighlight(PdfPage page, HighlightAnnotation annotation) {
+        execute(new AddHighlightCommand(page, annotation));
+    }
+
+    public void addInk(PdfPage page, InkAnnotation annotation) {
+        execute(new AddInkCommand(page, annotation));
+    }
+
+    public void addShape(PdfPage page, ShapeAnnotation annotation) {
+        execute(new AddShapeCommand(page, annotation));
+        select(annotation, page);
+    }
+
+    public void addImage(PdfPage page, ImageAnnotation annotation) {
+        execute(new AddImageCommand(page, annotation));
+        select(annotation, page);
+    }
+
+    // ------------------------------------------------------------------ move
+
+    /** ドラッグ中のライブ移動（Model を直接変更、履歴未登録）。 */
+    public void translateDirect(List<PdfAnnotationObject> targets, double dx, double dy) {
+        for (PdfAnnotationObject target : targets) {
+            target.translate(dx, dy);
+        }
+    }
+
+    /** ドラッグ確定時に呼ぶ（実行済みの移動を1 Undo として登録）。 */
+    public void commitMove(List<PdfAnnotationObject> targets, double dx, double dy) {
+        if (dx == 0 && dy == 0) {
+            return;
+        }
+        undoManager.addExecuted(new MoveObjectCommand(targets, dx, dy));
+        notifyModified();
+    }
+
+    /** 矢印キー等による移動（1回 = 1 Undo）。 */
+    public void move(List<PdfAnnotationObject> targets, double dx, double dy) {
+        if (targets.isEmpty() || (dx == 0 && dy == 0)) {
+            return;
+        }
+        execute(new MoveObjectCommand(targets, dx, dy));
+    }
+
+    // ---------------------------------------------------------------- delete
+
+    /**
+     * 選択中（または指定）の annotation を削除する。
+     * 校正指示グループのメンバーは構成メンバー全体をまとめて削除する（仕様17）。
+     */
+    public void delete(List<PdfAnnotationObject> targets) {
+        if (targets.isEmpty()) {
+            return;
+        }
+        // グループを構成するメンバーを展開する（グループ単位の削除・Undo）
+        Set<PdfAnnotationObject> expanded = new LinkedHashSet<>();
+        for (PdfAnnotationObject target : targets) {
+            PdfPage page = pageLookup.pageOf(target);
+            if (page == null) {
+                continue;
+            }
+            expanded.add(target);
+            UUID groupId = target.getGroupId().orElse(null);
+            if (groupId != null) {
+                for (PdfAnnotationObject a : page.getAnnotations()) {
+                    if (a.getGroupId().filter(groupId::equals).isPresent()) {
+                        expanded.add(a);
+                    }
+                }
+            }
+        }
+        if (expanded.isEmpty()) {
+            return;
+        }
+        // ページ単位にまとめて削除する（ページ跨ぎは CompositeCommand = 1 undo）
+        Map<PdfPage, List<PdfAnnotationObject>> byPage = new LinkedHashMap<>();
+        for (PdfAnnotationObject target : expanded) {
+            byPage.computeIfAbsent(pageLookup.pageOf(target), k -> new ArrayList<>())
+                    .add(target);
+        }
+        List<UndoableCommand> commands = new ArrayList<>();
+        for (Map.Entry<PdfPage, List<PdfAnnotationObject>> e : byPage.entrySet()) {
+            commands.add(new DeleteObjectCommand(e.getKey(), e.getValue()));
+        }
+        selection.removeAll(expanded);
+        execute(commands.size() == 1
+                ? commands.get(0)
+                : new CompositeCommand("削除", commands));
+    }
+
+    // ----------------------------------------------------------- property ops
+
+    /** コメント本文編集（編集確定 = 1 Undo）。 */
+    public void changeCommentText(CommentAnnotation comment, String newText) {
+        String old = comment.getText();
+        if (Objects.equals(old, newText)) {
+            return;
+        }
+        execute(new PropertyChangeCommand("コメント編集",
+                () -> comment.setText(newText),
+                () -> comment.setText(old)));
+    }
+
+    public void changeCommentStatus(CommentAnnotation comment, CommentStatus status) {
+        CommentStatus old = comment.getStatus();
+        if (old == status) {
+            return;
+        }
+        execute(new PropertyChangeCommand("コメント状態変更",
+                () -> comment.setStatus(status),
+                () -> comment.setStatus(old)));
+    }
+
+    public void changeMemoText(TextMemoAnnotation memo, String newText) {
+        String old = memo.getText();
+        if (Objects.equals(old, newText)) {
+            return;
+        }
+        execute(new PropertyChangeCommand("テキストメモ編集",
+                () -> memo.setText(newText),
+                () -> memo.setText(old)));
+    }
+
+    public void changeMemoColor(TextMemoAnnotation memo, Color newColor) {
+        Color old = memo.getColor();
+        if (old.equals(newColor)) {
+            return;
+        }
+        execute(new PropertyChangeCommand("色変更",
+                () -> memo.setColor(newColor),
+                () -> memo.setColor(old)));
+    }
+
+    public void changeMemoFontFamily(TextMemoAnnotation memo, String family) {
+        String old = memo.getFontFamily();
+        if (Objects.equals(old, family)) {
+            return;
+        }
+        execute(new PropertyChangeCommand("フォント変更",
+                () -> memo.setFontFamily(family),
+                () -> memo.setFontFamily(old)));
+    }
+
+    public void changeMemoFontSize(TextMemoAnnotation memo, float newSize) {
+        float old = memo.getFontSize();
+        if (old == newSize) {
+            return;
+        }
+        execute(new PropertyChangeCommand("フォントサイズ変更",
+                () -> memo.setFontSize(newSize),
+                () -> memo.setFontSize(old)));
+    }
+
+    public void changeHighlightColor(HighlightAnnotation highlight, Color newColor) {
+        Color old = highlight.getColor();
+        if (old.equals(newColor)) {
+            return;
+        }
+        execute(new PropertyChangeCommand("ハイライト色変更",
+                () -> highlight.setColor(newColor),
+                () -> highlight.setColor(old)));
+    }
+
+    /** 色変更（コメント・メモ以外の共通）。 */
+    public void changeColor(PdfAnnotationObject annotation, Color newColor) {
+        if (annotation instanceof TextMemoAnnotation memo) {
+            changeMemoColor(memo, newColor);
+            return;
+        }
+        if (annotation instanceof HighlightAnnotation highlight) {
+            changeHighlightColor(highlight, newColor);
+            return;
+        }
+        Color old = annotation.getColor();
+        if (old.equals(newColor)) {
+            return;
+        }
+        execute(new PropertyChangeCommand("色変更",
+                () -> annotation.setColor(newColor),
+                () -> annotation.setColor(old)));
+    }
+
+    /** 線幅変更（Ink/Line/Square/Circle）。 */
+    public void changeStrokeWidth(PdfAnnotationObject annotation, float newWidth) {
+        float old = strokeWidthOf(annotation);
+        if (old == newWidth) {
+            return;
+        }
+        execute(new PropertyChangeCommand("線幅変更",
+                () -> applyStrokeWidth(annotation, newWidth),
+                () -> applyStrokeWidth(annotation, old)));
+    }
+
+    /** テキストメモを90度回転。 */
+    public void rotateMemo(TextMemoAnnotation memo) {
+        execute(new PropertyChangeCommand("回転",
+                memo::rotateBy90,
+                memo::rotateByMinus90));
+    }
+
+    /** 線注釈を回転。 */
+    public void rotateLine(LineAnnotation line) {
+        execute(new PropertyChangeCommand("回転",
+                () -> line.rotate(15),
+                () -> line.rotate(-15)));
+    }
+
+    /** 手書きの不透明度変更（仕様11）。 */
+    public void changeInkOpacity(InkAnnotation ink, double newOpacity) {
+        double old = ink.getOpacity();
+        if (old == newOpacity) {
+            return;
+        }
+        execute(new PropertyChangeCommand("不透明度変更",
+                () -> ink.setOpacity(newOpacity),
+                () -> ink.setOpacity(old)));
+    }
+
+    /** 画像の拡大縮小（中心保存、仕様22）。 */
+    public void scaleImage(ImageAnnotation image, double factor) {
+        execute(new PropertyChangeCommand("拡大縮小",
+                () -> image.scale(factor),
+                () -> image.scale(1 / factor)));
+    }
+
+    /** 画像を90度回転（仕様22。縦横も入れ替え、中心は保存する）。 */
+    public void rotateImage(ImageAnnotation image) {
+        double old = image.getRotation();
+        execute(new PropertyChangeCommand("回転",
+                () -> {
+                    image.setRotation((old + 90) % 360);
+                    image.swapBounds();
+                },
+                () -> {
+                    image.setRotation(old);
+                    image.swapBounds();
+                }));
+    }
+
+    // ----------------------------------------------------------------- misc
+
+    private static float strokeWidthOf(PdfAnnotationObject a) {
+        if (a instanceof ShapeAnnotation s) {
+            return s.getStrokeWidth();
+        }
+        if (a instanceof InkAnnotation i) {
+            return i.getStrokeWidth();
+        }
+        return 2f;
+    }
+
+    private static void applyStrokeWidth(PdfAnnotationObject a, float width) {
+        if (a instanceof ShapeAnnotation s) {
+            s.setStrokeWidth(width);
+        } else if (a instanceof InkAnnotation i) {
+            i.setStrokeWidth(width);
+        }
+    }
+
+    private void execute(UndoableCommand command) {
+        undoManager.execute(command);
+        notifyModified();
+    }
+
+    private void notifyModified() {
+        if (modifiedNotifier != null) {
+            modifiedNotifier.run();
+        }
+    }
+}

@@ -1,0 +1,400 @@
+package com.ppap2.adapter;
+
+import java.io.IOException;
+
+import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.PDResources;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.graphics.image.JPEGFactory;
+import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
+import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
+import org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream;
+import org.apache.pdfbox.pdmodel.font.PDFont;
+import org.apache.pdfbox.util.Matrix;
+
+import com.ppap2.model.ArrowStyle;
+import com.ppap2.model.CircleAnnotation;
+import com.ppap2.model.CommentAnnotation;
+import com.ppap2.model.HighlightAnnotation;
+import com.ppap2.model.ImageAnnotation;
+import com.ppap2.model.InkAnnotation;
+import com.ppap2.model.InkPoint;
+import com.ppap2.model.InkStroke;
+import com.ppap2.model.LineAnnotation;
+import com.ppap2.model.PdfAnnotationObject;
+import com.ppap2.model.SquareAnnotation;
+import com.ppap2.model.TextMemoAnnotation;
+
+import javafx.embed.swing.SwingFXUtils;
+import javafx.geometry.Point2D;
+import javafx.geometry.Rectangle2D;
+import javafx.scene.paint.Color;
+
+/**
+ * annotation の appearance stream（AP）を自前生成する。
+ *
+ * <p>BBox の原点は annotation /Rect の左下と一致させる（内容は
+ * 「ユーザー座標 - Rect左下」のローカル座標で描く）。NeedAppearances は使わない。</p>
+ */
+public final class AppearanceStreamGenerator implements AutoCloseable {
+
+    /** 円のベジェ近似係数。 */
+    private static final double KAPPA = 0.5522847498;
+
+    private final PDDocument document;
+    private final PdfFontResolver fontResolver;
+
+    public AppearanceStreamGenerator(PDDocument document) {
+        this.document = document;
+        this.fontResolver = new PdfFontResolver(document);
+    }
+
+    @Override
+    public void close() {
+        fontResolver.close();
+    }
+
+    /** モデルの内容から normal appearance を生成して annotation へ設定する。 */
+    public void generate(PdfAnnotationObject model, PDAnnotation annotation) throws IOException {
+        switch (model) {
+            case CommentAnnotation comment -> generateCommentIcon(comment, annotation);
+            case TextMemoAnnotation memo -> generateFreeText(memo, annotation);
+            case HighlightAnnotation highlight -> generateHighlight(highlight, annotation);
+            case InkAnnotation ink -> generateInk(ink, annotation);
+            case LineAnnotation line -> generateLine(line, annotation);
+            case SquareAnnotation square -> generateSquare(square, annotation);
+            case CircleAnnotation circle -> generateCircle(circle, annotation);
+            case ImageAnnotation image -> generateImage(image, annotation);
+            default -> throw new IOException("appearance生成未対応: " + model.getSubtype());
+        }
+    }
+
+    // ------------------------------------------------------------ Text icon
+
+    private void generateCommentIcon(CommentAnnotation model, PDAnnotation annotation)
+            throws IOException {
+        double w = Math.max(8, model.getBounds().getWidth());
+        double h = Math.max(8, model.getBounds().getHeight());
+        PDAppearanceStream form = createForm(annotation, (float) w, (float) h);
+        try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
+            Color color = model.getColor();
+            cs.setNonStrokingColor((float) color.getRed(), (float) color.getGreen(),
+                    (float) color.getBlue());
+            // 吹き出し本体
+            cs.moveTo((float) (w * 0.25), 3.5f);
+            cs.lineTo((float) (w * 0.75), 3.5f);
+            cs.lineTo((float) (w - 2.5), (float) (h * 0.3));
+            cs.lineTo((float) (w - 2.5), (float) (h - 2.5));
+            cs.lineTo((float) (w * 0.75), (float) (h - 2.5));
+            cs.lineTo((float) (w * 0.25), (float) (h - 2.5));
+            cs.lineTo(2.5f, (float) (h - 2.5));
+            cs.lineTo(2.5f, (float) (h * 0.3));
+            cs.closePath();
+            cs.fill();
+            // 尻尾（左下）
+            cs.moveTo((float) (w * 0.25), 3.5f);
+            cs.lineTo((float) (w * 0.10), 0.5f);
+            cs.lineTo((float) (w * 0.45), 3.5f);
+            cs.closePath();
+            cs.fill();
+            // 中央の白点（コメントアイコンらしさ）
+            cs.setNonStrokingColor(1f, 1f, 1f);
+            cs.addRect((float) (w * 0.5 - 1.5), (float) (h * 0.62), 3f, 3f);
+            cs.fill();
+        }
+    }
+
+    // --------------------------------------------------------------- FreeText
+
+    private void generateFreeText(TextMemoAnnotation model, PDAnnotation annotation)
+            throws IOException {
+        double w = model.getBounds().getWidth();
+        double h = model.getBounds().getHeight();
+        PDAppearanceStream form = createForm(annotation, (float) w, (float) h);
+        PDFont font = fontResolver.resolve(model.getFontFamily());
+        PDResources resources = form.getResources();
+        COSName fontName = resources.add(font);
+
+        float fontSize = model.getFontSize();
+        float ascent = fontSize * 0.88f;
+        float lineH = fontSize * 1.25f;
+        Color color = model.getColor();
+        String[] lines = model.getText().split("\n", -1);
+
+        try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
+            cs.setNonStrokingColor((float) color.getRed(), (float) color.getGreen(),
+                    (float) color.getBlue());
+            for (int i = 0; i < lines.length; i++) {
+                if (lines[i].isEmpty()) {
+                    continue;
+                }
+                Matrix tm = textMatrix(model.getRotation(), i, ascent, lineH, (float) w, (float) h);
+                cs.beginText();
+                cs.setFont(font, fontSize);
+                cs.setTextMatrix(tm);
+                cs.showText(lines[i]);
+                cs.endText();
+            }
+        }
+    }
+
+    /**
+     * 回転を考慮したテキスト行列（appearance空間はY軸上向き、BBox = Rect）。
+     * 回転角は画面上で時計回り（0/90/180/270）。
+     */
+    private Matrix textMatrix(int rotation, int lineIndex, float ascent, float lineH, float w,
+            float h) {
+        float lineOffset = ascent + lineIndex * lineH;
+        return switch (rotation) {
+            // 上から1行目：y = h - 行オフセット
+            case 0 -> new Matrix(1, 0, 0, 1, 0, h - lineOffset);
+            // 画面下向きに読み進める
+            case 90 -> new Matrix(0, -1, 1, 0, w - lineOffset, h);
+            // 上下反転
+            case 180 -> new Matrix(-1, 0, 0, -1, w, lineOffset);
+            // 画面上向きに読み、行は右→左へ積む
+            case 270 -> new Matrix(0, 1, -1, 0, w - lineOffset, 0);
+            default -> new Matrix(1, 0, 0, 1, 0, h - lineOffset);
+        };
+    }
+
+    // -------------------------------------------------------------- Highlight
+
+    private void generateHighlight(HighlightAnnotation model, PDAnnotation annotation)
+            throws IOException {
+        Rectangle2D bounds = model.getBounds();
+        double w = bounds.getWidth();
+        double h = bounds.getHeight();
+        PDAppearanceStream form = createForm(annotation, (float) w, (float) h);
+        Color color = model.getColor();
+
+        PDExtendedGraphicsState gs = new PDExtendedGraphicsState();
+        gs.setNonStrokingAlphaConstant((float) color.getOpacity());
+        gs.setBlendMode(org.apache.pdfbox.pdmodel.graphics.blend.BlendMode.MULTIPLY);
+        PDResources resources = form.getResources();
+        COSName gsName = resources.add(gs);
+
+        try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
+            cs.appendRawCommands("/" + gsName.getName() + " gs");
+            cs.setNonStrokingColor((float) color.getRed(), (float) color.getGreen(),
+                    (float) color.getBlue());
+            for (Rectangle2D q : model.getQuads()) {
+                cs.addRect((float) (q.getMinX() - bounds.getMinX()),
+                        (float) (q.getMinY() - bounds.getMinY()),
+                        (float) q.getWidth(), (float) q.getHeight());
+            }
+            cs.fill();
+        }
+    }
+
+    // -------------------------------------------------------------------- Ink
+
+    private void generateInk(InkAnnotation model, PDAnnotation annotation) throws IOException {
+        Rectangle2D bounds = model.getBounds();
+        PDAppearanceStream form = createForm(annotation,
+                (float) bounds.getWidth(), (float) bounds.getHeight());
+        Color color = model.getColor();
+
+        PDExtendedGraphicsState gs = new PDExtendedGraphicsState();
+        gs.setStrokingAlphaConstant((float) model.getOpacity());
+        gs.setNonStrokingAlphaConstant((float) model.getOpacity());
+        COSName gsName = form.getResources().add(gs);
+
+        try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
+            cs.appendRawCommands("/" + gsName.getName() + " gs");
+            cs.setStrokingColor((float) color.getRed(), (float) color.getGreen(),
+                    (float) color.getBlue());
+            cs.setLineWidth(Math.max(0.3f, model.getStrokeWidth()));
+            for (InkStroke stroke : model.getStrokes()) {
+                drawStroke(cs, stroke, bounds);
+            }
+        }
+    }
+
+    private void drawStroke(PDPageContentStream cs, InkStroke stroke, Rectangle2D bounds)
+            throws IOException {
+        if (stroke.getPoints().isEmpty()) {
+            return;
+        }
+        boolean first = true;
+        for (InkPoint p : stroke.getPoints()) {
+            float x = (float) (p.getX() - bounds.getMinX());
+            float y = (float) (p.getY() - bounds.getMinY());
+            if (first) {
+                cs.moveTo(x, y);
+                first = false;
+            } else {
+                cs.lineTo(x, y);
+            }
+        }
+        if (stroke.getPoints().size() == 1) {
+            // 1点のみの場合は点を打つ
+            InkPoint p = stroke.getPoints().get(0);
+            cs.moveTo((float) (p.getX() - bounds.getMinX()),
+                    (float) (p.getY() - bounds.getMinY()) - 0.1f);
+            cs.lineTo((float) (p.getX() - bounds.getMinX()),
+                    (float) (p.getY() - bounds.getMinY()) + 0.1f);
+        }
+        cs.stroke();
+    }
+
+    // ------------------------------------------------------------------- Line
+
+    private void generateLine(LineAnnotation model, PDAnnotation annotation) throws IOException {
+        Rectangle2D bounds = model.getBounds();
+        PDAppearanceStream form = createForm(annotation,
+                (float) bounds.getWidth(), (float) bounds.getHeight());
+        Color color = model.getColor();
+
+        try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
+            cs.setStrokingColor((float) color.getRed(), (float) color.getGreen(),
+                    (float) color.getBlue());
+            cs.setLineWidth(Math.max(0.3f, model.getStrokeWidth()));
+            Point2D start = local(model.getStart(), bounds);
+            Point2D end = local(model.getEnd(), bounds);
+            cs.moveTo((float) start.getX(), (float) start.getY());
+            cs.lineTo((float) end.getX(), (float) end.getY());
+            cs.stroke();
+            drawArrowHeads(cs, model, start, end);
+        }
+    }
+
+    private void drawArrowHeads(PDPageContentStream cs, LineAnnotation model, Point2D start,
+            Point2D end) throws IOException {
+        double size = Math.max(8, model.getStrokeWidth() * 3);
+        ArrowStyle style = model.getArrowStyle();
+        if (style == ArrowStyle.START_ARROW || style == ArrowStyle.BOTH_ARROW) {
+            drawArrowHead(cs, end, start, size);
+        }
+        if (style == ArrowStyle.END_ARROW || style == ArrowStyle.BOTH_ARROW) {
+            drawArrowHead(cs, start, end, size);
+        }
+    }
+
+    /** tip が先端、from が線のもう一方の端。開いた矢印（V字）を描く。 */
+    private void drawArrowHead(PDPageContentStream cs, Point2D from, Point2D tip, double size)
+            throws IOException {
+        Point2D dir = from.subtract(tip).normalize().multiply(size);
+        Point2D left = tip.add(rotate(dir, Math.toRadians(28)));
+        Point2D right = tip.add(rotate(dir, Math.toRadians(-28)));
+        cs.moveTo((float) left.getX(), (float) left.getY());
+        cs.lineTo((float) tip.getX(), (float) tip.getY());
+        cs.lineTo((float) right.getX(), (float) right.getY());
+        cs.stroke();
+    }
+
+    private static Point2D rotate(Point2D v, double rad) {
+        double cos = Math.cos(rad);
+        double sin = Math.sin(rad);
+        return new Point2D(v.getX() * cos - v.getY() * sin, v.getX() * sin + v.getY() * cos);
+    }
+
+    // ---------------------------------------------------------- Square/Circle
+
+    private void generateSquare(SquareAnnotation model, PDAnnotation annotation)
+            throws IOException {
+        Rectangle2D bounds = model.getBounds();
+        float w = (float) bounds.getWidth();
+        float h = (float) bounds.getHeight();
+        PDAppearanceStream form = createForm(annotation, w, h);
+        Color color = model.getColor();
+        try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
+            cs.setStrokingColor((float) color.getRed(), (float) color.getGreen(),
+                    (float) color.getBlue());
+            cs.setLineWidth(Math.max(0.3f, model.getStrokeWidth()));
+            cs.addRect(0, 0, w, h);
+            cs.stroke();
+        }
+    }
+
+    private void generateCircle(CircleAnnotation model, PDAnnotation annotation)
+            throws IOException {
+        Rectangle2D bounds = model.getBounds();
+        float w = (float) bounds.getWidth();
+        float h = (float) bounds.getHeight();
+        PDAppearanceStream form = createForm(annotation, w, h);
+        Color color = model.getColor();
+        try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
+            cs.setStrokingColor((float) color.getRed(), (float) color.getGreen(),
+                    (float) color.getBlue());
+            cs.setLineWidth(Math.max(0.3f, model.getStrokeWidth()));
+            drawEllipse(cs, w / 2, h / 2, w / 2, h / 2);
+            cs.stroke();
+        }
+    }
+
+    // ----------------------------------------------------------------- Image
+
+    /** 画像注釈（Subtype=Stamp）。JPEGはDCT、それ以外は可逆圧縮で埋め込む（仕様22）。 */
+    private void generateImage(ImageAnnotation model, PDAnnotation annotation) throws IOException {
+        Rectangle2D bounds = model.getBounds();
+        float bw = (float) bounds.getWidth();
+        float bh = (float) bounds.getHeight();
+        PDAppearanceStream form = createForm(annotation, bw, bh);
+
+        // 回転時は元の縦横で描いてから中心周りに回転する
+        int rotation = Math.floorMod((int) Math.round(model.getRotation()), 360);
+        float iw = bw;
+        float ih = bh;
+        if (rotation == 90 || rotation == 270) {
+            iw = bh;
+            ih = bw;
+        }
+        PDImageXObject xobject = createImageXObject(model);
+        COSName name = form.getResources().add(xobject);
+        try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
+            if (rotation != 0) {
+                // 画面上の時計回り = appearance空間（Y上向き）の反時計回り（-rotation）
+                Matrix m = Matrix.getTranslateInstance(bw / 2, bh / 2)
+                        .multiply(Matrix.getRotateInstance(-Math.toRadians(rotation), 0, 0))
+                        .multiply(Matrix.getTranslateInstance(-bw / 2, -bh / 2));
+                cs.transform(m);
+            }
+            cs.drawImage(xobject, (bw - iw) / 2, (bh - ih) / 2, iw, ih);
+        }
+    }
+
+    /** モデルの画像を画像XObjectへ変換する。 */
+    private PDImageXObject createImageXObject(ImageAnnotation model) throws IOException {
+        java.awt.image.BufferedImage bimg =
+                SwingFXUtils.fromFXImage(model.getImage(), null);
+        if ("jpeg".equals(model.getFormat())) {
+            return JPEGFactory.createFromImage(document, bimg);
+        }
+        return LosslessFactory.createFromImage(document, bimg);
+    }
+
+    /** 4本のベジェ曲線で楕円を描く。 */
+    private void drawEllipse(PDPageContentStream cs, float cx, float cy, float rx, float ry)
+            throws IOException {
+        float kx = (float) (rx * KAPPA);
+        float ky = (float) (ry * KAPPA);
+        cs.moveTo(cx - rx, cy);
+        cs.curveTo(cx - rx, cy + ky, cx - kx, cy + ry, cx, cy + ry);
+        cs.curveTo(cx + kx, cy + ry, cx + rx, cy + ky, cx + rx, cy);
+        cs.curveTo(cx + rx, cy - ky, cx + kx, cy - ry, cx, cy - ry);
+        cs.curveTo(cx - kx, cy - ry, cx - rx, cy - ky, cx - rx, cy);
+        cs.closePath();
+    }
+
+    // ---------------------------------------------------------------- common
+
+    private Point2D local(Point2D p, Rectangle2D bounds) {
+        return new Point2D(p.getX() - bounds.getMinX(), p.getY() - bounds.getMinY());
+    }
+
+    private PDAppearanceStream createForm(PDAnnotation annotation, float w, float h) {
+        PDAppearanceStream form = new PDAppearanceStream(document);
+        form.setBBox(new PDRectangle(w, h));
+        form.setResources(new PDResources());
+        PDAppearanceDictionary ap = new PDAppearanceDictionary();
+        ap.setNormalAppearance(form);
+        annotation.setAppearance(ap);
+        return form;
+    }
+}
