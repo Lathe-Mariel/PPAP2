@@ -32,7 +32,8 @@ public final class PdfViewerViewModel {
     private static final double ZOOM_STEP = 1.2;
 
     private final ObjectProperty<PdfDocument> document = new SimpleObjectProperty<>();
-    private final ObjectProperty<PageLayout> pageLayout = new SimpleObjectProperty<>(PageLayout.SINGLE);
+    private final ObjectProperty<PageLayout> pageLayout =
+            new SimpleObjectProperty<>(PageLayout.CONTINUOUS);
     private final IntegerProperty pageCount = new SimpleIntegerProperty(0);
     private final BooleanProperty splitMode = new SimpleBooleanProperty(false);
     private final BooleanProperty mirrorMode = new SimpleBooleanProperty(false);

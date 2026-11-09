@@ -106,7 +106,7 @@ src/test/java/com/ppap2/...  (JUnit 74件 + TestPdfGenerator)
 - **仮想化**: PageLayoutEngine が全ページ分のスロットを保持し、可視±3倍程度のみ PageNode 実体化、スクロールで差し替え。見開きは表紙（1ページ目）を右側単独配置
 - **ペン入力**: 1ストローク=1 InkAnnotation=1 Undo。筆圧は JavaFX API に存在しないため `InkPoint.pressure` を 0.5 固定で記録（モデルは筆圧保持）。直線補正=移動平均+端点シフト（InkStrokeSmoother）
 - **消しゴム**: ユーザー空間での点線分距離ヒット、release時にまとめ削除=1 Undo
-- **設定**: `java.util.prefs.Preferences` でリンタワード（最大20・アプリ再起動で保持・PDFには保存しない）と最近のファイル（最大10）
+- **設定**: `java.util.prefs.Preferences` で最近のファイル（最大10）のみ永続化。リンタワードは仕様16により保存対象外（MainViewModel 内 ObservableList でセッション内のみ管理、最大20件・PDFには保存しない）
 - **UndoManager**: 100操作上限、101操作目で最古を破棄。redo() は execute() 再呼び出しのため各コマンドの execute は多回呼び出し安全。Redo 履歴は新操作でクリア。検索・スクロール・ズーム・ページ移動・表示切替は Undo 対象外
 - **ページ構造変更の伝播**: PageEditCommand マーカー → UndoManager afterCommandListener → MainViewModel.refreshAfterCommand → structureVersion++ → PdfViewerView（engine再構築）と MainView（thumbnailVm.rebuild）がリスン
 

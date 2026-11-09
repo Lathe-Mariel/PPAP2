@@ -1,12 +1,10 @@
 package com.ppap2.view;
 
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
 import com.ppap2.model.CommentAnnotation;
-import com.ppap2.model.CommentStatus;
 import com.ppap2.model.CorrectionType;
 import com.ppap2.model.HighlightAnnotation;
 import com.ppap2.model.InkAnnotation;
@@ -27,14 +25,11 @@ import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Menu;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.TextInputDialog;
-import javafx.scene.input.Clipboard;
-import javafx.scene.input.ClipboardContent;
-import javafx.scene.input.DataFormat;
 import javafx.scene.paint.Color;
 
 /**
  * Selectツールで選択した annotation のコンテキストメニュー、および
- * Text Select の選択範囲コンテキストメニュー（仕様10: 7項目）を構築する。
+ * Text Select の選択範囲コンテキストメニュー（仕様10: 5項目）を構築する。
  */
 final class ContextMenuBuilder {
 
@@ -178,42 +173,24 @@ final class ContextMenuBuilder {
     // ------------------------------------------------- text selection (仕様10)
 
     /**
-     * Text Select の選択範囲のコンテキストメニュー（7項目）。
+     * Text Select の選択範囲のコンテキストメニュー（5項目）。
      *
-     * @param afterAdd       コメント追加後の処理（ミニウィンドウ表示等）
+     * @param addLinterWord      リンタワード追加の処理
      * @param afterCorrection 校正指示作成後の処理（ツール切替・グループ選択）
      */
     static ContextMenu buildSelection(PdfSelection selection, PdfPage page,
             AnnotationViewModel annotations, CorrectionViewModel corrections,
-            ToolPanelViewModel tools, Consumer<PdfAnnotationObject> afterAdd,
+            ToolPanelViewModel tools,
             Consumer<String> addLinterWord,
             Consumer<List<PdfAnnotationObject>> afterCorrection) {
         ContextMenu menu = new ContextMenu();
 
-        // 1. コピー
-        MenuItem copy = new MenuItem("コピー");
-        copy.setOnAction(e -> {
-            ClipboardContent content = new ClipboardContent();
-            content.putString(selection.getText());
-            Clipboard.getSystemClipboard().setContent(content);
-        });
+        // 1. リンタワード追加（仕様16）
+        MenuItem linter = new MenuItem("リンタワード追加");
+        linter.setOnAction(e -> addLinterWord.accept(
+                selection.getText().replace("\n", " ").strip()));
 
-        // 2. コメント追加（選択範囲の中央にアイコン）
-        MenuItem comment = new MenuItem("コメント追加");
-        comment.setOnAction(e -> {
-            Rectangle2D user = PageCoordinateMapper.rectToUser(selection.getBounds(), page);
-            double size = CommentAnnotation.ICON_SIZE;
-            double cx = (user.getMinX() + user.getMaxX()) / 2;
-            double cy = (user.getMinY() + user.getMaxY()) / 2;
-            CommentAnnotation created = new CommentAnnotation(
-                    new Rectangle2D(cx - size / 2, cy - size / 2, size, size),
-                    "", tools.getAuthor(), LocalDateTime.now(),
-                    CommentStatus.OPEN, tools.getColor());
-            annotations.addComment(page, created);
-            afterAdd.accept(created);
-        });
-
-        // 3. 校正指示（9種、仕様17）
+        // 2. 校正指示（9種、仕様17）
         Menu correctionMenu = new Menu("校正指示");
         for (CorrectionType type : CorrectionType.values()) {
             MenuItem item = new MenuItem(type.getLabel());
@@ -236,6 +213,10 @@ final class ContextMenuBuilder {
             correctionMenu.getItems().add(item);
         }
 
+        // 3. ウェブ検索（仕様15）
+        MenuItem webSearch = new MenuItem("ウェブ検索");
+        webSearch.setOnAction(e -> WebSearchService.search(selection.getText()));
+
         // 4. トルツメ（仕様19: Text Select → トルツメ）
         MenuItem toritsume = new MenuItem("トルツメ");
         toritsume.setOnAction(e -> createCorrection(corrections, page, selection,
@@ -252,17 +233,7 @@ final class ContextMenuBuilder {
                     new HighlightAnnotation(quads, tools.getHighlightColor()));
         });
 
-        // 6. Web検索（仕様15）
-        MenuItem webSearch = new MenuItem("Web検索");
-        webSearch.setOnAction(e -> WebSearchService.search(selection.getText()));
-
-        // 7. リンタへ追加（仕様16）
-        MenuItem linter = new MenuItem("リンタへ追加");
-        linter.setOnAction(e -> addLinterWord.accept(
-                selection.getText().replace("\n", " ").strip()));
-
-        menu.getItems().addAll(copy, comment, correctionMenu, toritsume,
-                highlight, webSearch, linter);
+        menu.getItems().addAll(linter, correctionMenu, webSearch, toritsume, highlight);
         return menu;
     }
 

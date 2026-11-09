@@ -42,6 +42,7 @@ import javafx.scene.Group;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.image.Image;
 import javafx.scene.input.ContextMenuEvent;
+import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.shape.Line;
 import javafx.scene.shape.LineTo;
@@ -292,7 +293,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     }
 
     /**
-     * Text Select で選択範囲を右クリックした際のコンテキストメニュー（仕様10: 7項目）。
+     * Text Select で選択範囲を右クリックした際のコンテキストメニュー（仕様10: 5項目）。
      * 選択範囲外を右クリックした場合は選択を解除する。
      */
     private void handleContextMenuRequested(ContextMenuEvent e) {
@@ -310,12 +311,6 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
         ContextMenu menu = ContextMenuBuilder.buildSelection(selection, page,
                 annotations, owner.getMainVm().getCorrections(), tools,
-                added -> {
-                    AnnotationNode node = nodes.get(added);
-                    if (node != null && added instanceof CommentAnnotation comment) {
-                        owner.showCommentPopup(comment, node);
-                    }
-                },
                 owner.getMainVm()::addLinterWord,
                 members -> {
                     // 作成後は選択ツールへ戻し、グループを選択して移動できるようにする
@@ -360,6 +355,12 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         erasing = false;
         textSelecting = false;
         eraserTargets.clear();
+        // 右クリックはコンテキストメニュー用。ここでツール操作（特に Text Select の
+        // beginDrag）を実行すると選択がクリアされ、CONTEXT_MENU_REQUESTED が
+        // 発火した時点で選択が空になりメニューが出なくなるため、何もしない。
+        if (e.getButton() != MouseButton.PRIMARY) {
+            return;
+        }
         Point2D display = toDisplay(e);
         switch (tools.getSelectedTool()) {
             case SELECT -> annotations.select(null, null);

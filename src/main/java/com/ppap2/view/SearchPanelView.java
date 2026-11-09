@@ -90,6 +90,7 @@ public final class SearchPanelView {
         ListView<LinterWord> wordList = new ListView<>();
         wordList.getStyleClass().add("linter-word-list");
         wordList.setPrefHeight(LINT_LIST_ROWS * 26);
+        wordList.setMinHeight(100);
         wordList.setItems(vm.getLinterWords());
         wordList.setCellFactory(v -> new LinterWordCell());
 

@@ -48,7 +48,7 @@ class CorrectionRoundTripTest {
             List<PdfAnnotationObject> members = CorrectionRenderer.render(delete, page);
             new AddCorrectionCommand(page, members, CorrectionType.DELETE).execute();
 
-            // トルツメ（仕様19: FreeText + リーダー線 + 取消線）
+            // トルツメ（仕様19: 取消線のみ。リーダー線・指示語は描かない）
             CorrectionObject toritsume = new CorrectionObject(CorrectionType.TORITSUME,
                     List.of(new Rectangle2D(72, 100, 300, 12)), "トルツメ", null);
             List<PdfAnnotationObject> members2 = CorrectionRenderer.render(toritsume, page);
@@ -62,16 +62,10 @@ class CorrectionRoundTripTest {
             PdfPage page = reloaded.getPage(0);
             List<PdfAnnotationObject> models = page.getAnnotations();
 
-            // 削除: Line×2、トルツメ: FreeText×1 + Line×2
-            assertEquals(5, models.size(), "分解後の annotation のみが保存される");
-            assertEquals(4, models.stream().filter(m -> m instanceof LineAnnotation).count());
-            assertEquals(1, models.stream().filter(m -> m instanceof TextMemoAnnotation).count());
-
-            TextMemoAnnotation label = models.stream()
-                    .filter(m -> m instanceof TextMemoAnnotation)
-                    .map(m -> (TextMemoAnnotation) m)
-                    .findFirst().orElseThrow();
-            assertEquals("トルツメ", label.getText(), "指示語は FreeText として保存される");
+            // 削除: Line×2、トルツメ: 取消線 Line×1
+            assertEquals(3, models.size(), "分解後の annotation のみが保存される");
+            assertEquals(3, models.stream().filter(m -> m instanceof LineAnnotation).count());
+            assertEquals(0, models.stream().filter(m -> m instanceof TextMemoAnnotation).count());
 
             // 取消線は対象行の中央高さ（表示Y106 → ユーザーY736）
             boolean hasStrikeAtLineMiddle = models.stream()

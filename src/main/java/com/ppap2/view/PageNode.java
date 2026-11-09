@@ -6,6 +6,7 @@ import javafx.scene.Group;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.Pane;
+import javafx.scene.transform.Scale;
 
 /**
  * 1ページ分の表示ノード。
@@ -19,6 +20,12 @@ public final class PageNode extends Pane {
     private final PdfPage page;
     private final ImageView imageView = new ImageView();
     private final Group annotationOverlay = new Group();
+    /**
+     * オーバーレイの倍率。Node#setScaleX/Y は layoutBounds の中心を基準に
+     * スケールされるため原点基準にならず、zoom≠100% でオーバーレイ全体が
+     * ずれる。原点 (0,0) 基準の Scale トランスフォームを使う。
+     */
+    private final Scale overlayScale = new Scale(1, 1);
 
     /** annotation 表示・操作の管理（スロット実体化時に設定される）。 */
     private AnnotationOverlayController overlayController;
@@ -29,6 +36,7 @@ public final class PageNode extends Pane {
         imageView.setPreserveRatio(true);
         imageView.setSmooth(true);
         imageView.setMouseTransparent(true);
+        annotationOverlay.getTransforms().add(overlayScale);
         getChildren().addAll(imageView, annotationOverlay);
     }
 
@@ -43,8 +51,8 @@ public final class PageNode extends Pane {
         setPrefSize(w, h);
         imageView.setFitWidth(w);
         imageView.setFitHeight(h);
-        annotationOverlay.setScaleX(zoom);
-        annotationOverlay.setScaleY(zoom);
+        overlayScale.setX(zoom);
+        overlayScale.setY(zoom);
     }
 
     public void setImage(Image image) {

@@ -65,6 +65,8 @@ public final class PdfViewerView {
         this.primary = primary;
 
         engine = new PageLayoutEngine(this::renderSlot);
+        // リスナーは変更時のみ発火するため、初期表示方式（デフォルト: 連続）を反映しておく
+        engine.setMode(vm.getPageLayout());
         content = new StackPane(engine);
         content.getStyleClass().add("pdf-content-holder");
 

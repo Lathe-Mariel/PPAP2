@@ -112,17 +112,19 @@ class CorrectionRendererTest {
     }
 
     @Test
-    void toritsumeRendersLabelLeaderAndStrike() throws IOException {
-        // 仕様19: FreeText「トルツメ」 + 縦リーダー線 + 横取消線
+    void toritsumeRendersStrikeOnly() throws IOException {
+        // 仕様19: 取り消し線のみ（リーダー線・指示語は描かない）
         List<PdfAnnotationObject> members = CorrectionRenderer.render(
                 new CorrectionObject(CorrectionType.TORITSUME, twoLines(), "トルツメ", null), page());
-        assertEquals(4, members.size(), "取消線2本 + リーダー線 + FreeText");
-        TextMemoAnnotation label = (TextMemoAnnotation) members.get(2);
-        assertEquals("トルツメ", label.getText());
+        assertEquals(2, members.size(), "対象2行 = 取消線2本のみ");
+        assertEquals(2, members.stream()
+                .filter(m -> m instanceof LineAnnotation).count(),
+                "全メンバーが取消線 Line");
         assertEquals(0, members.stream()
-                .filter(m -> m instanceof SquareAnnotation
+                .filter(m -> m instanceof TextMemoAnnotation
+                        || m instanceof SquareAnnotation
                         || m instanceof CircleAnnotation).count(),
-                "囲み線は使わない");
+                "指示語・囲み線は使わない");
     }
 
     @Test

@@ -38,14 +38,21 @@ public final class ToolPanelView {
             button.setUserData(tool);
             button.setMaxWidth(Double.MAX_VALUE);
             button.setSelected(vm.getSelectedTool() == tool);
-            button.setOnAction(e -> vm.setSelectedTool(tool));
+            button.setOnAction(e -> {
+                vm.setSelectedTool(tool);
+                // 選択中ボタンの再クリックで選択解除された場合も選択状態を維持する
+                button.setSelected(true);
+            });
             root.getChildren().add(button);
         }
-        toolGroup.selectedToggleProperty().addListener((o, ov, nv) -> {
-            // モデル由来のツール変更へ追従
+        // モデル由来のツール変更へ追従する。ボタンの onAction もモデルを経由するため、
+        // クリック・外部起源（校正指示作成後のSELECT復帰等）の両方をここで同期できる。
+        // ※ グループの selectedToggle リスナーではクリック確定前の古いモデル値を見て
+        //    直前の選択へ戻してしまい、1クリックで選択できなくなるため使わない。
+        vm.selectedToolProperty().addListener((o, ov, nv) -> {
             for (Node child : root.getChildren()) {
-                if (child instanceof ToggleButton tb && tb.getUserData() == vm.getSelectedTool()) {
-                    toolGroup.selectToggle(tb);
+                if (child instanceof ToggleButton tb && tb.getUserData() == nv) {
+                    tb.setSelected(true);
                 }
             }
         });

@@ -37,6 +37,7 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.KeyCombination;
 import javafx.scene.input.TransferMode;
+import javafx.scene.Node;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
@@ -68,6 +69,11 @@ public class MainView {
     private final SearchPanelView searchPanel;
     private final CommentListView commentList;
     private final CorrectionPanelView correctionPanel;
+    /** 右サイドの3パネルを束ねる SplitPane（表示切替で項目を増減）。 */
+    private final SplitPane rightPanel;
+    private CheckMenuItem searchPanelItem;
+    private CheckMenuItem commentListItem;
+    private CheckMenuItem correctionListItem;
     private final Menu recentMenu;
     private final ComboBox<Double> zoomCombo;
     private final TextField pageField;
@@ -102,11 +108,15 @@ public class MainView {
         searchPanel = new SearchPanelView(vm);
         commentList = new CommentListView(vm);
         correctionPanel = new CorrectionPanelView(vm);
-        VBox rightBox = new VBox(searchPanel.getNode(),
-                commentList.getNode(), correctionPanel.getNode());
-        rightBox.getStyleClass().add("right-side-panel");
-        VBox.setVgrow(commentList.getNode(), Priority.ALWAYS);
-        VBox.setVgrow(correctionPanel.getNode(), Priority.ALWAYS);
+        // 右サイドパネルは境界線（ディバイダー）をドラッグして
+        // 検索パネル・コメント一覧・校正指示パネルの大きさを調整できるよう SplitPane にする。
+        // パネルの表示/非表示は updateRightPanel() で SplitPane の項目を増減して反映する。
+        rightPanel = new SplitPane();
+        rightPanel.getStyleClass().add("right-side-panel");
+        rightPanel.setOrientation(javafx.geometry.Orientation.VERTICAL);
+        ((javafx.scene.layout.Region) searchPanel.getNode()).setMinHeight(120);
+        ((javafx.scene.layout.Region) commentList.getNode()).setMinHeight(100);
+        ((javafx.scene.layout.Region) correctionPanel.getNode()).setMinHeight(80);
         HBox centerHolder = new HBox(toolPanel.getNode(), centerBox);
         centerHolder.getStyleClass().add("center-holder");
         HBox.setHgrow(centerBox, Priority.ALWAYS);
@@ -120,8 +130,14 @@ public class MainView {
         root.setTop(new VBox(buildMenuBar(), buildToolbar()));
         root.setCenter(centerHolder);
         root.setBottom(statusBar.getNode());
+        // デフォルトでサムネイル表示はOFF（managed も落として領域をビューアへ譲る）
+        thumbnailPanel.getNode().setVisible(false);
+        thumbnailPanel.getNode().setManaged(false);
         root.setLeft(thumbnailPanel.getNode());
-        root.setRight(rightBox);
+        root.setRight(rightPanel);
+
+        // メニュー構築（CheckMenuItem 生成）後の初期パネル構成を反映する
+        updateRightPanel();
 
         bindState();
         installDragAndDrop();
@@ -240,45 +256,46 @@ public class MainView {
         for (PdfViewerViewModel.PageLayout layout : PdfViewerViewModel.PageLayout.values()) {
             RadioMenuItem item = new RadioMenuItem(layoutName(layout));
             item.setToggleGroup(layoutGroup);
-            item.selectedProperty().bind(
-                    vm.getViewer().pageLayoutProperty().isEqualTo(layout));
+            // selected を一方向 bind すると、クリック時の ContextMenuContent#doSelect の
+            // setSelected(true) が「A bound value cannot be set」で失敗し、
+            // onAction まで到達しない（表示方式が切り替えられない）。
+            // そのためモデル→UI の同期はリスナーで行う。
             item.setOnAction(e -> vm.getViewer().setPageLayout(layout));
+            vm.getViewer().pageLayoutProperty().addListener((o, ov, nv) ->
+                    item.setSelected(nv == layout));
+            item.setSelected(vm.getViewer().getPageLayout() == layout);
             viewMenu.getItems().add(item);
         }
         viewMenu.getItems().add(new SeparatorMenuItem());
 
         CheckMenuItem thumbnailItem = new CheckMenuItem("サムネイル表示");
-        thumbnailItem.setSelected(true);
-        thumbnailItem.selectedProperty().addListener((o, ov, nv) ->
-                thumbnailPanel.getNode().setVisible(nv));
+        thumbnailItem.setSelected(false);
+        // managed も落とさないと BorderPane が領域を確保し続け、グレーの空き領域が残る
+        thumbnailItem.selectedProperty().addListener((o, ov, nv) -> {
+            thumbnailPanel.getNode().setVisible(nv);
+            thumbnailPanel.getNode().setManaged(nv);
+        });
         viewMenu.getItems().add(thumbnailItem);
 
         CheckMenuItem splitItem = new CheckMenuItem("分割表示");
         splitItem.selectedProperty().bindBidirectional(vm.getViewer().splitModeProperty());
         viewMenu.getItems().add(splitItem);
 
-        CheckMenuItem searchPanelItem = new CheckMenuItem("検索パネル表示");
+        // 右サイドパネルの表示切替。非表示のパネルは SplitPane の項目から外し、
+        // 残りのパネルがその領域を上下に広げて使う
+        searchPanelItem = new CheckMenuItem("検索パネル表示");
         searchPanelItem.setSelected(true);
-        searchPanelItem.selectedProperty().addListener((o, ov, nv) -> {
-            searchPanel.getNode().setVisible(nv);
-            searchPanel.getNode().setManaged(nv);
-        });
+        searchPanelItem.selectedProperty().addListener((o, ov, nv) -> updateRightPanel());
         viewMenu.getItems().add(searchPanelItem);
 
-        CheckMenuItem commentListItem = new CheckMenuItem("コメント一覧表示");
+        commentListItem = new CheckMenuItem("コメント一覧表示");
         commentListItem.setSelected(true);
-        commentListItem.selectedProperty().addListener((o, ov, nv) -> {
-            commentList.getNode().setVisible(nv);
-            commentList.getNode().setManaged(nv);
-        });
+        commentListItem.selectedProperty().addListener((o, ov, nv) -> updateRightPanel());
         viewMenu.getItems().add(commentListItem);
 
-        CheckMenuItem correctionListItem = new CheckMenuItem("校正指示一覧表示");
+        correctionListItem = new CheckMenuItem("校正指示一覧表示");
         correctionListItem.setSelected(true);
-        correctionListItem.selectedProperty().addListener((o, ov, nv) -> {
-            correctionPanel.getNode().setVisible(nv);
-            correctionPanel.getNode().setManaged(nv);
-        });
+        correctionListItem.selectedProperty().addListener((o, ov, nv) -> updateRightPanel());
         viewMenu.getItems().add(correctionListItem);
 
         Menu helpMenu = new Menu("ヘルプ");
@@ -533,19 +550,23 @@ public class MainView {
                 try {
                     String t = text.replace("%", "").trim();
                     double v = Double.parseDouble(t);
-                    return t.contains(".") || v > 1 ? v : v / 100.0;
+                    // "0.5" や "1" は倍率、"150"（"150%"）は百分率として 1/100 に変換する
+                    return t.contains(".") || v <= 1 ? v : v / 100.0;
                 } catch (NumberFormatException e) {
                     return null;
                 }
             }
         };
         combo.setConverter(converter);
-        // ドロップダウン選択・Enter確定の両方でエディタのテキストを解釈してズームへ反映する
+        // ドロップダウン選択でも Enter 確定でも、JavaFX 21 では ActionEvent の発火時に
+        // コンボボックスの value へは確定値が反映済み（エディタテキストの更新はそれより後）。
+        // そのためテキストではなく value を参照する。
         combo.setOnAction(e -> {
-            Double value = combo.getConverter().fromString(combo.getEditor().getText());
+            Double value = combo.getValue();
             if (value != null) {
                 vm.getViewer().setZoom(value);
             } else {
+                // 解釈できない入力の場合は現在のズーム表示へ戻す
                 syncZoomEditor(vm.getViewer().getState().getZoom());
             }
         });
@@ -608,6 +629,41 @@ public class MainView {
 
     // ------------------------------------------------------------- bindings
 
+    /**
+     * 表示中の右サイドパネル（検索/コメント一覧/校正一覧）だけを SplitPane へ配置する。
+     * 非表示パネルは SplitPane の項目から外れるため、残りのパネルが
+     * 解放された領域を上下に広げて使う。全パネル非表示時は右領域自体を畳む。
+     */
+    private void updateRightPanel() {
+        rightPanel.getItems().clear();
+        addIfVisible(searchPanelItem, searchPanel.getNode());
+        addIfVisible(commentListItem, commentList.getNode());
+        addIfVisible(correctionListItem, correctionPanel.getNode());
+        int count = rightPanel.getItems().size();
+        if (count >= 2) {
+            // 残りパネルで均等に配分する
+            double[] positions = new double[count - 1];
+            for (int i = 0; i < positions.length; i++) {
+                positions[i] = (i + 1.0) / count;
+            }
+            rightPanel.setDividerPositions(positions);
+        }
+        // 全パネル非表示のときは BorderPane の右領域自体を畳んでビューアへ譲る
+        boolean anyVisible = count > 0;
+        rightPanel.setVisible(anyVisible);
+        rightPanel.setManaged(anyVisible);
+    }
+
+    /** メニューが選択中のパネルだけを SplitPane へ追加し、非選択パネルは非表示にする。 */
+    private void addIfVisible(CheckMenuItem item, Node node) {
+        boolean visible = item.isSelected();
+        node.setVisible(visible);
+        node.setManaged(visible);
+        if (visible) {
+            rightPanel.getItems().add(node);
+        }
+    }
+
     private void bindState() {
         ViewerState state = vm.getViewer().getState();
 
@@ -648,6 +704,10 @@ public class MainView {
     }
 
     private void syncZoomEditor(double zoom) {
+        // ホイールやメニューでズームが変わった場合も combo の value を同期しておく。
+        // 同期しないと、同一プリセットを再選択したときに value が変化せず
+        // ActionEvent が発火しない（ズームが変わらない）ことがある。
+        zoomCombo.setValue(zoom);
         zoomCombo.getEditor().setText(MessageFormat.format("{0,number,percent}", zoom));
     }
 

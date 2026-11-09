@@ -78,16 +78,8 @@ public final class CorrectionRenderer {
                         new Point2D(x, first.getMaxY() + 8));
             }
             case TORITSUME -> {
-                // 仕様19: FreeText「トルツメ」+ 縦リーダー線 + 横取消線
-                Rectangle2D first = lines.get(0);
-                double strikeY = (first.getMinY() + first.getMaxY()) / 2;
+                // 仕様19: 対象文字列に取り消し線のみ描画（リーダー線・指示語は描かない）
                 strikeAll(members, lines, page);
-                double labelY = first.getMinY() - 30;
-                double labelX = bounds.getMinX() + bounds.getWidth() / 2;
-                addLabel(members, page, correction.getLabel(), labelX, labelY, true);
-                addLine(members, page,
-                        new Point2D(labelX, labelY + 6),
-                        new Point2D(labelX, strikeY));
             }
             case TSUME, AKI -> {
                 // 対象左上に指示語 + 矢印リーダー

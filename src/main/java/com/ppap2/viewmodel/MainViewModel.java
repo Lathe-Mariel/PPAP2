@@ -61,9 +61,9 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     private final PageEditorViewModel pageEditor = new PageEditorViewModel(undoManager, viewer);
     private final SearchViewModel search = new SearchViewModel(viewer, textExtractor);
     private final ObservableList<CommentEntry> comments = FXCollections.observableArrayList();
-    /** リンタワード一覧（仕様16: 最大20件、Preferencesに永続化）。 */
-    private final ObservableList<LinterWord> linterWords =
-            FXCollections.observableArrayList(AppPreferences.loadLinterWords());
+    /** リンタワード一覧（仕様16: 最大20件。永続化せずセッション内のみで管理）。 */
+    private final ObservableList<LinterWord> linterWords = FXCollections.observableArrayList();
+    private static final int MAX_LINTER_WORDS = 20;
     private final ObservableList<Path> recentFiles =
             FXCollections.observableArrayList(AppPreferences.loadRecentFiles());
     private final ObjectProperty<Path> currentFile = new SimpleObjectProperty<>();
@@ -121,32 +121,37 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         return linterWords;
     }
 
-    /** リンタワードを追加する（仕様16: 重複・上限は設定側で処理）。 */
+    /** リンタワードを追加する（仕様16: 重複は無視、上限20件で末尾を切り詰め。保存はしない）。 */
     public void addLinterWord(String word) {
-        if (word == null || word.isBlank()) {
+        String w = word == null ? "" : word.strip();
+        if (w.isBlank() || linterWords.stream().anyMatch(x -> x.getWord().equals(w))) {
             return;
         }
-        AppPreferences.addLinterWord(word.strip());
-        reloadLinterWords();
+        linterWords.add(0, new LinterWord(w, null));
+        while (linterWords.size() > MAX_LINTER_WORDS) {
+            linterWords.remove(linterWords.size() - 1);
+        }
     }
 
     /** リンタワードを削除する。 */
     public void removeLinterWord(String word) {
-        if (word == null) {
-            return;
+        if (word != null) {
+            linterWords.removeIf(x -> x.getWord().equals(word));
         }
-        AppPreferences.removeLinterWord(word);
-        reloadLinterWords();
     }
 
     /** リンタワードのハイライト色を変更する（仕様16: ワードごとに設定可能）。 */
     public void setLinterWordColor(String word, javafx.scene.paint.Color color) {
-        AppPreferences.setLinterWordColor(word, color);
-        reloadLinterWords();
-    }
-
-    private void reloadLinterWords() {
-        linterWords.setAll(AppPreferences.loadLinterWords());
+        if (word == null || color == null) {
+            return;
+        }
+        for (int i = 0; i < linterWords.size(); i++) {
+            if (linterWords.get(i).getWord().equals(word)) {
+                // LinterWord は不変なので同位置に置き換える
+                linterWords.set(i, new LinterWord(word, color));
+                break;
+            }
+        }
     }
 
     private void refreshAfterCommand(UndoableCommand command) {
