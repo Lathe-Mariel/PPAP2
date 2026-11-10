@@ -1,5 +1,6 @@
 package com.ppap2.viewmodel;
 
+import com.ppap2.adapter.AppPreferences;
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.HighlightAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
@@ -11,6 +12,8 @@ import javafx.beans.property.SimpleObjectProperty;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
 import javafx.scene.paint.Color;
+
+import java.util.List;
 
 /**
  * ツールパネルの状態（選択ツール・作成時の色・作成者等）。
@@ -32,6 +35,21 @@ public final class ToolPanelViewModel {
             new SimpleObjectProperty<>(TextMemoAnnotation.FONT_GOTHIC);
     /** ペン・図形の線幅（pt、仕様11: 線幅変更）。 */
     private final DoubleProperty strokeWidth = new SimpleDoubleProperty(2.0);
+    /** ペン1〜3の独自プロパティ（色と線幅）。前回終了時の設定を読み込む。 */
+    private final List<PenSettings> pens;
+
+    public ToolPanelViewModel() {
+        pens = List.of(
+                new PenSettings(
+                        AppPreferences.loadPenColor(0, Color.rgb(220, 40, 40)),
+                        AppPreferences.loadPenWidth(0, 1.0)),
+                new PenSettings(
+                        AppPreferences.loadPenColor(1, Color.rgb(40, 80, 220)),
+                        AppPreferences.loadPenWidth(1, 2.0)),
+                new PenSettings(
+                        AppPreferences.loadPenColor(2, Color.rgb(40, 150, 40)),
+                        AppPreferences.loadPenWidth(2, 3.0)));
+    }
 
     public ObjectProperty<ToolType> selectedToolProperty() {
         return selectedTool;
@@ -87,5 +105,16 @@ public final class ToolPanelViewModel {
 
     public void setStrokeWidth(double width) {
         strokeWidth.set(width);
+    }
+
+    /** ペン1〜3の独自プロパティ（index は 0 起動: ペン1=0, ペン2=1, ペン3=2）。 */
+    public PenSettings getPen(int index) {
+        return pens.get(index);
+    }
+
+    /** ペン設定を永続化する（index は 0 起動）。 */
+    public void persistPen(int index) {
+        PenSettings pen = pens.get(index);
+        AppPreferences.savePenSettings(index, pen.getColor(), pen.getStrokeWidth());
     }
 }

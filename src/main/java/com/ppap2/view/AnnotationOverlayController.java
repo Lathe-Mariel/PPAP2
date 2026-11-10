@@ -29,6 +29,7 @@ import com.ppap2.service.AnnotationHitTestService;
 import com.ppap2.service.InkStrokeSmoother;
 import com.ppap2.service.PageCoordinateMapper;
 import com.ppap2.viewmodel.AnnotationViewModel;
+import com.ppap2.viewmodel.PenSettings;
 import com.ppap2.viewmodel.SearchViewModel;
 import com.ppap2.viewmodel.TextSelectionViewModel;
 import com.ppap2.viewmodel.ToolPanelViewModel;
@@ -38,6 +39,7 @@ import javafx.collections.ListChangeListener;
 import javafx.collections.WeakListChangeListener;
 import javafx.geometry.Point2D;
 import javafx.geometry.Rectangle2D;
+import javafx.scene.Cursor;
 import javafx.scene.Group;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.image.Image;
@@ -49,6 +51,7 @@ import javafx.scene.shape.LineTo;
 import javafx.scene.shape.MoveTo;
 import javafx.scene.shape.Path;
 import javafx.scene.shape.Rectangle;
+import javafx.scene.paint.Color;
 import javafx.stage.FileChooser;
 
 /**
@@ -62,6 +65,12 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     /** 消しゴムの判定半径（pt。ユーザー空間と表示空間で距離は等しい）。 */
     private static final double ERASER_RADIUS = 4;
+
+    /** リンタ検索ヒット矩形の高さの拡大率（改修: 高さを増やす）。 */
+    private static final double LINTER_HIT_HEIGHT_SCALE = 1.5;
+
+    /** リンタ検索ヒット矩形の上側へのずらし量（元の高さに対する比率。改修）。 */
+    private static final double LINTER_HIT_UP_SHIFT = 0.2;
 
     private final PdfViewerView owner;
     private final PageNode pageNode;
@@ -78,7 +87,10 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             c -> updateSelectionStyles();
     /** 選択表示の更新に使う2つのプロパティ共通リスナ（dispose で解除する）。 */
     private final javafx.beans.value.ChangeListener<Object> overlayListener =
-            (o, ov, nv) -> updateSelectionOverlay();
+            (o, ov, nv) -> {
+                updateSelectionOverlay();
+                updateCursor();
+            };
 
     /** 矩形作成ツール（テキストメモ・ハイライト・四角・円）のドラッグプレビュー。 */
     private final Rectangle createPreview = new Rectangle();
@@ -116,6 +128,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     // --- ペン（仕様11） ---
     /** 描画中ストローク（ユーザー空間）。 */
     private InkStroke currentStroke;
+    /** 描画中ストロークに適用するペン（ペン1〜3）の設定。 */
+    private PenSettings currentPen;
 
     // --- 消しゴム（仕様11） ---
     private boolean erasing;
@@ -170,6 +184,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         pageNode.setOnMouseReleased(this::handlePageReleased);
         pageNode.setOnContextMenuRequested(this::handleContextMenuRequested);
         rebuild();
+        updateCursor();
     }
 
     void dispose() {
@@ -231,6 +246,12 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
     }
 
+    /** ツールに応じてページのカーソルを切り替える（改修: テキスト選択時は「I」）。 */
+    private void updateCursor() {
+        pageNode.setCursor(tools.getSelectedTool() == ToolType.TEXT_SELECT
+                ? Cursor.TEXT : Cursor.DEFAULT);
+    }
+
     /**
      * 検索・リンタのハイライト矩形を更新する（表示空間＝オーバーレイ座標系）。
      * リンタのハイライトはワード色、現在の検索候補は強調色で描く。
@@ -247,8 +268,17 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 continue;
             }
             Rectangle node = hitRect(hit);
+            // 高さを1.5倍に拡大（改修）。グリフ密着の矩形は見づらいため上下対称に広げ、
+            // さらに元の高さの0.2倍だけ上側へずらす。
+            double baseHeight = node.getHeight();
+            double extra = baseHeight * (LINTER_HIT_HEIGHT_SCALE - 1);
+            node.setY(node.getY() - extra / 2 - baseHeight * LINTER_HIT_UP_SHIFT);
+            node.setHeight(baseHeight + extra);
             node.getStyleClass().add("linter-hit-rect");
-            node.setFill(hit.getLinterWord().getColor());
+            // ハイライトの塗りは不透明度30%（改修）。輪郭線はCSSのまま。
+            Color wordColor = hit.getLinterWord().getColor();
+            node.setFill(Color.color(wordColor.getRed(), wordColor.getGreen(),
+                    wordColor.getBlue(), 0.3));
             searchOverlay.getChildren().add(node);
         }
         for (SearchHit hit : searchVm.getResults()) {
@@ -365,7 +395,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         switch (tools.getSelectedTool()) {
             case SELECT -> annotations.select(null, null);
             case COMMENT -> createComment(display);
-            case PEN -> beginPen(display);
+            case PEN_1, PEN_2, PEN_3 -> beginPen(display);
             case ERASER -> {
                 erasing = true;
                 eraseAt(display);
@@ -520,12 +550,13 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     // ---------------------------------------------------------------- pen
 
-    /** ペンの描画開始（仕様11: 筆圧は0.5固定で記録）。 */
+    /** ペンの描画開始（仕様11: 筆圧は0.5固定で記録）。選択されたペンの色・線幅を使う。 */
     private void beginPen(Point2D display) {
+        currentPen = tools.getPen(tools.getSelectedTool().penIndex());
         currentStroke = new InkStroke();
         penPreview.getElements().clear();
-        penPreview.setStroke(tools.getColor());
-        penPreview.setStrokeWidth(Math.max(0.5, tools.getStrokeWidth()));
+        penPreview.setStroke(currentPen.getColor());
+        penPreview.setStrokeWidth(Math.max(0.5, currentPen.getStrokeWidth()));
         penPreview.setVisible(true);
         addPenPoint(display);
     }
@@ -552,13 +583,15 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private void finishPen() {
         penPreview.setVisible(false);
         InkStroke stroke = currentStroke;
+        PenSettings pen = currentPen;
         currentStroke = null;
-        if (stroke == null || stroke.getPoints().isEmpty()) {
+        currentPen = null;
+        if (stroke == null || pen == null || stroke.getPoints().isEmpty()) {
             return;
         }
         stroke = InkStrokeSmoother.smooth(stroke);
         InkAnnotation ink = new InkAnnotation(
-                tools.getColor(), (float) tools.getStrokeWidth(), 1.0);
+                pen.getColor(), (float) pen.getStrokeWidth(), 1.0);
         ink.addStroke(stroke);
         annotations.addInk(page, ink);
     }

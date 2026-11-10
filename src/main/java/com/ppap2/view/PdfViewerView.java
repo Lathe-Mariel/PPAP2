@@ -164,6 +164,13 @@ public final class PdfViewerView {
             }
         });
 
+        // ビューアがフォーカスを得たら、ズム等の
+        // ツールバー操作の対象（アクティブビュー）にする
+        scrollPane.focusedProperty().addListener((o, ov, nv) -> {
+            if (nv) {
+                vm.setActiveState(state);
+            }
+        });
         scrollPane.vvalueProperty().addListener((o, ov, nv) -> {
             if (!scrollChangeFromState) {
                 state.setScrollPosition(nv.doubleValue());

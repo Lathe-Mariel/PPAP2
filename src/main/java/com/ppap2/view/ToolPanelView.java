@@ -8,7 +8,6 @@ import com.ppap2.viewmodel.ToolType;
 import javafx.beans.value.ChangeListener;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
-import javafx.scene.control.ColorPicker;
 import javafx.scene.control.Label;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
@@ -18,7 +17,7 @@ import javafx.scene.paint.Color;
 
 /**
  * 左側のツールパネル。ツール選択（選択/コメント/テキストメモ/ハイライト/ペン/図形/
- * 消しゴム/画像）と作成時の色・作成者・フォント・線幅を設定する。
+ * 消しゴム/画像）と作成時のハイライト色・フォントを設定する。
  */
 public final class ToolPanelView {
 
@@ -43,6 +42,16 @@ public final class ToolPanelView {
                 // 選択中ボタンの再クリックで選択解除された場合も選択状態を維持する
                 button.setSelected(true);
             });
+            // ペンボタン右クリック → ペン設定ダイアログ
+            button.setOnContextMenuRequested(e -> {
+                if (tool.isPenTool()) {
+                    new PenSettingsDialog(tool.getLabel(),
+                            vm.getPen(tool.penIndex())).showAndApply();
+                    // 取消の場合は値が変わらないため、そのまま保存しても無害
+                    vm.persistPen(tool.penIndex());
+                    e.consume();
+                }
+            });
             root.getChildren().add(button);
         }
         // モデル由来のツール変更へ追従する。ボタンの onAction もモデルを経由するため、
@@ -57,49 +66,14 @@ public final class ToolPanelView {
             }
         });
 
-        Label authorLabel = new Label("作成者");
-        authorLabel.getStyleClass().add("panel-label");
-        javafx.scene.control.TextField authorField = new javafx.scene.control.TextField();
-        authorField.getStyleClass().add("tool-author-field");
-        authorField.textProperty().bindBidirectional(vm.authorProperty());
-
-        Label colorLabel = new Label("色（コメント・メモ）");
-        colorLabel.getStyleClass().add("panel-label");
-        ColorPicker colorPicker = new ColorPicker(vm.getColor());
-        colorPicker.getStyleClass().add("tool-color-picker");
-        colorPicker.setMaxWidth(Double.MAX_VALUE);
-        colorPicker.valueProperty().bindBidirectional(vm.colorProperty());
-
         Label highlightLabel = new Label("ハイライト色");
         highlightLabel.getStyleClass().add("panel-label");
-        root.getChildren().addAll(separator(), authorLabel, authorField,
-                separator(), colorLabel, colorPicker,
-                separator(), highlightLabel, buildHighlightColors());
+        root.getChildren().addAll(separator(), highlightLabel, buildHighlightColors());
 
         Label fontLabel = new Label("メモのフォント");
         fontLabel.getStyleClass().add("panel-label");
         root.getChildren().addAll(separator(), fontLabel, buildFontButtons());
 
-        Label widthLabel = new Label("線幅（ペン・図形）");
-        widthLabel.getStyleClass().add("panel-label");
-        javafx.scene.control.ComboBox<Double> widthBox = new javafx.scene.control.ComboBox<>();
-        widthBox.getStyleClass().add("tool-width-box");
-        widthBox.setMaxWidth(Double.MAX_VALUE);
-        for (double width : new double[]{1, 2, 3, 5}) {
-            widthBox.getItems().add(width);
-        }
-        widthBox.getSelectionModel().select(vm.getStrokeWidth());
-        widthBox.valueProperty().addListener((o, ov, nv) -> {
-            if (nv != null) {
-                vm.setStrokeWidth(nv);
-            }
-        });
-        vm.strokeWidthProperty().addListener((o, ov, nv) -> {
-            if (nv != null && !nv.equals(widthBox.getSelectionModel().getSelectedItem())) {
-                widthBox.getSelectionModel().select(nv.doubleValue());
-            }
-        });
-        root.getChildren().addAll(separator(), widthLabel, widthBox);
     }
 
     private Node buildHighlightColors() {

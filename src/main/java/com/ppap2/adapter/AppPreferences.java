@@ -6,8 +6,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.prefs.Preferences;
 
+import javafx.scene.paint.Color;
+
 /**
- * アプリケーション設定（最近のファイル）の永続化。
+ * アプリケーション設定（最近のファイル・ペン設定）の永続化。
  * java.util.prefs.Preferences（Windowsレジストリ）を利用する。
  *
  * <p>リンタワードは仕様上セッション内のみで扱い、永続化しない。</p>
@@ -17,6 +19,9 @@ public final class AppPreferences {
     private static final Preferences PREFS = Preferences.userNodeForPackage(AppPreferences.class);
     private static final String KEY_RECENT = "recent.file.";
     private static final String KEY_RECENT_COUNT = "recent.count";
+    private static final String KEY_PEN_COLOR = "pen.color.";
+    private static final String KEY_PEN_WIDTH = "pen.width.";
+    private static final String KEY_SHOW_SPLASH = "splash.show";
     private static final int MAX_RECENT = 10;
 
     private AppPreferences() {
@@ -72,5 +77,41 @@ public final class AppPreferences {
             PREFS.put(KEY_RECENT + i, trimmed.get(i).toString());
         }
         PREFS.putInt(KEY_RECENT_COUNT, trimmed.size());
+    }
+
+    // ---------------------------------------------------------- ペン設定
+
+    /** ペン設定を保存する（index は 0 起動: ペン1=0, ペン2=1, ペン3=2）。 */
+    public static void savePenSettings(int index, Color color, double width) {
+        int rgb = ((int) Math.round(color.getRed() * 255) << 16)
+                | ((int) Math.round(color.getGreen() * 255) << 8)
+                | (int) Math.round(color.getBlue() * 255);
+        PREFS.putInt(KEY_PEN_COLOR + index, rgb);
+        PREFS.putDouble(KEY_PEN_WIDTH + index, width);
+    }
+
+    /** 保存されたペンの色。未設定なら fallback。 */
+    public static Color loadPenColor(int index, Color fallback) {
+        int rgb = PREFS.getInt(KEY_PEN_COLOR + index, -1);
+        if (rgb < 0) {
+            return fallback;
+        }
+        return Color.rgb((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+    }
+
+    /** 保存されたペンの線幅。未設定なら fallback。 */
+    public static double loadPenWidth(int index, double fallback) {
+        return PREFS.getDouble(KEY_PEN_WIDTH + index, fallback);
+    }
+
+    // ------------------------------------------------------ スプラッシュ表示
+
+    /** 起動時にスプラッシュを表示するか（改修: 永続化）。未設定なら表示する。 */
+    public static boolean loadShowSplash() {
+        return PREFS.getBoolean(KEY_SHOW_SPLASH, true);
+    }
+
+    public static void saveShowSplash(boolean show) {
+        PREFS.putBoolean(KEY_SHOW_SPLASH, show);
     }
 }

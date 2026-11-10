@@ -40,6 +40,10 @@ public final class PdfViewerViewModel {
 
     private final ViewerState viewA = new ViewerState();
     private final ViewerState viewB = new ViewerState();
+    /** ズム等のツールバー操作の対象となる（フォーカス中の）ビューの状態。
+     *  分割表示では最後にフォーカスされたビューを指す（拡大率はビューごとに独立）。 */
+    private final ObjectProperty<ViewerState> activeState =
+            new SimpleObjectProperty<>(viewA);
 
     /** ミラー同期の再帰防止ガード。 */
     private boolean mirroring;
@@ -55,6 +59,12 @@ public final class PdfViewerViewModel {
                 } finally {
                     mirroring = false;
                 }
+            }
+        });
+        // 分割解除時は非表示になったBを操作対象にしたままにしない
+        splitMode.addListener((o, ov, nv) -> {
+            if (!nv) {
+                activeState.set(viewA);
             }
         });
     }
@@ -100,6 +110,21 @@ public final class PdfViewerViewModel {
     /** 従来互換：プライマリビューの状態。 */
     public ViewerState getState() {
         return viewA;
+    }
+
+    /** ズム等のツールバー操作の対象ビューの状態（フォーカス中のビュー）。 */
+    public ObjectProperty<ViewerState> activeStateProperty() {
+        return activeState;
+    }
+
+    public ViewerState getActiveState() {
+        return activeState.get();
+    }
+
+    public void setActiveState(ViewerState state) {
+        if (state == viewA || state == viewB) {
+            activeState.set(state);
+        }
     }
 
     /** 上下ビューの内容を入れ替える。 */

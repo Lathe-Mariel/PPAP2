@@ -183,20 +183,23 @@
     -fx-padding: 4 0 0 0;
 }
 
+/* Motif ルックアンドフィール（改修）: 灰色の地にベベル（上・左が明るく、下・右が暗い）。
+   Motif はソフトシャドウを持たないため dropshadow は使わない。 */
 .tool-button,
 .font-toggle {
-    -fx-background-color: #515457;
-    -fx-text-fill: #dddddd;
-    -fx-border-color: #5c5f62;
-    -fx-border-radius: 3;
-    -fx-background-radius: 3;
+    -fx-background-color: #b2b2b2;
+    -fx-text-fill: #000000;
+    -fx-border-color: #ffffff #545454 #545454 #ffffff;
+    -fx-border-width: 2;
     -fx-padding: 3 8 3 8;
 }
 
+/* 押し込み（選択中）: ベベル反転して沈み込んだ見た目 */
 .tool-button:selected,
 .font-toggle:selected {
-    -fx-background-color: #365880;
-    -fx-border-color: #6a8ab0;
+    -fx-background-color: #9a9a9a;
+    -fx-text-fill: #000000;
+    -fx-border-color: #545454 #ffffff #ffffff #545454;
 }
 
 .tool-author-field {
@@ -467,8 +470,7 @@
 
 .search-button,
 .search-nav,
-.linter-button,
-.linter-run-button {
+.linter-button {
     -fx-background-color: #515457;
     -fx-text-fill: #dddddd;
     -fx-border-color: #5c5f62;
@@ -479,9 +481,24 @@
 
 .search-button:hover,
 .search-nav:hover,
-.linter-button:hover,
-.linter-run-button:hover {
+.linter-button:hover {
     -fx-background-color: #5d6063;
+}
+
+/* Motif ルックアンドフィール（改修）: リンタボタンもツールボタンと同じべベル表現にする */
+.linter-run-button {
+    -fx-background-color: #b2b2b2;
+    -fx-text-fill: #000000;
+    -fx-border-color: #ffffff #545454 #545454 #ffffff;
+    -fx-border-width: 2;
+    -fx-padding: 2 8 2 8;
+}
+
+/* 押下中・ON中（:selected）: ベールを反転して沈み込ませる */
+.linter-run-button:pressed,
+.linter-run-button:selected {
+    -fx-background-color: #9a9a9a;
+    -fx-border-color: #545454 #ffffff #ffffff #545454;
 }
 
 .search-result-label,
@@ -496,7 +513,8 @@
 }
 
 .linter-word-list {
-    -fx-background-color: #3c3f41;
+    /* 黒文字を読めるように白地にする（改修） */
+    -fx-background-color: #ffffff;
     -fx-border-color: #5c5f62;
     -fx-border-radius: 3;
 }
@@ -506,7 +524,7 @@
 }
 
 .linter-word-label {
-    -fx-text-fill: #dddddd;
+    -fx-text-fill: #000000;
     -fx-font-size: 12px;
 }
 
@@ -541,4 +559,34 @@
 
 .split-dialog-grid .label {
     -fx-text-fill: #333333;
+}
+
+/* ------------------------------------------------ splash */
+
+/* Solaris のライトグレー（Motif/Solaris CDE 標準の #b2b2b2）に合わせて文字は黒にする */
+.splash-pane {
+    -fx-background-color: #b2b2b2;
+    -fx-border-color: #545454;
+    -fx-border-width: 1;
+}
+
+.splash-title {
+    -fx-text-fill: #000000;
+    -fx-font-size: 64px;
+    -fx-font-weight: bold;
+}
+
+.splash-check {
+    -fx-text-fill: #000000;
+    -fx-font-size: 12px;
+}
+
+/* ------------------------------------------------ settings dialog */
+
+.settings-tabs {
+    -fx-tab-min-width: 90;
+}
+
+.settings-box {
+    -fx-padding: 10;
 }

@@ -15,8 +15,12 @@ public enum ToolType {
     TEXT_MEMO("テキストメモ"),
     /** 矩形ハイライト追加（Subtype=Highlight） */
     HIGHLIGHT("ハイライト"),
-    /** 手書きメモ（Subtype=Ink、仕様11） */
-    PEN("ペン"),
+    /** 手書きメモ（Subtype=Ink、仕様11）。ペン1〜3はそれぞれ独自の色と線幅を持つ。 */
+    PEN_1("ペン1"),
+    /** 手書きメモ（Subtype=Ink）・ペン2。 */
+    PEN_2("ペン2"),
+    /** 手書きメモ（Subtype=Ink）・ペン3。 */
+    PEN_3("ペン3"),
     /** 直線（Subtype=Line） */
     LINE("直線"),
     /** 四角形（Subtype=Square） */
@@ -43,6 +47,23 @@ public enum ToolType {
     /** 図形作成ツール（直線・四角・円・矢印）か。 */
     public boolean isShapeTool() {
         return this == LINE || this == SQUARE || this == CIRCLE || this == ARROW;
+    }
+
+    /** ペンツール（ペン1〜3）か。 */
+    public boolean isPenTool() {
+        return this == PEN_1 || this == PEN_2 || this == PEN_3;
+    }
+
+    /** ペンの番号（0起動。ペン1=0, ペン2=1, ペン3=2）。ペン以外は -1。 */
+    public int penIndex() {
+        if (!isPenTool()) {
+            return -1;
+        }
+        return switch (this) {
+            case PEN_1 -> 0;
+            case PEN_2 -> 1;
+            default -> 2;
+        };
     }
 
     /** ドラッグで領域/端点を作成するツールか。 */

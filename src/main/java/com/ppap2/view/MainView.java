@@ -298,6 +298,12 @@ public class MainView {
         correctionListItem.selectedProperty().addListener((o, ov, nv) -> updateRightPanel());
         viewMenu.getItems().add(correctionListItem);
 
+        // 設定メニュー（改修: 設定ダイアログを開く）
+        Menu settingsMenu = new Menu("設定");
+        MenuItem settingsItem = new MenuItem("設定...");
+        settingsItem.setOnAction(e -> new SettingsDialog().showAndApply());
+        settingsMenu.getItems().add(settingsItem);
+
         Menu helpMenu = new Menu("ヘルプ");
         MenuItem aboutItem = new MenuItem("バージョン情報");
         aboutItem.setOnAction(e -> {
@@ -311,7 +317,7 @@ public class MainView {
         helpMenu.getItems().add(aboutItem);
 
         MenuBar menuBar = new MenuBar();
-        menuBar.getMenus().addAll(fileMenu, editMenu, pageMenu, viewMenu, helpMenu);
+        menuBar.getMenus().addAll(fileMenu, editMenu, pageMenu, viewMenu, settingsMenu, helpMenu);
         return menuBar;
     }
 
@@ -460,7 +466,8 @@ public class MainView {
         for (int i = 0; i < ZOOM_PRESETS.length; i++) {
             double preset = ZOOM_PRESETS[i];
             items[i] = new MenuItem(MessageFormat.format("ズーム {0,number,percent}", preset));
-            items[i].setOnAction(e -> vm.getViewer().setZoom(preset));
+            items[i].setOnAction(e -> vm.getViewer()
+                    .setZoom(preset, vm.getViewer().getActiveState()));
         }
         return items;
     }
@@ -564,10 +571,11 @@ public class MainView {
         combo.setOnAction(e -> {
             Double value = combo.getValue();
             if (value != null) {
-                vm.getViewer().setZoom(value);
+                // 分割表示ではフォーカス中のビュー（拡大率はビューごとに独立）
+                vm.getViewer().setZoom(value, vm.getViewer().getActiveState());
             } else {
                 // 解釈できない入力の場合は現在のズーム表示へ戻す
-                syncZoomEditor(vm.getViewer().getState().getZoom());
+                syncZoomEditor(vm.getViewer().getActiveState().getZoom());
             }
         });
         return combo;
@@ -681,11 +689,22 @@ public class MainView {
             thumbnailVm.setCurrentPage(nv.intValue());
             updateStatusBarPage();
         });
-        state.zoomProperty().addListener((o, ov, nv) -> {
-            syncZoomEditor(nv.doubleValue());
+        // ズームエディタはアクティブビュー（フォーカス中）の拡大率を表示する
+        PdfViewerViewModel viewer = vm.getViewer();
+        viewer.getViewA().zoomProperty().addListener((o, ov, nv) -> {
+            if (viewer.getActiveState() == viewer.getViewA()) {
+                syncZoomEditor(nv.doubleValue());
+            }
             updateStatusBarPage();
         });
-        syncZoomEditor(state.getZoom());
+        viewer.getViewB().zoomProperty().addListener((o, ov, nv) -> {
+            if (viewer.getActiveState() == viewer.getViewB()) {
+                syncZoomEditor(nv.doubleValue());
+            }
+        });
+        viewer.activeStateProperty().addListener((o, ov, nv) ->
+                syncZoomEditor(nv == null ? 1.0 : nv.getZoom()));
+        syncZoomEditor(viewer.getActiveState().getZoom());
         pageCountLabel.setText("/ " + vm.getViewer().getPageCount());
         thumbnailVm.setCurrentPage(state.getPage());
         updateStatusBarPage();

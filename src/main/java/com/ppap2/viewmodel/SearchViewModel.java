@@ -48,6 +48,8 @@ public final class SearchViewModel implements AutoCloseable {
     /** 現在フォーカス中の検索結果（次候補/前候補で移動）。 */
     private final ObjectProperty<SearchHit> currentHit = new SimpleObjectProperty<>();
     private final ObservableList<SearchHit> linterHits = FXCollections.observableArrayList();
+    /** リンタ検索のON/OFF（改修: ボタンでトグルする）。 */
+    private final BooleanProperty linterOn = new SimpleBooleanProperty(false);
 
     /** 古い検索結果の反映を破棄するためのリクエスト識別子。 */
     private int searchToken;
@@ -99,6 +101,15 @@ public final class SearchViewModel implements AutoCloseable {
     /** リンタ検索のハイライト一覧（ワード色は SearchHit.linterWord 参照）。 */
     public ObservableList<SearchHit> getLinterHits() {
         return linterHits;
+    }
+
+    /** リンタ検索がONか（改修: ボタンでトグルする）。 */
+    public BooleanProperty linterOnProperty() {
+        return linterOn;
+    }
+
+    public boolean isLinterOn() {
+        return linterOn.get();
     }
 
     // --------------------------------------------------------------- search
@@ -175,6 +186,7 @@ public final class SearchViewModel implements AutoCloseable {
             linterHits.clear();
             return;
         }
+        linterOn.set(true);
         int token = ++lintToken;
         boolean cs = caseSensitive.get();
         boolean ws = widthSensitive.get();
@@ -193,6 +205,7 @@ public final class SearchViewModel implements AutoCloseable {
     public void clearLint() {
         lintToken++;
         linterHits.clear();
+        linterOn.set(false);
     }
 
     /** 検索・リンタの状態を全て消す（文書読込時）。 */

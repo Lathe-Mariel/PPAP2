@@ -15,7 +15,8 @@ public class App extends Application {
         Scene scene = new Scene(mainView.getRoot(), 1280, 800);
         scene.getStylesheets().add(getClass().getResource("/css/app.css").toExternalForm());
         primaryStage.setScene(scene);
-        primaryStage.show();
+        // スプラッシュが消えてからアプリの画面を表示する（改修）
+        SplashView.showIfNeeded(primaryStage::show);
     }
 
     public static void main(String[] args) {

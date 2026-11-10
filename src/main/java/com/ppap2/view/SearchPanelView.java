@@ -17,6 +17,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
 import javafx.scene.control.TextField;
+import javafx.scene.control.ToggleButton;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -76,10 +77,12 @@ public final class SearchPanelView {
         CheckBox widthBox = new CheckBox("全角半角を区別");
         widthBox.getStyleClass().add("search-option");
         widthBox.selectedProperty().bindBidirectional(search.widthSensitiveProperty());
-        // オプション変更時は即座に検索し直す
+        // オプション変更時は即座に検索し直す（リンタはONのときのみ）
         InvalidationListener optionListener = obs -> {
             search.search();
-            search.lint(vm.getLinterWords());
+            if (search.isLinterOn()) {
+                search.lint(vm.getLinterWords());
+            }
         };
         caseBox.selectedProperty().addListener(optionListener);
         widthBox.selectedProperty().addListener(optionListener);
@@ -101,7 +104,9 @@ public final class SearchPanelView {
             LinterWord selected = wordList.getSelectionModel().getSelectedItem();
             if (selected != null && nv != null) {
                 vm.setLinterWordColor(selected.getWord(), nv);
-                search.lint(vm.getLinterWords());
+                if (search.isLinterOn()) {
+                    search.lint(vm.getLinterWords());
+                }
             }
         });
         Button removeButton = new Button("削除");
@@ -110,7 +115,9 @@ public final class SearchPanelView {
             LinterWord selected = wordList.getSelectionModel().getSelectedItem();
             if (selected != null) {
                 vm.removeLinterWord(selected.getWord());
-                search.lint(vm.getLinterWords());
+                if (search.isLinterOn()) {
+                    search.lint(vm.getLinterWords());
+                }
             }
         });
         HBox colorRow = new HBox(4, colorPicker, removeButton);
@@ -126,10 +133,20 @@ public final class SearchPanelView {
         HBox addRow = new HBox(4, wordField, addButton);
         HBox.setHgrow(wordField, Priority.ALWAYS);
 
-        Button lintButton = new Button("リンタ実行");
+        // ON中は押し込んだ見た目にするため ToggleButton を使う（改修）
+        ToggleButton lintButton = new ToggleButton("リンタ");
         lintButton.getStyleClass().add("linter-run-button");
         lintButton.setMaxWidth(Double.MAX_VALUE);
-        lintButton.setOnAction(e -> search.lint(vm.getLinterWords()));
+        lintButton.selectedProperty().bindBidirectional(search.linterOnProperty());
+        // クリックで selected が切り替わった後に発火するので、
+        // 新状態が ON なら実行、OFF ならハイライトを消す
+        lintButton.setOnAction(e -> {
+            if (search.isLinterOn()) {
+                search.lint(vm.getLinterWords());
+            } else {
+                search.clearLint();
+            }
+        });
         lintCountLabel = new Label("");
         lintCountLabel.getStyleClass().add("linter-count-label");
 
@@ -152,7 +169,9 @@ public final class SearchPanelView {
         if (text != null && !text.isBlank()) {
             vm.addLinterWord(text.strip());
             wordField.clear();
-            search.lint(vm.getLinterWords());
+            if (search.isLinterOn()) {
+                search.lint(vm.getLinterWords());
+            }
         }
     }
 
