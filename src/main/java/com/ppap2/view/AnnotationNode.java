@@ -1,5 +1,6 @@
 package com.ppap2.view;
 
+import com.ppap2.model.ImageAnnotation;
 import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.model.PdfPage;
 import com.ppap2.service.PageCoordinateMapper;
@@ -26,6 +27,10 @@ public abstract class AnnotationNode extends Group {
         void released(PdfAnnotationObject model, AnnotationNode node, MouseEvent e);
 
         void clicked(PdfAnnotationObject model, AnnotationNode node, MouseEvent e);
+
+        /** 画像リサイズハンドルを押した。イベントを消費するなら true を返す。 */
+        boolean resizeStarted(ImageAnnotation model, ImageNode node,
+                ImageNode.ResizeHandle handle, MouseEvent e);
     }
 
     private final PdfAnnotationObject model;
@@ -50,6 +55,11 @@ public abstract class AnnotationNode extends Group {
 
     public PdfAnnotationObject getModel() {
         return model;
+    }
+
+    /** コントローラが設定したマウス操作の受け口（ハンドル等から参照する用）。 */
+    protected final InteractionHandler getInteractionHandler() {
+        return handler;
     }
 
     public final PdfPage getPage() {
@@ -91,6 +101,11 @@ public abstract class AnnotationNode extends Group {
     public final void setSelected(boolean selected) {
         selectionRect.setVisible(selected);
         updateSelectionRect();
+        onSelectionChanged(selected);
+    }
+
+    /** 選択状態の変化フック（サブクラスでハンドル等の表示切替に使う）。 */
+    protected void onSelectionChanged(boolean selected) {
     }
 
     /** モデルの内容から見た目を更新する。 */

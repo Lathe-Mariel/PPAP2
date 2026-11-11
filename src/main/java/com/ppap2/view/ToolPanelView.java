@@ -1,6 +1,5 @@
 package com.ppap2.view;
 
-import com.ppap2.viewmodel.HighlightSettings;
 import com.ppap2.viewmodel.ToolPanelViewModel;
 import com.ppap2.viewmodel.ToolType;
 import com.ppap2.viewmodel.UndoRedoViewModel;
@@ -14,8 +13,8 @@ import javafx.scene.paint.Color;
 
 /**
  * 左側のツールパネル。ツール選択（選択/コメント/テキストメモ/ハイライト1〜3/ペン/
- * 図形/消しゴム/画像）。ハイライト・ペンはボタン右クリックで設定ダイアログを開き、
- * ハイライトボタンは設定色の ■ を表示する。末尾に Undo/Redo ボタンを置く
+ * 図形/消しゴム/画像）。ハイライト・ペン・図形はボタン右クリックで設定ダイアログを開き、
+ * ハイライト・ペンボタンは設定色の ■ を表示する。末尾に Undo/Redo ボタンを置く
  * （編集メニューの「元に戻す/やり直す」・Ctrl+Z / Ctrl+Y と同じ UndoRedoViewModel に紐づく）。
  */
 public final class ToolPanelView {
@@ -57,11 +56,22 @@ public final class ToolPanelView {
                             vm.getHighlight(tool.highlightIndex())).showAndApply();
                     vm.persistHighlight(tool.highlightIndex());
                     e.consume();
+                } else if (tool.isShapeTool()) {
+                    // 図形（直線・四角・円・矢印）も右クリックで属性（色・線幅）を編集
+                    new PenSettingsDialog(tool.getLabel(),
+                            vm.getShape(tool.shapeIndex()), false).showAndApply();
+                    // 取消の場合は値が変わらないため、そのまま保存しても無害
+                    vm.persistShape(tool.shapeIndex());
+                    e.consume();
                 }
             });
-            // ハイライトボタンは設定色の ■ をラベル上部に表示する
+            // ハイライト・ペンボタンは設定色の ■ をラベル上部に表示する
             if (tool.isHighlightTool()) {
-                styleHighlightButton(button, vm.getHighlight(tool.highlightIndex()));
+                styleWithColorSwatch(button,
+                        vm.getHighlight(tool.highlightIndex()).colorProperty());
+            } else if (tool.isPenTool()) {
+                styleWithColorSwatch(button,
+                        vm.getPen(tool.penIndex()).colorProperty());
             }
             root.getChildren().add(button);
         }
@@ -102,14 +112,15 @@ public final class ToolPanelView {
         // 個々のメモのフォントはメモの右クリックメニューで変更する。
     }
 
-    /** ハイライトボタンに設定色の ■ を表示する（設定変更でリアルタイム更新）。 */
-    private void styleHighlightButton(ToggleButton button, HighlightSettings highlight) {
+    /** ボタンに設定色の ■ を表示する（設定変更でリアルタイム更新）。 */
+    private void styleWithColorSwatch(ToggleButton button,
+            javafx.beans.property.ObjectProperty<Color> colorProperty) {
         javafx.scene.layout.Region square = new javafx.scene.layout.Region();
-        square.getStyleClass().add("highlight-swatch");
-        updateSwatchColor(square, highlight.getColor());
+        square.getStyleClass().add("color-swatch");
+        updateSwatchColor(square, colorProperty.get());
         button.setGraphic(square);
         button.setContentDisplay(javafx.scene.control.ContentDisplay.TOP);
-        highlight.colorProperty().addListener((o, ov, nv) -> updateSwatchColor(square, nv));
+        colorProperty.addListener((o, ov, nv) -> updateSwatchColor(square, nv));
     }
 
     private static void updateSwatchColor(javafx.scene.layout.Region square, Color color) {

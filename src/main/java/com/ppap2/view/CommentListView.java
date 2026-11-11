@@ -15,6 +15,8 @@ import javafx.scene.layout.VBox;
 /**
  * コメント一覧パネル（仕様12：ページ番号・作成者・作成日時・内容・状態）。
  * 選択で対象ページへジャンプし、該当コメントを選択状態にする。
+ *
+ * <p>改修: パネル右上の「×」ボタンでパネルを非表示にする。</p>
  */
 public final class CommentListView {
 
@@ -23,11 +25,11 @@ public final class CommentListView {
 
     private final VBox root = new VBox();
 
-    public CommentListView(MainViewModel vm) {
+    public CommentListView(MainViewModel vm, Runnable onClose) {
         root.getStyleClass().add("comment-list-panel");
 
-        Label title = new Label("コメント一覧");
-        title.getStyleClass().add("panel-title");
+        // タイトル行（右上に「×」閉じボタン。改修）
+        root.getChildren().add(PanelHeader.titleRow("コメント一覧", onClose));
 
         ListView<MainViewModel.CommentEntry> list = new ListView<>(vm.getComments());
         list.getStyleClass().add("comment-list");
@@ -39,7 +41,7 @@ public final class CommentListView {
             }
         });
 
-        root.getChildren().addAll(title, list);
+        root.getChildren().add(list);
     }
 
     public javafx.scene.Node getNode() {

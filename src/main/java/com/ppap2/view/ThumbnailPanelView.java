@@ -1,5 +1,7 @@
 package com.ppap2.view;
 
+import java.io.File;
+
 import com.ppap2.model.PdfDocument;
 import com.ppap2.viewmodel.MainViewModel;
 import com.ppap2.viewmodel.PageThumbnail;
@@ -8,9 +10,11 @@ import com.ppap2.viewmodel.ThumbnailViewModel;
 import javafx.beans.InvalidationListener;
 import javafx.beans.WeakInvalidationListener;
 import javafx.collections.ListChangeListener;
+import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
+import javafx.scene.control.MenuItem;
 import javafx.scene.Node;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.DataFormat;
@@ -20,10 +24,12 @@ import javafx.scene.image.ImageView;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.stage.FileChooser;
 
 /**
  * サムネイル一覧パネル。クリックで対象ページへ移動でき、
  * ドラッグ＆ドロップでページの並べ替えができる（仕様21: 並べ替え）。
+ * 右クリックでページ編集のコンテキストメニュー（ページ削除・空白ページ挿入・別PDF挿入）。
  * ListViewの仮想化に合わせ、表示されたセルのみサムネイルをレンダリングする。
  */
 public final class ThumbnailPanelView {
@@ -131,6 +137,7 @@ public final class ThumbnailPanelView {
             setGraphic(box);
             setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
             installDragHandlers();
+            installContextMenu();
         }
 
         /** ドラッグ＆ドロップによる並べ替え（仕様21: 1回の移動 = 1 Undo）。 */
@@ -173,6 +180,45 @@ public final class ThumbnailPanelView {
                 e.setDropCompleted(done);
                 e.consume();
             });
+        }
+
+        /** サムネイル右クリックのコンテキストメニュー（ページ削除・空白ページ挿入・別PDF挿入）。 */
+        private void installContextMenu() {
+            setOnContextMenuRequested(e -> {
+                PageThumbnail item = getItem();
+                PdfDocument doc = mainVm.getViewer().getDocument();
+                if (item == null || doc == null
+                        || item.getPageIndex() < 0
+                        || item.getPageIndex() >= doc.getPageCount()) {
+                    return;
+                }
+                // 右クリックしたページを選択し、操作対象を示す
+                list.getSelectionModel().select(item.getPageIndex());
+                int pageIndex = item.getPageIndex();
+                MenuItem delete = new MenuItem("ページ削除");
+                delete.setOnAction(ev -> mainVm.getPageEditor().deletePage(pageIndex));
+                MenuItem blank = new MenuItem("空白ページを挿入");
+                blank.setOnAction(ev ->
+                        mainVm.getPageEditor().insertBlankPageAt(pageIndex + 1));
+                MenuItem otherPdf = new MenuItem("別PDFを後ろに挿入");
+                otherPdf.setOnAction(ev -> insertOtherPdfAfter(pageIndex));
+                ContextMenu menu = new ContextMenu(delete, blank, otherPdf);
+                menu.show(this, e.getScreenX(), e.getScreenY());
+                e.consume();
+            });
+        }
+
+        /** 挿入するPDFファイルを選び、指定ページの直後に挿入する。 */
+        private void insertOtherPdfAfter(int pageIndex) {
+            FileChooser chooser = new FileChooser();
+            chooser.setTitle("挿入するPDFファイルを選択");
+            chooser.getExtensionFilters().add(
+                    new FileChooser.ExtensionFilter("PDFファイル (*.pdf)", "*.pdf"));
+            File file = chooser.showOpenDialog(
+                    getScene() == null ? null : getScene().getWindow());
+            if (file != null) {
+                mainVm.getPageEditor().insertPdf(file.toPath(), pageIndex + 1, "他PDF挿入");
+            }
         }
 
         @Override

@@ -25,7 +25,7 @@ public enum ToolType {
     PEN_2("ペン2"),
     /** 手書きメモ（Subtype=Ink）・ペン3。 */
     PEN_3("ペン3"),
-    /** 直線（Subtype=Line） */
+    /** 直線（Subtype=Line）。直線・四角・円・矢印はそれぞれ独自の色と線幅を持つ。 */
     LINE("直線"),
     /** 四角形（Subtype=Square） */
     SQUARE("四角"),
@@ -84,6 +84,19 @@ public enum ToolType {
             case PEN_1 -> 0;
             case PEN_2 -> 1;
             default -> 2;
+        };
+    }
+
+    /** 図形の番号（0起動。直線=0, 四角=1, 円=2, 矢印=3）。図形ツール以外は -1。 */
+    public int shapeIndex() {
+        if (!isShapeTool()) {
+            return -1;
+        }
+        return switch (this) {
+            case LINE -> 0;
+            case SQUARE -> 1;
+            case CIRCLE -> 2;
+            default -> 3;
         };
     }
 

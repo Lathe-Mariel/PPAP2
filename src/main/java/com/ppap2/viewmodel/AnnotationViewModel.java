@@ -36,6 +36,7 @@ import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+import javafx.geometry.Rectangle2D;
 import javafx.scene.paint.Color;
 
 /**
@@ -339,6 +340,23 @@ public final class AnnotationViewModel {
         execute(new PropertyChangeCommand("拡大縮小",
                 () -> image.scale(factor),
                 () -> image.scale(1 / factor)));
+    }
+
+    /** ハンドルドラッグ中のライブ拡大縮小（Model を直接変更、履歴未登録。改修）。 */
+    public void resizeImageDirect(ImageAnnotation image, Rectangle2D userBounds) {
+        image.setBounds(userBounds);
+    }
+
+    /** ハンドルドラッグ確定時に呼ぶ（実行済みのリサイズを1 Undo として登録。改修）。 */
+    public void commitImageResize(ImageAnnotation image, Rectangle2D oldUserBounds) {
+        if (image.getBounds().equals(oldUserBounds)) {
+            return;
+        }
+        Rectangle2D newBounds = image.getBounds();
+        undoManager.addExecuted(new PropertyChangeCommand("拡大縮小",
+                () -> image.setBounds(newBounds),
+                () -> image.setBounds(oldUserBounds)));
+        notifyModified();
     }
 
     /** 画像を90度回転（仕様22。縦横も入れ替え、中心は保存する）。 */

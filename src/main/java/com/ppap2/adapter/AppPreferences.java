@@ -21,8 +21,11 @@ public final class AppPreferences {
     private static final String KEY_RECENT_COUNT = "recent.count";
     private static final String KEY_PEN_COLOR = "pen.color.";
     private static final String KEY_PEN_WIDTH = "pen.width.";
+    private static final String KEY_PEN_OPACITY = "pen.opacity.";
     private static final String KEY_HIGHLIGHT_COLOR = "highlight.color.";
     private static final String KEY_HIGHLIGHT_OPACITY = "highlight.opacity.";
+    private static final String KEY_SHAPE_COLOR = "shape.color.";
+    private static final String KEY_SHAPE_WIDTH = "shape.width.";
     private static final String KEY_SHOW_SPLASH = "splash.show";
     private static final int MAX_RECENT = 10;
 
@@ -84,12 +87,14 @@ public final class AppPreferences {
     // ---------------------------------------------------------- ペン設定
 
     /** ペン設定を保存する（index は 0 起動: ペン1=0, ペン2=1, ペン3=2）。 */
-    public static void savePenSettings(int index, Color color, double width) {
+    public static void savePenSettings(int index, Color color, double width,
+            double opacity) {
         int rgb = ((int) Math.round(color.getRed() * 255) << 16)
                 | ((int) Math.round(color.getGreen() * 255) << 8)
                 | (int) Math.round(color.getBlue() * 255);
         PREFS.putInt(KEY_PEN_COLOR + index, rgb);
         PREFS.putDouble(KEY_PEN_WIDTH + index, width);
+        PREFS.putDouble(KEY_PEN_OPACITY + index, opacity);
     }
 
     /** 保存されたペンの色。未設定なら fallback。 */
@@ -104,6 +109,11 @@ public final class AppPreferences {
     /** 保存されたペンの線幅。未設定なら fallback。 */
     public static double loadPenWidth(int index, double fallback) {
         return PREFS.getDouble(KEY_PEN_WIDTH + index, fallback);
+    }
+
+    /** 保存されたペンの不透明度。未設定なら fallback。 */
+    public static double loadPenOpacity(int index, double fallback) {
+        return PREFS.getDouble(KEY_PEN_OPACITY + index, fallback);
     }
 
     // ---------------------------------------------------- ハイライト設定
@@ -129,6 +139,31 @@ public final class AppPreferences {
     /** 保存されたハイライトの透明度。未設定なら fallback。 */
     public static double loadHighlightOpacity(int index, double fallback) {
         return PREFS.getDouble(KEY_HIGHLIGHT_OPACITY + index, fallback);
+    }
+
+    // -------------------------------------------------------- 図形設定
+
+    /** 図形設定を保存する（index は 0 起動: 直線=0, 四角=1, 円=2, 矢印=3）。 */
+    public static void saveShapeSettings(int index, Color color, double width) {
+        int rgb = ((int) Math.round(color.getRed() * 255) << 16)
+                | ((int) Math.round(color.getGreen() * 255) << 8)
+                | (int) Math.round(color.getBlue() * 255);
+        PREFS.putInt(KEY_SHAPE_COLOR + index, rgb);
+        PREFS.putDouble(KEY_SHAPE_WIDTH + index, width);
+    }
+
+    /** 保存された図形の色。未設定なら fallback。 */
+    public static Color loadShapeColor(int index, Color fallback) {
+        int rgb = PREFS.getInt(KEY_SHAPE_COLOR + index, -1);
+        if (rgb < 0) {
+            return fallback;
+        }
+        return Color.rgb((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+    }
+
+    /** 保存された図形の線幅。未設定なら fallback。 */
+    public static double loadShapeWidth(int index, double fallback) {
+        return PREFS.getDouble(KEY_SHAPE_WIDTH + index, fallback);
     }
 
     // ------------------------------------------------------ スプラッシュ表示

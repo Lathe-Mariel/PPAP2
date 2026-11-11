@@ -5,9 +5,7 @@ import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.HighlightAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
 
-import javafx.beans.property.DoubleProperty;
 import javafx.beans.property.ObjectProperty;
-import javafx.beans.property.SimpleDoubleProperty;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
@@ -30,24 +28,27 @@ public final class ToolPanelViewModel {
     /** テキストメモのフォント。 */
     private final ObjectProperty<String> memoFontFamily =
             new SimpleObjectProperty<>(TextMemoAnnotation.FONT_GOTHIC);
-    /** ペン・図形の線幅（pt、仕様11: 線幅変更）。 */
-    private final DoubleProperty strokeWidth = new SimpleDoubleProperty(2.0);
     /** ペン1〜3の独自プロパティ（色と線幅）。前回終了時の設定を読み込む。 */
     private final List<PenSettings> pens;
     /** ハイライト1〜3の独自プロパティ（色と透明度）。前回終了時の設定を読み込む。 */
     private final List<HighlightSettings> highlights;
+    /** 図形（直線・四角・円・矢印）の独自プロパティ（色と線幅）。前回終了時の設定を読み込む。 */
+    private final List<PenSettings> shapes;
 
     public ToolPanelViewModel() {
         pens = List.of(
                 new PenSettings(
                         AppPreferences.loadPenColor(0, Color.rgb(220, 40, 40)),
-                        AppPreferences.loadPenWidth(0, 1.0)),
+                        AppPreferences.loadPenWidth(0, 1.0),
+                        AppPreferences.loadPenOpacity(0, 1.0)),
                 new PenSettings(
                         AppPreferences.loadPenColor(1, Color.rgb(40, 80, 220)),
-                        AppPreferences.loadPenWidth(1, 2.0)),
+                        AppPreferences.loadPenWidth(1, 2.0),
+                        AppPreferences.loadPenOpacity(1, 1.0)),
                 new PenSettings(
                         AppPreferences.loadPenColor(2, Color.rgb(40, 150, 40)),
-                        AppPreferences.loadPenWidth(2, 3.0)));
+                        AppPreferences.loadPenWidth(2, 3.0),
+                        AppPreferences.loadPenOpacity(2, 1.0)));
         highlights = List.of(
                 new HighlightSettings(
                         AppPreferences.loadHighlightColor(0, opaque(HighlightAnnotation.YELLOW)),
@@ -58,6 +59,19 @@ public final class ToolPanelViewModel {
                 new HighlightSettings(
                         AppPreferences.loadHighlightColor(2, opaque(HighlightAnnotation.BLUE)),
                         AppPreferences.loadHighlightOpacity(2, HighlightAnnotation.BLUE.getOpacity())));
+        shapes = List.of(
+                new PenSettings(
+                        AppPreferences.loadShapeColor(0, CommentAnnotation.DEFAULT_COLOR),
+                        AppPreferences.loadShapeWidth(0, 2.0)),
+                new PenSettings(
+                        AppPreferences.loadShapeColor(1, CommentAnnotation.DEFAULT_COLOR),
+                        AppPreferences.loadShapeWidth(1, 2.0)),
+                new PenSettings(
+                        AppPreferences.loadShapeColor(2, CommentAnnotation.DEFAULT_COLOR),
+                        AppPreferences.loadShapeWidth(2, 2.0)),
+                new PenSettings(
+                        AppPreferences.loadShapeColor(3, CommentAnnotation.DEFAULT_COLOR),
+                        AppPreferences.loadShapeWidth(3, 2.0)));
     }
 
     /** 色から透明度を除いた不透明色（設定色はRGB、透明度は別プロパティで保持するため）。 */
@@ -125,16 +139,15 @@ public final class ToolPanelViewModel {
         return memoFontFamily.get();
     }
 
-    public DoubleProperty strokeWidthProperty() {
-        return strokeWidth;
+    /** 図形（直線=0, 四角=1, 円=2, 矢印=3）の独自プロパティ（index は 0 起動）。 */
+    public PenSettings getShape(int index) {
+        return shapes.get(index);
     }
 
-    public double getStrokeWidth() {
-        return strokeWidth.get();
-    }
-
-    public void setStrokeWidth(double width) {
-        strokeWidth.set(width);
+    /** 図形設定を永続化する（index は 0 起動）。 */
+    public void persistShape(int index) {
+        PenSettings shape = shapes.get(index);
+        AppPreferences.saveShapeSettings(index, shape.getColor(), shape.getStrokeWidth());
     }
 
     /** ペン1〜3の独自プロパティ（index は 0 起動: ペン1=0, ペン2=1, ペン3=2）。 */
@@ -145,6 +158,7 @@ public final class ToolPanelViewModel {
     /** ペン設定を永続化する（index は 0 起動）。 */
     public void persistPen(int index) {
         PenSettings pen = pens.get(index);
-        AppPreferences.savePenSettings(index, pen.getColor(), pen.getStrokeWidth());
+        AppPreferences.savePenSettings(index, pen.getColor(), pen.getStrokeWidth(),
+                pen.getOpacity());
     }
 }

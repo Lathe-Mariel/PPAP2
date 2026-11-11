@@ -105,9 +105,10 @@ public class MainView {
         VBox.setVgrow(splitPane, Priority.ALWAYS);
 
         toolPanel = new ToolPanelView(vm.getToolPanel(), vm.getUndoRedo());
-        searchPanel = new SearchPanelView(vm);
-        commentList = new CommentListView(vm);
-        correctionPanel = new CorrectionPanelView(vm);
+        // 「×」閉じボタン → メニュー項目を非選択に（updateRightPanel 経由で非表示）
+        searchPanel = new SearchPanelView(vm, () -> searchPanelItem.setSelected(false));
+        commentList = new CommentListView(vm, () -> commentListItem.setSelected(false));
+        correctionPanel = new CorrectionPanelView(vm, () -> correctionListItem.setSelected(false));
         // 右サイドパネルは境界線（ディバイダー）をドラッグして
         // 検索パネル・コメント一覧・校正指示パネルの大きさを調整できるよう SplitPane にする。
         // パネルの表示/非表示は updateRightPanel() で SplitPane の項目を増減して反映する。
@@ -315,6 +316,11 @@ public class MainView {
             alert.showAndWait();
         });
         helpMenu.getItems().add(aboutItem);
+
+        // 改修: スプラッシュウィンドウを表示（クリックで閉じる）
+        MenuItem splashItem = new MenuItem("スプラッシュウィンドウを表示");
+        splashItem.setOnAction(e -> SplashView.showFromMenu());
+        helpMenu.getItems().add(splashItem);
 
         MenuBar menuBar = new MenuBar();
         menuBar.getMenus().addAll(fileMenu, editMenu, pageMenu, viewMenu, settingsMenu, helpMenu);

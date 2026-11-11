@@ -8,6 +8,7 @@ import com.ppap2.adapter.TextRectangleExtractor.Glyph;
 import com.ppap2.model.PdfPage;
 import com.ppap2.model.PdfSelection;
 import com.ppap2.model.TextMemoAnnotation;
+import com.ppap2.service.MarkerHighlightService;
 import com.ppap2.service.PageCoordinateMapper;
 
 import javafx.beans.property.ObjectProperty;
@@ -18,7 +19,9 @@ import javafx.geometry.Rectangle2D;
 /**
  * Text Selectツール（仕様10）の選択状態。1ビューアに1インスタンス。
  *
- * <p>文字矩形（表示空間）へのヒットテストで選択範囲を決める。
+ * <p>文字矩形（表示空間）へのヒットテストで選択範囲を決める。当たり判定は
+ * 文字矩形より広く取る（改修）: ドラッグは最寄りのテキスト行にスナップし、
+ * クリック判定は文字矩形を上下40%・左右25%広げた矩形で行う。</p>
  * 操作: ドラッグ選択 / ダブルクリック=単語 / トリプルクリック=行 / Shift選択。</p>
  */
 public final class TextSelectionViewModel {
@@ -118,20 +121,15 @@ public final class TextSelectionViewModel {
 
     // ------------------------------------------------------------------ core
 
+    /**
+     * 始点〜終点のドラッグ範囲（表示空間）の文字を選ぶ。
+     * 当たり判定拡大（改修）: 厳密な矩形包含ではなく、ドラッグに最も近い
+     * テキスト行にスナップし、テキストの流れに沿って選ぶ（マーカーハイライトと
+     * 同じ判定）。行間や余白近くでも文字を掴める。
+     */
     private void applyRange(PdfPage page, Point2D from, Point2D to) {
-        Rectangle2D range = new Rectangle2D(
-                Math.min(from.getX(), to.getX()),
-                Math.min(from.getY(), to.getY()),
-                Math.abs(to.getX() - from.getX()),
-                Math.abs(to.getY() - from.getY()));
         List<Glyph> glyphs = extractor.getGlyphs(page);
-        List<Glyph> selected = new ArrayList<>();
-        for (Glyph g : glyphs) {
-            if (range.contains(g.getCenterX(), g.getCenterY())) {
-                selected.add(g);
-            }
-        }
-        setSelected(page, selected);
+        setSelected(page, MarkerHighlightService.selectGlyphs(glyphs, from, to));
     }
 
     private void setSelected(PdfPage page, List<Glyph> selected) {
@@ -189,14 +187,21 @@ public final class TextSelectionViewModel {
         return new Rectangle2D(minX, minY, maxX - minX, maxY - minY);
     }
 
-    /** 点を含む最前面の文字（表示空間）。 */
+    /** 点を含む最前面の文字（表示空間）。当たり判定拡大（改修）: 文字矩形を上下40%・左右25%（最低1pt）広げて判定する。 */
     private static int glyphAt(List<Glyph> glyphs, Point2D point) {
         for (int i = 0; i < glyphs.size(); i++) {
-            Rectangle2D b = glyphs.get(i).bounds();
-            if (b.contains(point)) {
+            if (pad(glyphs.get(i).bounds()).contains(point)) {
                 return i;
             }
         }
         return -1;
+    }
+
+    /** 当たり判定用に文字矩形を広げたもの。 */
+    private static Rectangle2D pad(Rectangle2D b) {
+        double px = Math.max(1, b.getWidth() * 0.25);
+        double py = Math.max(1, b.getHeight() * 0.4);
+        return new Rectangle2D(b.getMinX() - px, b.getMinY() - py,
+                b.getWidth() + px * 2, b.getHeight() + py * 2);
     }
 }

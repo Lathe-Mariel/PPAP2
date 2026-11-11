@@ -9,8 +9,9 @@ import org.apache.pdfbox.pdmodel.common.PDRectangle;
 /**
  * 空白ページの挿入（仕様21: 挿入）。
  *
- * <p>挿入サイズは挿入位置の既存ページに合わせる（末尾以降はA4）。
- * undo でページを除去し、redo で同一ページを復元する。</p>
+ * <p>挿入サイズは既存ページに合わせる（改修: 末尾以降は最終ページのサイズ。
+ * A4固定だとサイズの合わないページが挿入されるため）。undo でページを除去し、
+ * redo で同一ページを復元する。</p>
  */
 public final class InsertBlankPageCommand implements PageEditCommand {
 
@@ -27,9 +28,17 @@ public final class InsertBlankPageCommand implements PageEditCommand {
     @Override
     public void execute() {
         if (pdPage == null) {
-            PDRectangle size = index < doc.getPageCount()
-                    ? doc.getPage(index).getPdPage().getCropBox()
-                    : PDRectangle.A4;
+            PDRectangle size;
+            if (doc.getPageCount() == 0) {
+                // ページが1枚も無い場合のみ既定サイズ（A4）
+                size = PDRectangle.A4;
+            } else if (index < doc.getPageCount()) {
+                // 挿入位置のページに合わせる
+                size = doc.getPage(index).getPdPage().getCropBox();
+            } else {
+                // 末尾以降は最終ページにサイズを合わせる（改修）
+                size = doc.getPage(doc.getPageCount() - 1).getPdPage().getCropBox();
+            }
             pdPage = new PDPage(size);
             wrapper = doc.adoptPage(pdPage);
         }

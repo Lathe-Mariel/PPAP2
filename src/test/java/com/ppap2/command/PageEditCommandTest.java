@@ -10,6 +10,9 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -69,6 +72,28 @@ class PageEditCommandTest {
             cmd.execute();
             assertEquals(3, doc.getPageCount());
             assertEquals("", text(doc, 1), "redo でも空白ページが復元される");
+        }
+    }
+
+    @Test
+    void insertBlankPageAtEndMatchesLastPageSize() throws IOException {
+        // 最終ページが非A4（レターサイズ）の文書: 末尾挿入でもサイズが合うことを検証する
+        Path file = tempDir.resolve("letter.pdf");
+        try (PDDocument pd = new PDDocument()) {
+            pd.addPage(new PDPage(PDRectangle.LETTER));
+            pd.save(file.toFile());
+        }
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(file)) {
+            InsertBlankPageCommand cmd = new InsertBlankPageCommand(doc, doc.getPageCount());
+            cmd.execute();
+            PdfPage last = doc.getPage(doc.getPageCount() - 2);
+            PdfPage inserted = doc.getPage(doc.getPageCount() - 1);
+            assertEquals(PDRectangle.LETTER.getWidth(), inserted.getWidth(), 0.01,
+                    "挿入ページの幅は最終ページ（レター）に合わせる");
+            assertEquals(PDRectangle.LETTER.getHeight(), inserted.getHeight(), 0.01,
+                    "挿入ページの高さは最終ページ（レター）に合わせる");
+            assertEquals(last.getWidth(), inserted.getWidth(), 0.01);
+            assertEquals(last.getHeight(), inserted.getHeight(), 0.01);
         }
     }
 

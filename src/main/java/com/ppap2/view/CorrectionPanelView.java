@@ -15,16 +15,18 @@ import javafx.scene.layout.VBox;
  * <p>CorrectionObject はPDFへ保存されないため、本パネルはアプリ起動中に
  * 作成した指示のみ表示する（再読込後は annotation 単位で編集する）。
  * 選択で対象ページへ移動し、該当グループ全体を選択状態にする。</p>
+ *
+ * <p>改修: パネル右上の「×」ボタンでパネルを非表示にする。</p>
  */
 public final class CorrectionPanelView {
 
     private final VBox root = new VBox();
 
-    public CorrectionPanelView(MainViewModel vm) {
+    public CorrectionPanelView(MainViewModel vm, Runnable onClose) {
         root.getStyleClass().add("correction-panel");
 
-        Label title = new Label("校正指示");
-        title.getStyleClass().add("panel-title");
+        // タイトル行（右上に「×」閉じボタン。改修）
+        root.getChildren().add(PanelHeader.titleRow("校正指示", onClose));
 
         ListView<CorrectionViewModel.CorrectionEntry> list =
                 new ListView<>(vm.getCorrections().getCorrections());
@@ -42,7 +44,7 @@ public final class CorrectionPanelView {
         hint.getStyleClass().add("panel-hint");
         hint.setWrapText(true);
 
-        root.getChildren().addAll(title, list, hint);
+        root.getChildren().addAll(list, hint);
     }
 
     public javafx.scene.Node getNode() {

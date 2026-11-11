@@ -7,6 +7,7 @@ import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.model.PdfDocument;
 import com.ppap2.model.PdfPage;
+import com.ppap2.model.SearchHit;
 import com.ppap2.service.PageCoordinateMapper;
 import com.ppap2.viewmodel.MainViewModel;
 import com.ppap2.viewmodel.PdfViewerViewModel;
@@ -181,6 +182,9 @@ public final class PdfViewerView {
         scrollPane.widthProperty().addListener((o, ov, nv) -> updateVisible());
         scrollPane.heightProperty().addListener((o, ov, nv) -> updateVisible());
         engine.layoutBoundsProperty().addListener((o, ov, nv) -> updateVisible());
+        mainVm.getSearch().currentHitProperty().addListener((o, ov, nv) ->
+                Platform.runLater(() -> Platform.runLater(
+                        () -> ensureSearchHitVisible(nv))));
     }
 
     private void handlePageChange(int page1based) {
@@ -420,6 +424,79 @@ public final class PdfViewerView {
             }
             updateVisible();
         }));
+    }
+
+    /** 検索フォーカスを画面端からどれだけ離すか（コンテンツpx）。 */
+    private static final double SEARCH_FOCUS_MARGIN = 24;
+
+    /**
+     * 検索フォーカス（改修）: ズーム100%超のとき、検索対象がビューポートから
+     * はみ出していれば最小限だけスクロールして画面に表示する。
+     *
+     * <p>次候補/前候補の移動はまずページ先頭へのスクロールとして反映されるため、
+     * 2つ目の {@link Platform#runLater}（次パルス先頭）でレイアウト確定後の
+     * 座標系を用いて判定する。画面内に既にある場合はスクロールしない。</p>
+     */
+    private void ensureSearchHitVisible(SearchHit hit) {
+        PdfDocument doc = vm.getDocument();
+        if (hit == null || doc == null || state.getZoom() <= 1.0) {
+            return;
+        }
+        if (hit.getPageIndex() < 0 || hit.getPageIndex() >= doc.getPageCount()) {
+            return;
+        }
+        PageLayoutEngine.Slot slot = engine.findSlot(hit.getPageIndex());
+        if (slot == null) {
+            return;
+        }
+        // 検索対象矩形（コンテンツ座標）= スロット位置 + 対象の表示空間矩形 × ズーム
+        Bounds engineBounds = engine.getBoundsInParent();
+        double zoom = state.getZoom();
+        Rectangle2D hitBounds = hit.getBounds();
+        double minX = engineBounds.getMinX() + slot.x + hitBounds.getMinX() * zoom;
+        double minY = engineBounds.getMinY() + slot.y + hitBounds.getMinY() * zoom;
+        double maxX = engineBounds.getMinX() + slot.x + hitBounds.getMaxX() * zoom;
+        double maxY = engineBounds.getMinY() + slot.y + hitBounds.getMaxY() * zoom;
+        // 現在の可視矩形（コンテンツ座標）
+        Bounds viewport = scrollPane.getViewportBounds();
+        double viewW = viewport == null ? scrollPane.getWidth() : viewport.getWidth();
+        double viewH = viewport == null ? scrollPane.getHeight() : viewport.getHeight();
+        double maxW = Math.max(0, content.getWidth() - viewW);
+        double maxH = Math.max(0, content.getHeight() - viewH);
+        double scrollX = scrollPane.getHvalue() * maxW;
+        double scrollY = scrollPane.getVvalue() * maxH;
+        boolean outLeft = minX - SEARCH_FOCUS_MARGIN < scrollX;
+        boolean outRight = maxX + SEARCH_FOCUS_MARGIN > scrollX + viewW;
+        boolean outTop = minY - SEARCH_FOCUS_MARGIN < scrollY;
+        boolean outBottom = maxY + SEARCH_FOCUS_MARGIN > scrollY + viewH;
+        if (!(outLeft || outRight || outTop || outBottom)) {
+            return; // 画面内 → スクロールしない
+        }
+        // 最小限のスクロール量で対象を画面に入れる
+        double newScrollX = scrollX;
+        if (outLeft) {
+            newScrollX = minX - SEARCH_FOCUS_MARGIN;
+        } else if (outRight) {
+            newScrollX = maxX + SEARCH_FOCUS_MARGIN - viewW;
+        }
+        double newScrollY = scrollY;
+        if (outTop) {
+            newScrollY = minY - SEARCH_FOCUS_MARGIN;
+        } else if (outBottom) {
+            newScrollY = maxY + SEARCH_FOCUS_MARGIN - viewH;
+        }
+        scrollChangeFromState = true;
+        try {
+            if (newScrollX != scrollX) {
+                scrollPane.setHvalue(maxW <= 0 ? 0 : clamp01(newScrollX / maxW));
+            }
+            if (newScrollY != scrollY) {
+                scrollPane.setVvalue(maxH <= 0 ? 0 : clamp01(newScrollY / maxH));
+            }
+        } finally {
+            scrollChangeFromState = false;
+        }
+        updateVisible();
     }
 
     /** シーン座標の点をビューポート内の位置へ変換する（スクロール補正の基準点）。 */

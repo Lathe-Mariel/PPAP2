@@ -27,6 +27,7 @@ import com.ppap2.model.SquareAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
 import com.ppap2.service.AnnotationHitTestService;
 import com.ppap2.service.InkStrokeSmoother;
+import com.ppap2.service.MarkerHighlightService;
 import com.ppap2.service.PageCoordinateMapper;
 import com.ppap2.viewmodel.AnnotationViewModel;
 import com.ppap2.viewmodel.PenSettings;
@@ -92,8 +93,10 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 updateCursor();
             };
 
-    /** 矩形作成ツール（テキストメモ・ハイライト・四角・円）のドラッグプレビュー。 */
+    /** 矩形作成ツール（テキストメモ・四角・円、およびテキストのない領域のハイライト）のドラッグプレビュー。 */
     private final Rectangle createPreview = new Rectangle();
+    /** マーカー型ハイライト（テキスト行スナップ）のドラッグプレビュー（行矩形群）。 */
+    private final Group highlightPreview = new Group();
     /** 直線・矢印のドラッグプレビュー。 */
     private final Line linePreview = new Line();
     /** ペンの描画中プレビュー。 */
@@ -135,6 +138,18 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private boolean erasing;
     private final Set<PdfAnnotationObject> eraserTargets = new LinkedHashSet<>();
 
+    // --- 画像リサイズ（改修: ハンドルドラッグで拡大縮小） ---
+    /** リサイズ中の画像。 */
+    private ImageAnnotation resizingImage;
+    private ImageNode.ResizeHandle resizeHandle;
+    /** ドラッグ開始時の表示空間矩形。 */
+    private Rectangle2D resizeStartDisplay;
+    /** ドラッグ開始時のユーザー空間矩形（Undo 用）。 */
+    private Rectangle2D resizeOriginalUser;
+
+    /** リサイズで縮められる最小サイズ（表示空間pt）。 */
+    private static final double MIN_IMAGE_SIZE = 8;
+
     private boolean disposed;
 
     AnnotationOverlayController(PdfViewerView owner, PageNode pageNode) {
@@ -148,6 +163,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         createPreview.getStyleClass().add("create-preview");
         createPreview.setMouseTransparent(true);
         createPreview.setVisible(false);
+
+        highlightPreview.setMouseTransparent(true);
+        highlightPreview.setVisible(false);
 
         linePreview.getStyleClass().add("create-preview-line");
         linePreview.setMouseTransparent(true);
@@ -222,7 +240,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             overlay.getChildren().add(node);
         }
         overlay.getChildren().addAll(searchOverlay, selectionOverlay,
-                createPreview, linePreview, penPreview);
+                createPreview, highlightPreview, linePreview, penPreview);
         updateSelectionStyles();
         updateSelectionOverlay();
         updateSearchOverlay();
@@ -301,10 +319,16 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         return node;
     }
 
-    /** Selectツールで annotation を右クリックした際の編集メニュー（仕様8）。 */
+    /**
+     * annotation を右クリックした際の編集メニュー（仕様8）。
+     * Selectツール、またはハイライト・ペンツール選択中
+     * （右クリックで既存オブジェクトを選択して編集）。
+     */
     private void showContextMenu(PdfAnnotationObject model, AnnotationNode node,
             ContextMenuEvent e) {
-        if (tools.getSelectedTool() != ToolType.SELECT) {
+        ToolType tool = tools.getSelectedTool();
+        if (tool != ToolType.SELECT
+                && !tool.isHighlightTool() && !tool.isPenTool()) {
             return;
         }
         annotations.select(model, page);
@@ -314,6 +338,15 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             menu.show(node, e.getScreenX(), e.getScreenY());
         }
         e.consume();
+    }
+
+    /** 点が矩形（4ptの余白を含む）内にあるか。当たり判定拡大（改修）。 */
+    private static boolean containsWithMargin(Rectangle2D bounds, Point2D point) {
+        double margin = 4;
+        return point.getX() >= bounds.getMinX() - margin
+                && point.getX() <= bounds.getMaxX() + margin
+                && point.getY() >= bounds.getMinY() - margin
+                && point.getY() <= bounds.getMaxY() + margin;
     }
 
     private void updateSelectionStyles() {
@@ -335,7 +368,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 || selection.getPageIndex() != page.getPageIndex()) {
             return;
         }
-        if (!selection.getBounds().contains(toDisplay(e))) {
+        if (!containsWithMargin(selection.getBounds(), toDisplay(e))) {
             textSelection.clear();
             return;
         }
@@ -467,6 +500,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         createStart = null;
 
         createPreview.setVisible(false);
+        highlightPreview.setVisible(false);
         linePreview.setVisible(false);
         e.consume();
     }
@@ -475,15 +509,34 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     private void updateCreatePreview(Point2D current) {
         ToolType tool = tools.getSelectedTool();
+        highlightPreview.setVisible(false);
         if (tool == ToolType.LINE || tool == ToolType.ARROW) {
+            PenSettings shape = tools.getShape(tool.shapeIndex());
             linePreview.setStartX(createStart.getX());
             linePreview.setStartY(createStart.getY());
             linePreview.setEndX(current.getX());
             linePreview.setEndY(current.getY());
-            linePreview.setStroke(tools.getColor());
-            linePreview.setStrokeWidth(Math.max(0.5, tools.getStrokeWidth()));
+            linePreview.setStroke(shape.getColor());
+            linePreview.setStrokeWidth(Math.max(0.5, shape.getStrokeWidth()));
             linePreview.setVisible(true);
             return;
+        }
+        if (tool.isHighlightTool()) {
+            // マーカー型: ドラッグがなぞったテキスト行を行矩形群でプレビュー
+            List<Rectangle2D> quads = markerQuads(createStart, current);
+            if (!quads.isEmpty()) {
+                highlightPreview.getChildren().clear();
+                for (Rectangle2D q : quads) {
+                    Rectangle rect = new Rectangle(q.getMinX(), q.getMinY(),
+                            q.getWidth(), q.getHeight());
+                    rect.getStyleClass().add("create-preview-highlight");
+                    rect.setFill(tools.getHighlightColor());
+                    highlightPreview.getChildren().add(rect);
+                }
+                highlightPreview.setVisible(true);
+                return;
+            }
+            // テキストのない領域は矩形にフォールバック（スキャンPDF等）
         }
         Rectangle2D rect = rectBetween(createStart, current);
         createPreview.setX(rect.getMinX());
@@ -498,6 +551,12 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         createPreview.setVisible(true);
     }
 
+    /** マーカー型ハイライト: ドラッグ範囲（表示空間）→ なぞったテキスト行の矩形群（表示空間）。 */
+    private List<Rectangle2D> markerQuads(Point2D start, Point2D end) {
+        return MarkerHighlightService.computeQuads(
+                owner.getMainVm().getTextExtractor().getGlyphs(page), start, end);
+    }
+
     private void finishCreation(Point2D start, Point2D end) {
         Rectangle2D displayRect = rectBetween(start, end);
         switch (tools.getSelectedTool()) {
@@ -509,10 +568,23 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 createTextMemo(displayRect);
             }
             case HIGHLIGHT_1, HIGHLIGHT_2, HIGHLIGHT_3 -> {
-                if (displayRect.getWidth() < 4 || displayRect.getHeight() < 4) {
+                // マーカー型: ドラッグがなぞったテキスト行を行矩形群でハイライト
+                List<Rectangle2D> quads = markerQuads(start, end);
+                if (!quads.isEmpty()) {
+                    List<Rectangle2D> userQuads = new ArrayList<>(quads.size());
+                    for (Rectangle2D q : quads) {
+                        userQuads.add(PageCoordinateMapper.rectToUser(q, page));
+                    }
+                    annotations.addHighlight(page,
+                            new HighlightAnnotation(userQuads, tools.getHighlightColor()));
                     return;
                 }
-                Rectangle2D userRect = PageCoordinateMapper.rectToUser(displayRect, page);
+                // テキストのない領域は矩形にフォールバック（スキャンPDF等）
+                Rectangle2D fallbackRect = rectBetween(start, end);
+                if (fallbackRect.getWidth() < 4 || fallbackRect.getHeight() < 4) {
+                    return;
+                }
+                Rectangle2D userRect = PageCoordinateMapper.rectToUser(fallbackRect, page);
                 annotations.addHighlight(page,
                         new HighlightAnnotation(List.of(userRect), tools.getHighlightColor()));
             }
@@ -520,17 +592,19 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 if (displayRect.getWidth() < 8 || displayRect.getHeight() < 8) {
                     return;
                 }
+                PenSettings shape = tools.getShape(tools.getSelectedTool().shapeIndex());
                 Rectangle2D userRect = PageCoordinateMapper.rectToUser(displayRect, page);
                 annotations.addShape(page, new SquareAnnotation(
-                        userRect, tools.getColor(), (float) tools.getStrokeWidth()));
+                        userRect, shape.getColor(), (float) shape.getStrokeWidth()));
             }
             case CIRCLE -> {
                 if (displayRect.getWidth() < 8 || displayRect.getHeight() < 8) {
                     return;
                 }
+                PenSettings shape = tools.getShape(tools.getSelectedTool().shapeIndex());
                 Rectangle2D userRect = PageCoordinateMapper.rectToUser(displayRect, page);
                 annotations.addShape(page, new CircleAnnotation(
-                        userRect, tools.getColor(), (float) tools.getStrokeWidth()));
+                        userRect, shape.getColor(), (float) shape.getStrokeWidth()));
             }
             case LINE -> createLine(start, end, ArrowStyle.NONE);
             case ARROW -> createLine(start, end, ArrowStyle.END_ARROW);
@@ -543,8 +617,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         if (start.distance(end) < 3) {
             return;
         }
+        PenSettings shape = tools.getShape(tools.getSelectedTool().shapeIndex());
         LineAnnotation line = new LineAnnotation(toUser(start), toUser(end),
-                tools.getColor(), (float) tools.getStrokeWidth(), arrowStyle);
+                shape.getColor(), (float) shape.getStrokeWidth(), arrowStyle);
         annotations.addShape(page, line);
     }
 
@@ -557,6 +632,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         penPreview.getElements().clear();
         penPreview.setStroke(currentPen.getColor());
         penPreview.setStrokeWidth(Math.max(0.5, currentPen.getStrokeWidth()));
+        penPreview.setOpacity(currentPen.getOpacity());
         penPreview.setVisible(true);
         addPenPoint(display);
     }
@@ -591,7 +667,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
         stroke = InkStrokeSmoother.smooth(stroke);
         InkAnnotation ink = new InkAnnotation(
-                pen.getColor(), (float) pen.getStrokeWidth(), 1.0);
+                pen.getColor(), (float) pen.getStrokeWidth(), pen.getOpacity());
         ink.addStroke(stroke);
         annotations.addInk(page, ink);
     }
@@ -737,6 +813,11 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     @Override
     public void dragged(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
+        if (resizingImage != null) {
+            updateImageResize(e);
+            e.consume();
+            return;
+        }
         if (pageLevelDragActive()) {
             // 既存ノード上で開始した作成ドラッグもページ操作と同様に扱う
             handlePageDragged(e);
@@ -761,6 +842,11 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     @Override
     public void released(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
+        if (resizingImage != null) {
+            finishImageResize();
+            e.consume();
+            return;
+        }
         if (pageLevelDragActive()) {
             handlePageReleased(e);
             return;
@@ -784,6 +870,75 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 && node instanceof TextMemoNode memoNode) {
             memoNode.startEdit(annotations);
             e.consume();
+        }
+    }
+
+    /** 画像リサイズハンドルを押した（改修）。Selectツールでリサイズを開始し、
+     * それ以外のツールでは通常のページ操作へ委譲する。 */
+    @Override
+    public boolean resizeStarted(ImageAnnotation model, ImageNode node,
+            ImageNode.ResizeHandle handle, MouseEvent e) {
+        if (tools.getSelectedTool() != ToolType.SELECT) {
+            // 作成ツールではハンドル上でもページ操作（作成）を行う
+            handlePagePressed(e);
+            return true;
+        }
+        moveTargets = List.of();
+        resizingImage = model;
+        resizeHandle = handle;
+        resizeStartDisplay = PageCoordinateMapper.rectToDisplay(model.getBounds(), page);
+        resizeOriginalUser = model.getBounds();
+        return true;
+    }
+
+    /** リサイズのドラッグ中: 対角（アンカー）を固定して縦横比を保ち矩形を更新する。 */
+    private void updateImageResize(MouseEvent e) {
+        if (resizingImage == null || resizeStartDisplay == null) {
+            return;
+        }
+        Point2D mouse = toDisplay(e);
+        Rectangle2D start = resizeStartDisplay;
+        double w0 = Math.max(1, start.getWidth());
+        double h0 = Math.max(1, start.getHeight());
+        boolean left = resizeHandle == ImageNode.ResizeHandle.TOP_LEFT
+                || resizeHandle == ImageNode.ResizeHandle.BOTTOM_LEFT;
+        boolean top = resizeHandle == ImageNode.ResizeHandle.TOP_LEFT
+                || resizeHandle == ImageNode.ResizeHandle.TOP_RIGHT;
+        // アンカー = ドラッグ中ハンドルの対角
+        double ax = left ? start.getMaxX() : start.getMinX();
+        double ay = top ? start.getMaxY() : start.getMinY();
+        // ドラッグ開始時のハンドル位置
+        double hx = left ? start.getMinX() : start.getMaxX();
+        double hy = top ? start.getMinY() : start.getMaxY();
+        double diagonal = Math.hypot(hx - ax, hy - ay);
+        if (diagonal < 1) {
+            return;
+        }
+        // アンカーからの距離で倍率を求める（縦横比は保存）。最小サイズ以下には縮めない
+        double factor = Math.hypot(mouse.getX() - ax, mouse.getY() - ay) / diagonal;
+        factor = Math.max(factor, MIN_IMAGE_SIZE / Math.min(w0, h0));
+        double newW = w0 * factor;
+        double newH = h0 * factor;
+        Rectangle2D resized = switch (resizeHandle) {
+            case TOP_LEFT -> new Rectangle2D(ax - newW, ay - newH, newW, newH);
+            case TOP_RIGHT -> new Rectangle2D(ax, ay - newH, newW, newH);
+            case BOTTOM_LEFT -> new Rectangle2D(ax - newW, ay, newW, newH);
+            case BOTTOM_RIGHT -> new Rectangle2D(ax, ay, newW, newH);
+        };
+        annotations.resizeImageDirect(resizingImage,
+                PageCoordinateMapper.rectToUser(resized, page));
+    }
+
+    /** リサイズのドラッグ確定（1 Undo として登録）。 */
+    private void finishImageResize() {
+        ImageAnnotation image = resizingImage;
+        Rectangle2D original = resizeOriginalUser;
+        resizingImage = null;
+        resizeHandle = null;
+        resizeStartDisplay = null;
+        resizeOriginalUser = null;
+        if (image != null && original != null) {
+            annotations.commitImageResize(image, original);
         }
     }
 

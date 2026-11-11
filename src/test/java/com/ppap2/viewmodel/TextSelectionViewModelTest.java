@@ -133,6 +133,35 @@ class TextSelectionViewModelTest {
     }
 
     @Test
+    void dragInLineGapStillSelectsText() {
+        // 当たり判定拡大（改修）: 行間の隙域でドラッグしても最寄りの行にスナップする
+        int t = indexOf("T", 0);   // 1行目
+        int l = indexOf("L", 0);   // 2行目 "Line 2" の L
+        int z = indexOf("z", 0);   // 1行目 "lazy" の z
+        double gap = glyphs.get(l).bounds().getMinY()
+                - glyphs.get(t).bounds().getMaxY();
+        // 1行目の下端から行間の1/4下（文字の外・行間の内）を横になぞる
+        double y = glyphs.get(t).bounds().getMaxY() + gap * 0.25;
+        vm.beginDrag(page, new Point2D(glyphs.get(t).getCenterX(), y));
+        vm.dragTo(page, new Point2D(glyphs.get(z).getCenterX(), y));
+        PdfSelection sel = vm.getSelection();
+        assertEquals(textOf(t, z), sel.getText(),
+                "行間のドラッグは最寄り行（1行目）にスナップして選択する");
+    }
+
+    @Test
+    void doubleClickSlightlyOffGlyphStillSelectsWord() {
+        // 当たり判定拡大（改修）: 文字矩形の下端よりさらに下（高さの30%下）でも掴める
+        int q = indexOf("q", 0);   // "quick" の q
+        Rectangle2D b = glyphs.get(q).bounds();
+        Point2D below = new Point2D(b.getMinX() + b.getWidth() / 2,
+                b.getMaxY() + b.getHeight() * 0.3);
+        vm.selectWordAt(page, below);
+        assertEquals("quick", vm.getSelection().getText(),
+                "文字の直ぐ下のクリックも単語選択になる");
+    }
+
+    @Test
     void clearRemovesSelection() {
         vm.selectWordAt(page, center(glyphs.get(indexOf("q", 0))));
         vm.clear();

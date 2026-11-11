@@ -31,6 +31,8 @@ import javafx.scene.shape.Rectangle;
  * <p>通常検索（検索語入力・次候補・前候補・オプション）と
  * リンタワード管理（追加・削除・ワード色設定・リンタ実行）を行う。
  * リンタのハイライトはPDFへ保存されない（アプリ設定のみ）。</p>
+ *
+ * <p>改修: パネル右上の「×」ボタンでパネルを非表示にする。</p>
  */
 public final class SearchPanelView {
 
@@ -43,11 +45,13 @@ public final class SearchPanelView {
     private final Label resultLabel;
     private final Label lintCountLabel;
 
-    public SearchPanelView(MainViewModel vm) {
+    public SearchPanelView(MainViewModel vm, Runnable onClose) {
         this.vm = vm;
         this.search = vm.getSearch();
         this.node = new VBox(6);
         node.getStyleClass().add("search-panel");
+        // パネル右上の「×」閉じボタン（改修）
+        node.getChildren().add(PanelHeader.closeRow(onClose));
 
         // ----------------------------------------------------------- 検索
         searchField = new TextField();

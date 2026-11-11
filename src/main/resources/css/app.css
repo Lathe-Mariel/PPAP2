@@ -209,8 +209,8 @@
     -fx-padding: 2 4 2 4;
 }
 
-/* ハイライトボタンに表示する設定色の ■ */
-.highlight-swatch {
+/* ハイライト・ペンボタンに表示する設定色の ■ */
+.color-swatch {
     -fx-min-width: 14;
     -fx-min-height: 8;
     -fx-max-width: 14;
@@ -222,6 +222,13 @@
 }
 
 /* ------------------------------------------------ annotations */
+
+/* 画像注釈のリサイズハンドル（改修: 選択中の4隅に表示） */
+.image-resize-handle {
+    -fx-fill: #ffffff;
+    -fx-stroke: #1a66c2;
+    -fx-stroke-width: 1;
+}
 
 .annotation-selection {
     -fx-fill: transparent;
@@ -550,19 +557,45 @@
     -fx-text-fill: #333333;
 }
 
+/* サイドパネル右上の「×」閉じボタン（改修） */
+.panel-close-button {
+    -fx-background-color: transparent;
+    -fx-text-fill: #000000;
+    -fx-font-size: 12px;
+    -fx-padding: 1 6 1 6;
+    -fx-cursor: hand;
+}
+
+.panel-close-button:hover {
+    -fx-background-color: #9a9a9a;
+}
+
 /* ------------------------------------------------ splash */
 
-/* Solaris のライトグレー（Motif/Solaris CDE 標準の #b2b2b2）に合わせて文字は黒にする */
+/* Solaris のライトグレー（Motif/Solaris CDE 標準の #b2b2b2）に合わせて文字は黒にする。
+   改修: Motif風のベベル（上・左が明るく、下・右が暗い）+ ドロップシャドウで立体化。 */
 .splash-pane {
     -fx-background-color: #b2b2b2;
-    -fx-border-color: #545454;
-    -fx-border-width: 1;
+    -fx-border-color: #ffffff #545454 #545454 #ffffff;
+    -fx-border-width: 3;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.45), 12, 0.2, 0, 6);
+}
+
+/* スプラッシュ本体の外周: ドロップシャドウの描画余地（背景は透過） */
+.splash-holder {
+    -fx-background-color: transparent;
 }
 
 .splash-title {
     -fx-text-fill: #000000;
     -fx-font-size: 64px;
     -fx-font-weight: bold;
+}
+
+/* PPAP（64px）の2/5程度 */
+.splash-subtitle {
+    -fx-text-fill: #000000;
+    -fx-font-size: 26px;
 }
 
 .splash-check {
