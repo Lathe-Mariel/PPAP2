@@ -30,6 +30,8 @@ public final class ShapeNode extends AnnotationNode {
     protected void layoutFromModel() {
         content.getChildren().clear();
         com.ppap2.model.ShapeAnnotation shape = getModel();
+        // 他ツールの /CA 等で読み込んだ不透明度を本体に反映（選択枠は含めない）
+        content.setOpacity(shape.getOpacity());
         switch (shape) {
             case LineAnnotation line -> layoutLine(line);
             case SquareAnnotation square -> {

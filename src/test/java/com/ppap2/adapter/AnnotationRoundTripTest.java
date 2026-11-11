@@ -76,8 +76,8 @@ class AnnotationRoundTripTest {
             page.getAnnotations().add(new LineAnnotation(null,
                     new Point2D(100, 300), new Point2D(300, 350),
                     Color.rgb(220, 40, 40), 2f, ArrowStyle.END_ARROW));
-            page.getAnnotations().add(new SquareAnnotation(
-                    new Rectangle2D(350, 200, 80, 50), Color.rgb(30, 90, 220), 3f));
+            page.getAnnotations().add(new SquareAnnotation(null,
+                    new Rectangle2D(350, 200, 80, 50), Color.rgb(30, 90, 220), 3f, 0.6));
             page.getAnnotations().add(new CircleAnnotation(
                     new Rectangle2D(450, 200, 60, 60), Color.rgb(40, 40, 40), 1f));
 
@@ -138,11 +138,13 @@ class AnnotationRoundTripTest {
             assertEquals(350, square.getBounds().getMinX(), 0.01);
             assertEquals(80, square.getBounds().getWidth(), 0.01);
             assertEquals(3f, square.getStrokeWidth(), 0.01);
+            assertEquals(0.6, square.getOpacity(), 0.01, "図形の不透明度も /CA で保存される");
 
             CircleAnnotation circle = find(models, CircleAnnotation.class);
             assertEquals(450, circle.getBounds().getMinX(), 0.01);
             assertEquals(60, circle.getBounds().getHeight(), 0.01);
             assertEquals(1f, circle.getStrokeWidth(), 0.01);
+            assertEquals(1.0, circle.getOpacity(), 0.01, "不透明度1の図形に /CA は書かれない");
 
             // 他ツール製 annotation は属性を変えず温存される
             UnsupportedAnnotation preserved = find(models, UnsupportedAnnotation.class);

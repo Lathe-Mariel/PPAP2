@@ -200,7 +200,7 @@ public final class PdfAnnotationReader {
             }
         }
         float width = borderWidthOf(a);
-        float opacity = a.getCOSObject().getFloat(KEY_OPACITY, 1f);
+        float opacity = opacityOf(a);
         return new InkAnnotation(a, colorOf(a, Color.RED), width, opacity, strokes);
     }
 
@@ -215,19 +215,19 @@ public final class PdfAnnotationReader {
                 ? new Point2D(pts[2], pts[3]) : new Point2D(0, 0);
         return new LineAnnotation(a, start, end, colorOf(a, Color.RED), borderWidthOf(a),
                 ArrowStyle.fromLineEndings(line.getStartPointEndingStyle(),
-                        line.getEndPointEndingStyle()));
+                        line.getEndPointEndingStyle()), opacityOf(a));
     }
 
     // ---------------------------------------------------------- Square/Circle
 
     private SquareAnnotation readSquare(PDAnnotation a) {
         return new SquareAnnotation(a, toBounds(a.getRectangle()),
-                colorOf(a, Color.RED), borderWidthOf(a));
+                colorOf(a, Color.RED), borderWidthOf(a), opacityOf(a));
     }
 
     private CircleAnnotation readCircle(PDAnnotation a) {
         return new CircleAnnotation(a, toBounds(a.getRectangle()),
-                colorOf(a, Color.RED), borderWidthOf(a));
+                colorOf(a, Color.RED), borderWidthOf(a), opacityOf(a));
     }
 
     // ----------------------------------------------------------------- Stamp
@@ -288,6 +288,19 @@ public final class PdfAnnotationReader {
             return w.floatValue();
         }
         return 2f;
+    }
+
+    /**
+     * 不透明度を読む。他ツールが書くPDF標準キー /CA（annotation辞書のconstant opacity）を
+     * 優先し、無ければ旧バージョンの /PPAP2Opacity を使う（既存PPAP2ファイル互換）。
+     */
+    private static float opacityOf(PDAnnotation a) {
+        COSDictionary dict = a.getCOSObject();
+        float ca = dict.getFloat(COSName.CA, -1f);
+        if (ca >= 0) {
+            return Math.max(0.05f, Math.min(1f, ca));
+        }
+        return dict.getFloat(KEY_OPACITY, 1f);
     }
 
     private static Rectangle2D toBounds(PDRectangle rect) {

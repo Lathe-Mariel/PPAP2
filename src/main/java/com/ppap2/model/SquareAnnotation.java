@@ -9,7 +9,12 @@ import javafx.scene.paint.Color;
 public final class SquareAnnotation extends ShapeAnnotation {
 
     public SquareAnnotation(PDAnnotation original, Rectangle2D bounds, Color color, float strokeWidth) {
-        super(original, bounds, color, strokeWidth);
+        this(original, bounds, color, strokeWidth, 1.0);
+    }
+
+    public SquareAnnotation(PDAnnotation original, Rectangle2D bounds, Color color,
+            float strokeWidth, double opacity) {
+        super(original, bounds, color, strokeWidth, opacity);
     }
 
     public SquareAnnotation(Rectangle2D bounds, Color color, float strokeWidth) {

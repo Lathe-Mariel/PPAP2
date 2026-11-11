@@ -9,7 +9,12 @@ import javafx.scene.paint.Color;
 public final class CircleAnnotation extends ShapeAnnotation {
 
     public CircleAnnotation(PDAnnotation original, Rectangle2D bounds, Color color, float strokeWidth) {
-        super(original, bounds, color, strokeWidth);
+        this(original, bounds, color, strokeWidth, 1.0);
+    }
+
+    public CircleAnnotation(PDAnnotation original, Rectangle2D bounds, Color color,
+            float strokeWidth, double opacity) {
+        super(original, bounds, color, strokeWidth, opacity);
     }
 
     public CircleAnnotation(Rectangle2D bounds, Color color, float strokeWidth) {

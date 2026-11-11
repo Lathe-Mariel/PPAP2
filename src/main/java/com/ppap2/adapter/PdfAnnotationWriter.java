@@ -142,10 +142,12 @@ public final class PdfAnnotationWriter {
             case SquareAnnotation s -> {
                 setRgbColor(target, s.getColor());
                 setBorderWidth(target, s.getStrokeWidth());
+                setOpacity(target, s.getOpacity());
             }
             case CircleAnnotation c -> {
                 setRgbColor(target, c.getColor());
                 setBorderWidth(target, c.getStrokeWidth());
+                setOpacity(target, c.getOpacity());
             }
             case ImageAnnotation image -> populateImage(target, image);
             default -> throw new IOException("保存未対応のannotation: " + model.getSubtype());
@@ -188,12 +190,7 @@ public final class PdfAnnotationWriter {
     private void populateInk(PDAnnotation target, InkAnnotation ink) throws IOException {
         setRgbColor(target, ink.getColor());
         setBorderWidth(target, ink.getStrokeWidth());
-        if (ink.getOpacity() >= 1) {
-            target.getCOSObject().removeItem(PdfAnnotationReader.KEY_OPACITY);
-        } else {
-            target.getCOSObject().setFloat(PdfAnnotationReader.KEY_OPACITY,
-                    (float) ink.getOpacity());
-        }
+        setOpacity(target, ink.getOpacity());
         float[][] inkList = new float[ink.getStrokes().size()][];
         for (int i = 0; i < ink.getStrokes().size(); i++) {
             InkStroke stroke = ink.getStrokes().get(i);
@@ -210,6 +207,7 @@ public final class PdfAnnotationWriter {
     private void populateLine(PDAnnotation target, LineAnnotation line) throws IOException {
         setRgbColor(target, line.getColor());
         setBorderWidth(target, line.getStrokeWidth());
+        setOpacity(target, line.getOpacity());
         PDAnnotationLine pdLine = (PDAnnotationLine) target;
         pdLine.setLine(new float[]{
                 (float) line.getStart().getX(), (float) line.getStart().getY(),
@@ -243,6 +241,20 @@ public final class PdfAnnotationWriter {
         target.setColor(new PDColor(new float[]{
                 (float) color.getRed(), (float) color.getGreen(), (float) color.getBlue()},
                 PDDeviceRGB.INSTANCE));
+    }
+
+    /**
+     * 不透明度をPDF標準キー /CA（annotation辞書のconstant opacity）へ書き出す。
+     * 他ツールからも見える標準キーのため、PPAP2専用キーの代わりに使う。
+     */
+    private void setOpacity(PDAnnotation target, double opacity) {
+        COSDictionary dict = target.getCOSObject();
+        dict.removeItem(PdfAnnotationReader.KEY_OPACITY);
+        if (opacity < 1) {
+            dict.setFloat(COSName.CA, (float) opacity);
+        } else {
+            dict.removeItem(COSName.CA);
+        }
     }
 
     /** モデルの矩形群を QuadPoints（仕様19通り）へ変換する。 */

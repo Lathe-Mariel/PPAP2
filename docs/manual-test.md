@@ -77,6 +77,10 @@ export JAVA_HOME=/c/tools/jdk-21
 - [ ] 未対応annotation を削除する操作ができないこと
 - [ ] 保存後、他ツール製annotation がオリジナルのまま保持されていること
   （Acrobat で開いて appearance・内容が壊れていないことを確認）
+- [ ] 他ツールで不透明度を設定した図形（/CA 付きの Square / Circle / Line / Ink）が
+  他ツールと同じ濃さで表示されること（例: 校了PDFの丸ペンでの手書き）
+- [ ] 上記の図形を移動などで編集して保存しても、PDF から不透明度が消えないこと
+  （再読込・Acrobat の両方で半透明のまま）
 
 ## 10. Text Selectツール
 

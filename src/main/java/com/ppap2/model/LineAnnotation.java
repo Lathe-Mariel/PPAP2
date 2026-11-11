@@ -15,7 +15,12 @@ public final class LineAnnotation extends ShapeAnnotation {
 
     public LineAnnotation(PDAnnotation original, Point2D start, Point2D end, Color color,
             float strokeWidth, ArrowStyle arrowStyle) {
-        super(original, boundsOf(start, end, strokeWidth), color, strokeWidth);
+        this(original, start, end, color, strokeWidth, arrowStyle, 1.0);
+    }
+
+    public LineAnnotation(PDAnnotation original, Point2D start, Point2D end, Color color,
+            float strokeWidth, ArrowStyle arrowStyle, double opacity) {
+        super(original, boundsOf(start, end, strokeWidth), color, strokeWidth, opacity);
         this.start = start;
         this.end = end;
         this.arrowStyle = arrowStyle;

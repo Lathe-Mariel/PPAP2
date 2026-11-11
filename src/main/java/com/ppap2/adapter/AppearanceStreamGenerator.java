@@ -252,6 +252,7 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
         Color color = model.getColor();
 
         try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
+            applyOpacity(form, cs, model.getOpacity());
             cs.setStrokingColor((float) color.getRed(), (float) color.getGreen(),
                     (float) color.getBlue());
             cs.setLineWidth(Math.max(0.3f, model.getStrokeWidth()));
@@ -304,6 +305,7 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
         PDAppearanceStream form = createForm(annotation, w, h);
         Color color = model.getColor();
         try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
+            applyOpacity(form, cs, model.getOpacity());
             cs.setStrokingColor((float) color.getRed(), (float) color.getGreen(),
                     (float) color.getBlue());
             cs.setLineWidth(Math.max(0.3f, model.getStrokeWidth()));
@@ -320,6 +322,7 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
         PDAppearanceStream form = createForm(annotation, w, h);
         Color color = model.getColor();
         try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
+            applyOpacity(form, cs, model.getOpacity());
             cs.setStrokingColor((float) color.getRed(), (float) color.getGreen(),
                     (float) color.getBlue());
             cs.setLineWidth(Math.max(0.3f, model.getStrokeWidth()));
@@ -383,6 +386,23 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
     }
 
     // ---------------------------------------------------------------- common
+
+    /**
+     * 不透明度1未満を appearance の ExtGState へ焼き込む（他ツールの慣行と同じく
+     * annotation 辞書の /CA と同じ値を併記する。どちらかのみを参照するビューアでも
+     * 正しい濃さで表示される）。
+     */
+    private void applyOpacity(PDAppearanceStream form, PDPageContentStream cs, double opacity)
+            throws IOException {
+        if (opacity >= 1) {
+            return;
+        }
+        PDExtendedGraphicsState gs = new PDExtendedGraphicsState();
+        gs.setStrokingAlphaConstant((float) opacity);
+        gs.setNonStrokingAlphaConstant((float) opacity);
+        COSName gsName = form.getResources().add(gs);
+        cs.appendRawCommands("/" + gsName.getName() + " gs");
+    }
 
     private Point2D local(Point2D p, Rectangle2D bounds) {
         return new Point2D(p.getX() - bounds.getMinX(), p.getY() - bounds.getMinY());
