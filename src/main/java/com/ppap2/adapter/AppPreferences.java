@@ -21,6 +21,8 @@ public final class AppPreferences {
     private static final String KEY_RECENT_COUNT = "recent.count";
     private static final String KEY_PEN_COLOR = "pen.color.";
     private static final String KEY_PEN_WIDTH = "pen.width.";
+    private static final String KEY_HIGHLIGHT_COLOR = "highlight.color.";
+    private static final String KEY_HIGHLIGHT_OPACITY = "highlight.opacity.";
     private static final String KEY_SHOW_SPLASH = "splash.show";
     private static final int MAX_RECENT = 10;
 
@@ -102,6 +104,31 @@ public final class AppPreferences {
     /** 保存されたペンの線幅。未設定なら fallback。 */
     public static double loadPenWidth(int index, double fallback) {
         return PREFS.getDouble(KEY_PEN_WIDTH + index, fallback);
+    }
+
+    // ---------------------------------------------------- ハイライト設定
+
+    /** ハイライト設定を保存する（index は 0 起動: ハイライト1=0, ハイライト2=1, ハイライト3=2）。 */
+    public static void saveHighlightSettings(int index, Color color, double opacity) {
+        int rgb = ((int) Math.round(color.getRed() * 255) << 16)
+                | ((int) Math.round(color.getGreen() * 255) << 8)
+                | (int) Math.round(color.getBlue() * 255);
+        PREFS.putInt(KEY_HIGHLIGHT_COLOR + index, rgb);
+        PREFS.putDouble(KEY_HIGHLIGHT_OPACITY + index, opacity);
+    }
+
+    /** 保存されたハイライトの色。未設定なら fallback。 */
+    public static Color loadHighlightColor(int index, Color fallback) {
+        int rgb = PREFS.getInt(KEY_HIGHLIGHT_COLOR + index, -1);
+        if (rgb < 0) {
+            return fallback;
+        }
+        return Color.rgb((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+    }
+
+    /** 保存されたハイライトの透明度。未設定なら fallback。 */
+    public static double loadHighlightOpacity(int index, double fallback) {
+        return PREFS.getDouble(KEY_HIGHLIGHT_OPACITY + index, fallback);
     }
 
     // ------------------------------------------------------ スプラッシュ表示

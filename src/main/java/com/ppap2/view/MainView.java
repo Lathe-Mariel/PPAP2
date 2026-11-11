@@ -104,7 +104,7 @@ public class MainView {
         centerBox.getChildren().addAll(splitControlBar, splitPane);
         VBox.setVgrow(splitPane, Priority.ALWAYS);
 
-        toolPanel = new ToolPanelView(vm.getToolPanel());
+        toolPanel = new ToolPanelView(vm.getToolPanel(), vm.getUndoRedo());
         searchPanel = new SearchPanelView(vm);
         commentList = new CommentListView(vm);
         correctionPanel = new CorrectionPanelView(vm);

@@ -13,8 +13,12 @@ public enum ToolType {
     COMMENT("コメント"),
     /** テキストメモ追加（Subtype=FreeText） */
     TEXT_MEMO("テキストメモ"),
-    /** 矩形ハイライト追加（Subtype=Highlight） */
-    HIGHLIGHT("ハイライト"),
+    /** 矩形ハイライト追加（Subtype=Highlight）。ハイライト1〜3はそれぞれ独自の色と透明度を持つ。 */
+    HIGHLIGHT_1("ハイライト1"),
+    /** 矩形ハイライト追加（Subtype=Highlight）・ハイライト2。 */
+    HIGHLIGHT_2("ハイライト2"),
+    /** 矩形ハイライト追加（Subtype=Highlight）・ハイライト3。 */
+    HIGHLIGHT_3("ハイライト3"),
     /** 手書きメモ（Subtype=Ink、仕様11）。ペン1〜3はそれぞれ独自の色と線幅を持つ。 */
     PEN_1("ペン1"),
     /** 手書きメモ（Subtype=Ink）・ペン2。 */
@@ -54,6 +58,23 @@ public enum ToolType {
         return this == PEN_1 || this == PEN_2 || this == PEN_3;
     }
 
+    /** ハイライトツール（ハイライト1〜3）か。 */
+    public boolean isHighlightTool() {
+        return this == HIGHLIGHT_1 || this == HIGHLIGHT_2 || this == HIGHLIGHT_3;
+    }
+
+    /** ハイライトの番号（0起動。ハイライト1=0, ハイライト2=1, ハイライト3=2）。ハイライト以外は -1。 */
+    public int highlightIndex() {
+        if (!isHighlightTool()) {
+            return -1;
+        }
+        return switch (this) {
+            case HIGHLIGHT_1 -> 0;
+            case HIGHLIGHT_2 -> 1;
+            default -> 2;
+        };
+    }
+
     /** ペンの番号（0起動。ペン1=0, ペン2=1, ペン3=2）。ペン以外は -1。 */
     public int penIndex() {
         if (!isPenTool()) {
@@ -68,6 +89,6 @@ public enum ToolType {
 
     /** ドラッグで領域/端点を作成するツールか。 */
     public boolean isDragCreateTool() {
-        return this == TEXT_MEMO || this == HIGHLIGHT || isShapeTool();
+        return this == TEXT_MEMO || isHighlightTool() || isShapeTool();
     }
 }

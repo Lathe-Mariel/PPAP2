@@ -492,7 +492,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         createPreview.setHeight(rect.getHeight());
         createPreview.getStyleClass().setAll("create-preview", switch (tool) {
             case TEXT_MEMO -> "create-preview-memo";
-            case HIGHLIGHT -> "create-preview-highlight";
+            case HIGHLIGHT_1, HIGHLIGHT_2, HIGHLIGHT_3 -> "create-preview-highlight";
             default -> "create-preview-shape";
         });
         createPreview.setVisible(true);
@@ -508,7 +508,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 }
                 createTextMemo(displayRect);
             }
-            case HIGHLIGHT -> {
+            case HIGHLIGHT_1, HIGHLIGHT_2, HIGHLIGHT_3 -> {
                 if (displayRect.getWidth() < 4 || displayRect.getHeight() < 4) {
                     return;
                 }

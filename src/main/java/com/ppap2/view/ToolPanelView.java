@@ -1,34 +1,35 @@
 package com.ppap2.view;
 
-import com.ppap2.model.HighlightAnnotation;
-import com.ppap2.model.TextMemoAnnotation;
+import com.ppap2.viewmodel.HighlightSettings;
 import com.ppap2.viewmodel.ToolPanelViewModel;
 import com.ppap2.viewmodel.ToolType;
+import com.ppap2.viewmodel.UndoRedoViewModel;
 
-import javafx.beans.value.ChangeListener;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
-import javafx.scene.control.Label;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
-import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 
 /**
- * 左側のツールパネル。ツール選択（選択/コメント/テキストメモ/ハイライト/ペン/図形/
- * 消しゴム/画像）と作成時のハイライト色・フォントを設定する。
+ * 左側のツールパネル。ツール選択（選択/コメント/テキストメモ/ハイライト1〜3/ペン/
+ * 図形/消しゴム/画像）。ハイライト・ペンはボタン右クリックで設定ダイアログを開き、
+ * ハイライトボタンは設定色の ■ を表示する。末尾に Undo/Redo ボタンを置く
+ * （編集メニューの「元に戻す/やり直す」・Ctrl+Z / Ctrl+Y と同じ UndoRedoViewModel に紐づく）。
  */
 public final class ToolPanelView {
 
     private final VBox root = new VBox();
     private final ToolPanelViewModel vm;
+    private final UndoRedoViewModel undoRedo;
     private final ToggleGroup toolGroup = new ToggleGroup();
 
-    public ToolPanelView(ToolPanelViewModel vm) {
+    public ToolPanelView(ToolPanelViewModel vm, UndoRedoViewModel undoRedo) {
         this.vm = vm;
+        this.undoRedo = undoRedo;
         root.getStyleClass().add("tool-panel");
-        root.setPrefWidth(148);
+        root.setPrefWidth(78);
 
         for (ToolType tool : ToolType.values()) {
             ToggleButton button = new ToggleButton(tool.getLabel());
@@ -43,6 +44,7 @@ public final class ToolPanelView {
                 button.setSelected(true);
             });
             // ペンボタン右クリック → ペン設定ダイアログ
+            // ハイライトボタン右クリック → ハイライト設定ダイアログ
             button.setOnContextMenuRequested(e -> {
                 if (tool.isPenTool()) {
                     new PenSettingsDialog(tool.getLabel(),
@@ -50,8 +52,17 @@ public final class ToolPanelView {
                     // 取消の場合は値が変わらないため、そのまま保存しても無害
                     vm.persistPen(tool.penIndex());
                     e.consume();
+                } else if (tool.isHighlightTool()) {
+                    new HighlightSettingsDialog(tool.getLabel(),
+                            vm.getHighlight(tool.highlightIndex())).showAndApply();
+                    vm.persistHighlight(tool.highlightIndex());
+                    e.consume();
                 }
             });
+            // ハイライトボタンは設定色の ■ をラベル上部に表示する
+            if (tool.isHighlightTool()) {
+                styleHighlightButton(button, vm.getHighlight(tool.highlightIndex()));
+            }
             root.getChildren().add(button);
         }
         // モデル由来のツール変更へ追従する。ボタンの onAction もモデルを経由するため、
@@ -66,62 +77,43 @@ public final class ToolPanelView {
             }
         });
 
-        Label highlightLabel = new Label("ハイライト色");
-        highlightLabel.getStyleClass().add("panel-label");
-        root.getChildren().addAll(separator(), highlightLabel, buildHighlightColors());
+        // Undo ボタン（Undo機能に紐づく。戻せる操作が無いときは無効化）
+        Button undoButton = new Button("Undo");
+        undoButton.getStyleClass().add("tool-button");
+        undoButton.setMaxWidth(Double.MAX_VALUE);
+        undoButton.disableProperty().bind(undoRedo.canUndoProperty().not());
+        undoButton.setOnAction(e -> undoRedo.undo());
+        undoButton.setTooltip(new javafx.scene.control.Tooltip(
+                "最後の編集を元に戻す (Ctrl+Z)"));
 
-        Label fontLabel = new Label("メモのフォント");
-        fontLabel.getStyleClass().add("panel-label");
-        root.getChildren().addAll(separator(), fontLabel, buildFontButtons());
+        // Redo ボタン（Redo機能に紐づく。やり直せる操作が無いときは無効化）
+        Button redoButton = new Button("Redo");
+        redoButton.getStyleClass().add("tool-button");
+        redoButton.setMaxWidth(Double.MAX_VALUE);
+        redoButton.disableProperty().bind(undoRedo.canRedoProperty().not());
+        redoButton.setOnAction(e -> undoRedo.redo());
+        redoButton.setTooltip(new javafx.scene.control.Tooltip(
+                "元に戻した編集をやり直す (Ctrl+Y)"));
 
+        root.getChildren().addAll(separator(), undoButton, redoButton);
+
+        // メモのフォントはツールパネルには表示しない (改修.txt)。
+        // 新規メモの既定フォントは ToolPanelViewModel.memoFontFamily の初期値、
+        // 個々のメモのフォントはメモの右クリックメニューで変更する。
     }
 
-    private Node buildHighlightColors() {
-        HBox box = new HBox(4);
-        box.getStyleClass().add("swatch-box");
-        Color[] colors = {HighlightAnnotation.YELLOW, HighlightAnnotation.GREEN,
-                HighlightAnnotation.BLUE, HighlightAnnotation.PINK};
-        ToggleGroup group = new ToggleGroup();
-        for (Color color : colors) {
-            ToggleButton swatch = new ToggleButton();
-            swatch.getStyleClass().add("color-swatch");
-            swatch.setToggleGroup(group);
-            swatch.setStyle("-fx-background-color: " + toRgb(color) + ";");
-            swatch.setSelected(color.equals(vm.getHighlightColor()));
-            swatch.setOnAction(e -> vm.highlightColorProperty().set(color));
-            box.getChildren().add(swatch);
-        }
-        ChangeListener<Object> sync = (o, ov, nv) -> {
-            int i = 0;
-            for (Node child : box.getChildren()) {
-                ToggleButton swatch = (ToggleButton) child;
-                swatch.setSelected(colors[i].equals(vm.getHighlightColor()));
-                i++;
-            }
-        };
-        vm.highlightColorProperty().addListener(sync);
-        return box;
+    /** ハイライトボタンに設定色の ■ を表示する（設定変更でリアルタイム更新）。 */
+    private void styleHighlightButton(ToggleButton button, HighlightSettings highlight) {
+        javafx.scene.layout.Region square = new javafx.scene.layout.Region();
+        square.getStyleClass().add("highlight-swatch");
+        updateSwatchColor(square, highlight.getColor());
+        button.setGraphic(square);
+        button.setContentDisplay(javafx.scene.control.ContentDisplay.TOP);
+        highlight.colorProperty().addListener((o, ov, nv) -> updateSwatchColor(square, nv));
     }
 
-    private Node buildFontButtons() {
-        HBox box = new HBox(4);
-        ToggleGroup group = new ToggleGroup();
-        ToggleButton gothic = new ToggleButton("ゴシック");
-        ToggleButton mincho = new ToggleButton("明朝");
-        gothic.getStyleClass().add("font-toggle");
-        mincho.getStyleClass().add("font-toggle");
-        gothic.setToggleGroup(group);
-        mincho.setToggleGroup(group);
-        gothic.setSelected(TextMemoAnnotation.FONT_GOTHIC.equals(vm.getMemoFontFamily()));
-        mincho.setSelected(TextMemoAnnotation.FONT_MINCHO.equals(vm.getMemoFontFamily()));
-        gothic.setOnAction(e -> vm.memoFontFamilyProperty().set(TextMemoAnnotation.FONT_GOTHIC));
-        mincho.setOnAction(e -> vm.memoFontFamilyProperty().set(TextMemoAnnotation.FONT_MINCHO));
-        vm.memoFontFamilyProperty().addListener((o, ov, nv) -> {
-            gothic.setSelected(TextMemoAnnotation.FONT_GOTHIC.equals(nv));
-            mincho.setSelected(TextMemoAnnotation.FONT_MINCHO.equals(nv));
-        });
-        box.getChildren().addAll(gothic, mincho);
-        return box;
+    private static void updateSwatchColor(javafx.scene.layout.Region square, Color color) {
+        square.setStyle("-fx-background-color: " + toRgb(color) + ";");
     }
 
     private javafx.scene.layout.Region separator() {

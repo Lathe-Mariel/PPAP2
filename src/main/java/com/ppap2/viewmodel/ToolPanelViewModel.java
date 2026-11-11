@@ -25,9 +25,6 @@ public final class ToolPanelViewModel {
     /** コメント・テキストメモの色。 */
     private final ObjectProperty<Color> color =
             new SimpleObjectProperty<>(CommentAnnotation.DEFAULT_COLOR);
-    /** ハイライトの色（4色プリセット）。 */
-    private final ObjectProperty<Color> highlightColor =
-            new SimpleObjectProperty<>(HighlightAnnotation.YELLOW);
     /** コメント作成者。 */
     private final StringProperty author = new SimpleStringProperty("編集者");
     /** テキストメモのフォント。 */
@@ -37,6 +34,8 @@ public final class ToolPanelViewModel {
     private final DoubleProperty strokeWidth = new SimpleDoubleProperty(2.0);
     /** ペン1〜3の独自プロパティ（色と線幅）。前回終了時の設定を読み込む。 */
     private final List<PenSettings> pens;
+    /** ハイライト1〜3の独自プロパティ（色と透明度）。前回終了時の設定を読み込む。 */
+    private final List<HighlightSettings> highlights;
 
     public ToolPanelViewModel() {
         pens = List.of(
@@ -49,6 +48,21 @@ public final class ToolPanelViewModel {
                 new PenSettings(
                         AppPreferences.loadPenColor(2, Color.rgb(40, 150, 40)),
                         AppPreferences.loadPenWidth(2, 3.0)));
+        highlights = List.of(
+                new HighlightSettings(
+                        AppPreferences.loadHighlightColor(0, opaque(HighlightAnnotation.YELLOW)),
+                        AppPreferences.loadHighlightOpacity(0, HighlightAnnotation.YELLOW.getOpacity())),
+                new HighlightSettings(
+                        AppPreferences.loadHighlightColor(1, opaque(HighlightAnnotation.GREEN)),
+                        AppPreferences.loadHighlightOpacity(1, HighlightAnnotation.GREEN.getOpacity())),
+                new HighlightSettings(
+                        AppPreferences.loadHighlightColor(2, opaque(HighlightAnnotation.BLUE)),
+                        AppPreferences.loadHighlightOpacity(2, HighlightAnnotation.BLUE.getOpacity())));
+    }
+
+    /** 色から透明度を除いた不透明色（設定色はRGB、透明度は別プロパティで保持するため）。 */
+    private static Color opaque(Color c) {
+        return Color.color(c.getRed(), c.getGreen(), c.getBlue());
     }
 
     public ObjectProperty<ToolType> selectedToolProperty() {
@@ -71,12 +85,28 @@ public final class ToolPanelViewModel {
         return color.get();
     }
 
-    public ObjectProperty<Color> highlightColorProperty() {
-        return highlightColor;
+    /** ハイライト1〜3の独自プロパティ（index は 0 起動）。 */
+    public HighlightSettings getHighlight(int index) {
+        return highlights.get(index);
     }
 
+    /** ハイライト設定を永続化する（index は 0 起動）。 */
+    public void persistHighlight(int index) {
+        HighlightSettings highlight = highlights.get(index);
+        AppPreferences.saveHighlightSettings(index, highlight.getColor(),
+                highlight.getOpacity());
+    }
+
+    /**
+     * 新規ハイライトに与える色。選択中ツールがハイライトならその色、
+     * それ以外ならハイライト1の色（テキスト選択右クリックの「ハイライト」用）。
+     */
     public Color getHighlightColor() {
-        return highlightColor.get();
+        ToolType tool = getSelectedTool();
+        HighlightSettings highlight = tool.isHighlightTool()
+                ? highlights.get(tool.highlightIndex())
+                : highlights.get(0);
+        return highlight.effectiveColor();
     }
 
     public StringProperty authorProperty() {

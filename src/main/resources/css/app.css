@@ -173,30 +173,29 @@
 
 .tool-panel {
     -fx-background-color: #46494c;
-    -fx-padding: 8 6 8 6;
+    -fx-padding: 8 3 8 3;
     -fx-spacing: 4;
 }
 
 .tool-panel .panel-label {
     -fx-text-fill: #cccccc;
-    -fx-font-size: 12px;
+    -fx-font-size: 10px;
     -fx-padding: 4 0 0 0;
 }
 
 /* Motif ルックアンドフィール（改修）: 灰色の地にベベル（上・左が明るく、下・右が暗い）。
    Motif はソフトシャドウを持たないため dropshadow は使わない。 */
-.tool-button,
-.font-toggle {
+.tool-button {
     -fx-background-color: #b2b2b2;
     -fx-text-fill: #000000;
     -fx-border-color: #ffffff #545454 #545454 #ffffff;
     -fx-border-width: 2;
-    -fx-padding: 3 8 3 8;
+    -fx-padding: 3 3 3 3;
+    -fx-font-size: 10px;
 }
 
 /* 押し込み（選択中）: ベベル反転して沈み込んだ見た目 */
-.tool-button:selected,
-.font-toggle:selected {
+.tool-button:selected {
     -fx-background-color: #9a9a9a;
     -fx-text-fill: #000000;
     -fx-border-color: #545454 #ffffff #ffffff #545454;
@@ -210,22 +209,12 @@
     -fx-padding: 2 4 2 4;
 }
 
-.color-swatch {
-    -fx-min-width: 22;
-    -fx-min-height: 20;
-    -fx-border-color: #777a7d;
-    -fx-border-radius: 3;
-    -fx-padding: 0;
-}
-
-.color-swatch:selected {
-    -fx-border-color: white;
-    -fx-border-width: 2;
-}
-
-.swatch-box,
-.tool-panel .hbox {
-    -fx-alignment: center-left;
+/* ハイライトボタンに表示する設定色の ■ */
+.highlight-swatch {
+    -fx-min-width: 14;
+    -fx-min-height: 8;
+    -fx-max-width: 14;
+    -fx-max-height: 8;
 }
 
 .tool-separator {
