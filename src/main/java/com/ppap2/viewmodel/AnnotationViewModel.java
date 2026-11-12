@@ -36,6 +36,7 @@ import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+import javafx.geometry.Point2D;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.paint.Color;
 
@@ -342,20 +343,42 @@ public final class AnnotationViewModel {
                 () -> image.scale(1 / factor)));
     }
 
-    /** ハンドルドラッグ中のライブ拡大縮小（Model を直接変更、履歴未登録。改修）。 */
-    public void resizeImageDirect(ImageAnnotation image, Rectangle2D userBounds) {
-        image.setBounds(userBounds);
+    /** ハンドルドラッグ中のライブリサイズ（Model を直接変更、履歴未登録。改修）。 */
+    public void resizeDirect(PdfAnnotationObject annotation, Rectangle2D userBounds) {
+        annotation.setBounds(userBounds);
     }
 
     /** ハンドルドラッグ確定時に呼ぶ（実行済みのリサイズを1 Undo として登録。改修）。 */
-    public void commitImageResize(ImageAnnotation image, Rectangle2D oldUserBounds) {
-        if (image.getBounds().equals(oldUserBounds)) {
+    public void commitResize(PdfAnnotationObject annotation, Rectangle2D oldUserBounds) {
+        if (annotation.getBounds().equals(oldUserBounds)) {
             return;
         }
-        Rectangle2D newBounds = image.getBounds();
-        undoManager.addExecuted(new PropertyChangeCommand("拡大縮小",
-                () -> image.setBounds(newBounds),
-                () -> image.setBounds(oldUserBounds)));
+        Rectangle2D newBounds = annotation.getBounds();
+        undoManager.addExecuted(new PropertyChangeCommand("リサイズ",
+                () -> annotation.setBounds(newBounds),
+                () -> annotation.setBounds(oldUserBounds)));
+        notifyModified();
+    }
+
+    /** 直線の端点ドラッグ中のライブ変更（Model を直接変更、履歴未登録。改修）。 */
+    public void resizeLineDirect(LineAnnotation line, boolean moveStart, Point2D userPoint) {
+        if (moveStart) {
+            line.setEndpoints(userPoint, line.getEnd());
+        } else {
+            line.setEndpoints(line.getStart(), userPoint);
+        }
+    }
+
+    /** 直線の端点ドラッグ確定時に呼ぶ（実行済みのリサイズを1 Undo として登録。改修）。 */
+    public void commitLineResize(LineAnnotation line, Point2D oldStart, Point2D oldEnd) {
+        if (line.getStart().equals(oldStart) && line.getEnd().equals(oldEnd)) {
+            return;
+        }
+        Point2D newStart = line.getStart();
+        Point2D newEnd = line.getEnd();
+        undoManager.addExecuted(new PropertyChangeCommand("リサイズ",
+                () -> line.setEndpoints(newStart, newEnd),
+                () -> line.setEndpoints(oldStart, oldEnd)));
         notifyModified();
     }
 

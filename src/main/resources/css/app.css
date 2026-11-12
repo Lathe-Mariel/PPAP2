@@ -201,6 +201,11 @@
     -fx-border-color: #545454 #ffffff #ffffff #545454;
 }
 
+/* アイコン表示のツールボタン（改修: アイコン40px+パディング2pxの両端） */
+.tool-icon-button {
+    -fx-padding: 2;
+}
+
 .tool-author-field {
     -fx-background-color: #515457;
     -fx-text-fill: #dddddd;
@@ -209,22 +214,14 @@
     -fx-padding: 2 4 2 4;
 }
 
-/* ハイライト・ペンボタンに表示する設定色の ■ */
-.color-swatch {
-    -fx-min-width: 14;
-    -fx-min-height: 8;
-    -fx-max-width: 14;
-    -fx-max-height: 8;
-}
-
 .tool-separator {
     -fx-background-color: transparent;
 }
 
 /* ------------------------------------------------ annotations */
 
-/* 画像注釈のリサイズハンドル（改修: 選択中の4隅に表示） */
-.image-resize-handle {
+/* リサイズハンドル（改修: 画像・四角注釈の選択中4隅に表示） */
+.resize-handle {
     -fx-fill: #ffffff;
     -fx-stroke: #1a66c2;
     -fx-stroke-width: 1;

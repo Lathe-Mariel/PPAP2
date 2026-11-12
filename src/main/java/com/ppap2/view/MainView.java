@@ -179,6 +179,12 @@ public class MainView {
         saveAsItem.disableProperty().bind(vm.getViewer().documentProperty().isNull());
         saveAsItem.setOnAction(e -> showSaveFileChooser());
 
+        // 開いているPDFを閉じる（アプリは終了しない）。文書が無いときは無効化。
+        MenuItem closePdfItem = new MenuItem("PDFを閉じる");
+        closePdfItem.setAccelerator(KeyCombination.keyCombination("Ctrl+W"));
+        closePdfItem.disableProperty().bind(vm.getViewer().documentProperty().isNull());
+        closePdfItem.setOnAction(e -> vm.closeDocument());
+
         MenuItem exitItem = new MenuItem("終了");
         exitItem.setOnAction(e -> {
             vm.close();
@@ -186,7 +192,7 @@ public class MainView {
         });
 
         fileMenu.getItems().addAll(openItem, recentMenu, new SeparatorMenuItem(),
-                saveItem, saveAsItem, new SeparatorMenuItem(), exitItem);
+                saveItem, saveAsItem, closePdfItem, new SeparatorMenuItem(), exitItem);
 
         Menu editMenu = new Menu("編集");
 

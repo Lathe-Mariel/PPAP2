@@ -346,6 +346,34 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         });
     }
 
+    /**
+     * 現在開いているPDFを閉じる（アプリ自体は終了しない）。
+     * PDDocument を解放し、Undo・選択・校正指示・検索・コメント一覧を初期化する。
+     * View は documentProperty の変更 (null) で空状態へ遷移する。
+     */
+    public void closeDocument() {
+        PdfDocument old = viewer.getDocument();
+        if (old == null) {
+            return;
+        }
+        renderCache.invalidateDocument(old.getId());
+        try {
+            old.getPdDocument().close();
+        } catch (Exception ignore) {
+            // クローズ失敗は無視
+        }
+        undoManager.clear();
+        annotations.select(null, null);
+        corrections.clear();
+        search.clearAll();
+        textExtractor.invalidate();
+        viewer.setDocument(null);
+        currentFile.set(null);
+        modified.set(false);
+        refreshComments();
+        statusMessage.set("PDFを閉じました");
+    }
+
     /** 上書き保存。 */
     public void save() {
         Path file = currentFile.get();

@@ -5,6 +5,7 @@ import com.ppap2.model.PdfPage;
 import javafx.scene.Group;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
+import javafx.scene.input.ScrollEvent;
 import javafx.scene.layout.Pane;
 import javafx.scene.transform.Scale;
 
@@ -38,6 +39,15 @@ public final class PageNode extends Pane {
         imageView.setMouseTransparent(true);
         annotationOverlay.getTransforms().add(overlayScale);
         getChildren().addAll(imageView, annotationOverlay);
+        // ペンタブレット・タッチのドラッグ（直接操作ジェスチャ）によるスクロール
+        // （パン）を抑止する（改修）。ページ上のドラッグは注釈の作成・選択・移動に
+        // 使うため。スクロールはページ外の表示領域でのドラッグ、または
+        // マウスホイール（間接ジェスチャ）で行う。
+        addEventFilter(ScrollEvent.SCROLL, e -> {
+            if (e.isDirect() || e.isInertia()) {
+                e.consume();
+            }
+        });
     }
 
     public PdfPage getPage() {

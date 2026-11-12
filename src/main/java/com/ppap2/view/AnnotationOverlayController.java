@@ -1,5 +1,7 @@
 package com.ppap2.view;
 
+import com.ppap2.view.AnnotationNode.ResizeHandle;
+
 import java.io.File;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -63,6 +65,7 @@ import javafx.stage.FileChooser;
  * マウス操作を担当する。スロットの仮想化に合わせて生成・破棄される。</p>
  */
 final class AnnotationOverlayController implements AnnotationNode.InteractionHandler {
+
 
     /** 消しゴムの判定半径（pt。ユーザー空間と表示空間で距離は等しい）。 */
     private static final double ERASER_RADIUS = 4;
@@ -138,17 +141,24 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private boolean erasing;
     private final Set<PdfAnnotationObject> eraserTargets = new LinkedHashSet<>();
 
-    // --- 画像リサイズ（改修: ハンドルドラッグで拡大縮小） ---
+    // --- リサイズ（改修: 画像・四角・円・直線のハンドルドラッグで拡大縮小） ---
     /** リサイズ中の画像。 */
     private ImageAnnotation resizingImage;
-    private ImageNode.ResizeHandle resizeHandle;
+    /** リサイズ中の図形（四角・円・直線）。 */
+    private com.ppap2.model.ShapeAnnotation resizingShape;
+    private ResizeHandle resizeHandle;
     /** ドラッグ開始時の表示空間矩形。 */
     private Rectangle2D resizeStartDisplay;
     /** ドラッグ開始時のユーザー空間矩形（Undo 用）。 */
     private Rectangle2D resizeOriginalUser;
+    /** 直線のドラッグ開始時の端点（Undo 用）。 */
+    private Point2D lineOriginalStart;
+    private Point2D lineOriginalEnd;
 
     /** リサイズで縮められる最小サイズ（表示空間pt）。 */
-    private static final double MIN_IMAGE_SIZE = 8;
+    private static final double MIN_RESIZE_SIZE = 8;
+    /** 直線の端点ドラッグで縮められる最小の長さ（表示空間pt）。 */
+    private static final double MIN_LINE_LENGTH = 3;
 
     private boolean disposed;
 
@@ -321,13 +331,14 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     /**
      * annotation を右クリックした際の編集メニュー（仕様8）。
-     * Selectツール、またはハイライト・ペンツール選択中
+     * Selectツール、またはハイライト・ペン・直線・四角・円ツール選択中
      * （右クリックで既存オブジェクトを選択して編集）。
      */
     private void showContextMenu(PdfAnnotationObject model, AnnotationNode node,
             ContextMenuEvent e) {
         ToolType tool = tools.getSelectedTool();
-        if (tool != ToolType.SELECT
+        if (tool != ToolType.SELECT && tool != ToolType.SQUARE
+                && tool != ToolType.CIRCLE && tool != ToolType.LINE
                 && !tool.isHighlightTool() && !tool.isPenTool()) {
             return;
         }
@@ -448,6 +459,12 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 }
             }
             default -> createStart = display;
+        }
+        // 改修: 四角・円ツール選択中、何もないところをクリックしたら選択を解除する。
+        // （ドラッグした場合は createStart に基づく作成プレビューがそのまま続行される。
+        //   プレス時点で解除するため、選択ハンドルが残って操作できなくなることを防ぐ）
+        if (isShapeCreateToolWithMove() && e.getButton() == MouseButton.PRIMARY) {
+            annotations.select(null, null);
         }
         e.consume();
     }
@@ -776,6 +793,13 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         return createStart != null || currentStroke != null || erasing || textSelecting;
     }
 
+    /** 直線・四角・円ツールか（改修: 選択中 annotation のドラッグ移動・選択解除に対応）。 */
+    private boolean isShapeCreateToolWithMove() {
+        return tools.getSelectedTool() == ToolType.SQUARE
+                || tools.getSelectedTool() == ToolType.CIRCLE
+                || tools.getSelectedTool() == ToolType.LINE;
+    }
+
     @Override
     public void pressed(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
         owner.hideCommentPopup();
@@ -795,8 +819,29 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 e.consume();
                 return;
             }
+            // 改修: 四角・円ツール選択中は、選択中の annotation をドラッグで
+            // 移動できる（Selectツールと同じ移動操作）。右クリックは除く。
+            if (isShapeCreateToolWithMove() && e.getButton() == MouseButton.PRIMARY
+                    && annotations.isSelected(model) && isMoveable(model)) {
+                // グループメンバーは全メンバーを一緒に移動する（仕様17: グループ単位）
+                moveTargets = List.copyOf(annotations.getSelection());
+                lastDisplay = toDisplay(e);
+                totalUserDx = 0;
+                totalUserDy = 0;
+                dragMoved = false;
+                e.consume();
+                return;
+            }
             // 作成・テキスト選択ツールでは既存ノード上でもページ操作を行う
             handlePagePressed(e);
+            return;
+        }
+        // 改修: Ctrl押下時は、四角・円の内側（輪郭線以外）のクリックによる
+        // 選択を行わない。従来どおり選択を解除する。
+        if (e.isControlDown() && node instanceof ShapeNode shape
+                && shape.isInteriorHit(e.getTarget())) {
+            annotations.select(null, null);
+            e.consume();
             return;
         }
         annotations.select(model, page);
@@ -815,6 +860,15 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     public void dragged(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
         if (resizingImage != null) {
             updateImageResize(e);
+            e.consume();
+            return;
+        }
+        if (resizingShape != null) {
+            if (resizingShape instanceof LineAnnotation) {
+                updateLineResize(e);
+            } else {
+                updateShapeResize(e);
+            }
             e.consume();
             return;
         }
@@ -847,6 +901,11 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             e.consume();
             return;
         }
+        if (resizingShape != null) {
+            finishShapeResize();
+            e.consume();
+            return;
+        }
         if (pageLevelDragActive()) {
             handlePageReleased(e);
             return;
@@ -873,21 +932,41 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
     }
 
-    /** 画像リサイズハンドルを押した（改修）。Selectツールでリサイズを開始し、
-     * それ以外のツールでは通常のページ操作へ委譲する。 */
+    /** リサイズハンドルを押した（改修）。Selectツールと図形ツール（直線・四角・円）
+     * 選択時はリサイズを開始し、それ以外のツールでは通常のページ操作へ委譲する。
+     * 対象は画像と図形（直線・四角・円）。 */
     @Override
-    public boolean resizeStarted(ImageAnnotation model, ImageNode node,
-            ImageNode.ResizeHandle handle, MouseEvent e) {
-        if (tools.getSelectedTool() != ToolType.SELECT) {
-            // 作成ツールではハンドル上でもページ操作（作成）を行う
+    public boolean resizeStarted(PdfAnnotationObject model, AnnotationNode node,
+            ResizeHandle handle, MouseEvent e) {
+        ToolType tool = tools.getSelectedTool();
+        if (tool != ToolType.SELECT && tool != ToolType.SQUARE
+                && tool != ToolType.CIRCLE && tool != ToolType.LINE) {
+            // その他の作成ツールではハンドル上でもページ操作（作成）を行う
             handlePagePressed(e);
             return true;
         }
+        if (!(model instanceof ImageAnnotation)
+                && !(model instanceof com.ppap2.model.ShapeAnnotation)) {
+            return false;
+        }
         moveTargets = List.of();
-        resizingImage = model;
         resizeHandle = handle;
-        resizeStartDisplay = PageCoordinateMapper.rectToDisplay(model.getBounds(), page);
-        resizeOriginalUser = model.getBounds();
+        if (model instanceof ImageAnnotation image) {
+            resizingImage = image;
+            resizeStartDisplay = PageCoordinateMapper.rectToDisplay(
+                    model.getBounds(), page);
+            resizeOriginalUser = model.getBounds();
+        } else if (model instanceof LineAnnotation line) {
+            // 直線は端点の移動（矩形ではなく端点を Undo 用に記録する）
+            resizingShape = line;
+            lineOriginalStart = line.getStart();
+            lineOriginalEnd = line.getEnd();
+        } else {
+            resizingShape = (com.ppap2.model.ShapeAnnotation) model;
+            resizeStartDisplay = PageCoordinateMapper.rectToDisplay(
+                    model.getBounds(), page);
+            resizeOriginalUser = model.getBounds();
+        }
         return true;
     }
 
@@ -900,10 +979,10 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         Rectangle2D start = resizeStartDisplay;
         double w0 = Math.max(1, start.getWidth());
         double h0 = Math.max(1, start.getHeight());
-        boolean left = resizeHandle == ImageNode.ResizeHandle.TOP_LEFT
-                || resizeHandle == ImageNode.ResizeHandle.BOTTOM_LEFT;
-        boolean top = resizeHandle == ImageNode.ResizeHandle.TOP_LEFT
-                || resizeHandle == ImageNode.ResizeHandle.TOP_RIGHT;
+        boolean left = resizeHandle == ResizeHandle.TOP_LEFT
+                || resizeHandle == ResizeHandle.BOTTOM_LEFT;
+        boolean top = resizeHandle == ResizeHandle.TOP_LEFT
+                || resizeHandle == ResizeHandle.TOP_RIGHT;
         // アンカー = ドラッグ中ハンドルの対角
         double ax = left ? start.getMaxX() : start.getMinX();
         double ay = top ? start.getMaxY() : start.getMinY();
@@ -916,7 +995,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
         // アンカーからの距離で倍率を求める（縦横比は保存）。最小サイズ以下には縮めない
         double factor = Math.hypot(mouse.getX() - ax, mouse.getY() - ay) / diagonal;
-        factor = Math.max(factor, MIN_IMAGE_SIZE / Math.min(w0, h0));
+        factor = Math.max(factor, MIN_RESIZE_SIZE / Math.min(w0, h0));
         double newW = w0 * factor;
         double newH = h0 * factor;
         Rectangle2D resized = switch (resizeHandle) {
@@ -925,8 +1004,72 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             case BOTTOM_LEFT -> new Rectangle2D(ax - newW, ay, newW, newH);
             case BOTTOM_RIGHT -> new Rectangle2D(ax, ay, newW, newH);
         };
-        annotations.resizeImageDirect(resizingImage,
+        annotations.resizeDirect(resizingImage,
                 PageCoordinateMapper.rectToUser(resized, page));
+    }
+
+    /** 図形（四角・円）リサイズのドラッグ中: 対角（アンカー）を固定して矩形を
+     * マウスへ追従させる（縦横比は自由）。最小サイズ以下には縮めない。 */
+    private void updateShapeResize(MouseEvent e) {
+        if (resizingShape == null || resizeStartDisplay == null) {
+            return;
+        }
+        Point2D mouse = toDisplay(e);
+        Rectangle2D start = resizeStartDisplay;
+        boolean left = resizeHandle == ResizeHandle.TOP_LEFT
+                || resizeHandle == ResizeHandle.BOTTOM_LEFT;
+        boolean top = resizeHandle == ResizeHandle.TOP_LEFT
+                || resizeHandle == ResizeHandle.TOP_RIGHT;
+        // アンカー = ドラッグ中ハンドルの対角
+        double ax = left ? start.getMaxX() : start.getMinX();
+        double ay = top ? start.getMaxY() : start.getMinY();
+        // 幅・高さはアンカーからの距離（最小サイズ以下に縮めない）。
+        // アンカーを跨いだ場合は反転した矩形になる。
+        double w = Math.max(Math.abs(mouse.getX() - ax), MIN_RESIZE_SIZE);
+        double h = Math.max(Math.abs(mouse.getY() - ay), MIN_RESIZE_SIZE);
+        double x = mouse.getX() < ax ? ax - w : ax;
+        double y = mouse.getY() < ay ? ay - h : ay;
+        annotations.resizeDirect(resizingShape,
+                PageCoordinateMapper.rectToUser(new Rectangle2D(x, y, w, h), page));
+    }
+
+    /** 図形（四角・円）リサイズのドラッグ確定（1 Undo として登録）。 */
+    private void finishShapeResize() {
+        com.ppap2.model.ShapeAnnotation shape = resizingShape;
+        Rectangle2D original = resizeOriginalUser;
+        Point2D originalStart = lineOriginalStart;
+        Point2D originalEnd = lineOriginalEnd;
+        resizingShape = null;
+        resizeHandle = null;
+        resizeStartDisplay = null;
+        resizeOriginalUser = null;
+        lineOriginalStart = null;
+        lineOriginalEnd = null;
+        if (shape instanceof LineAnnotation line) {
+            if (originalStart != null && originalEnd != null) {
+                annotations.commitLineResize(line, originalStart, originalEnd);
+            }
+        } else if (shape != null && original != null) {
+            annotations.commitResize(shape, original);
+        }
+    }
+
+    /** 直線リサイズのドラッグ中: つまんでいる端点をマウスへ追従させる
+     * （もう一方の端点は固定。最小長さ未満には縮めない）。 */
+    private void updateLineResize(MouseEvent e) {
+        if (resizingShape == null) {
+            return;
+        }
+        LineAnnotation line = (LineAnnotation) resizingShape;
+        boolean grabStart = resizeHandle == ResizeHandle.TOP_LEFT;
+        Point2D anchorUser = grabStart ? line.getEnd() : line.getStart();
+        Point2D anchorDisplay = PageCoordinateMapper.toDisplay(
+                anchorUser.getX(), anchorUser.getY(), page);
+        Point2D mouse = toDisplay(e);
+        if (mouse.distance(anchorDisplay) < MIN_LINE_LENGTH) {
+            return;
+        }
+        annotations.resizeLineDirect(line, grabStart, toUser(mouse));
     }
 
     /** リサイズのドラッグ確定（1 Undo として登録）。 */
@@ -938,7 +1081,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         resizeStartDisplay = null;
         resizeOriginalUser = null;
         if (image != null && original != null) {
-            annotations.commitImageResize(image, original);
+            annotations.commitResize(image, original);
         }
     }
 

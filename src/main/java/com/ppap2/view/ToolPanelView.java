@@ -14,10 +14,24 @@ import javafx.scene.paint.Color;
 /**
  * 左側のツールパネル。ツール選択（選択/コメント/テキストメモ/ハイライト1〜3/ペン/
  * 図形/消しゴム/画像）。ハイライト・ペン・図形はボタン右クリックで設定ダイアログを開き、
- * ハイライト・ペンボタンは設定色の ■ を表示する。末尾に Undo/Redo ボタンを置く
+ * ハイライトボタンは設定色に着色したマーカーアイコン、ペンボタンは設定色に着色した
+ * ペンアイコンを表示する。
+ * 末尾に Undo/Redo ボタンを置く
  * （編集メニューの「元に戻す/やり直す」・Ctrl+Z / Ctrl+Y と同じ UndoRedoViewModel に紐づく）。
  */
 public final class ToolPanelView {
+
+    /** ボタンに表示するアイコンの幅・高さ (px)。元画像と同サイズ。 */
+    private static final double ICON_SIZE = 40;
+    /** アイコンボタンのパディング (px・1辺)。 */
+    private static final double ICON_PADDING = 2;
+    /** ボタンの枠線の幅 (px・1辺)。 */
+    private static final double BUTTON_BORDER = 2;
+    /** パネルの外周パディング (px・1辺)。ボタン外側の余白。 */
+    private static final double PANEL_PADDING = 2;
+    /** ツールパネルの幅 (px) = ボタン幅 (アイコン+パディング+枠線) + 外周パディング×2。 */
+    private static final double PANEL_WIDTH =
+            ICON_SIZE + ICON_PADDING * 2 + BUTTON_BORDER * 2 + PANEL_PADDING * 2;
 
     private final VBox root = new VBox();
     private final ToolPanelViewModel vm;
@@ -28,10 +42,31 @@ public final class ToolPanelView {
         this.vm = vm;
         this.undoRedo = undoRedo;
         root.getStyleClass().add("tool-panel");
-        root.setPrefWidth(78);
+        // ボタンの外側に2pxの余白を置く。幅は固定 (pref=min=max=52px)。
+        // ウィンドウ幅を狭めてもビューアなど他のペーンが先に縮み、
+        // ツールパネルの幅は常に維持される。
+        root.setPadding(new javafx.geometry.Insets(PANEL_PADDING));
+        root.setPrefWidth(PANEL_WIDTH);
+        root.setMinWidth(PANEL_WIDTH);
+        root.setMaxWidth(PANEL_WIDTH);
 
         for (ToolType tool : ToolType.values()) {
             ToggleButton button = new ToggleButton(tool.getLabel());
+            // 選択・直線・四角・コメント・テキスト選択・テキストメモボタンはテキストの
+            // 代わりにアイコン画像を表示する
+            if (tool == ToolType.SELECT) {
+                styleWithIcon(button, "選択", "/image/select_icon.png");
+            } else if (tool == ToolType.LINE) {
+                styleWithIcon(button, "直線", "/image/line_icon.png");
+            } else if (tool == ToolType.SQUARE) {
+                styleWithIcon(button, "四角", "/image/square_icon.png");
+            } else if (tool == ToolType.COMMENT) {
+                styleWithIcon(button, "コメント", "/image/comment_icon.png");
+            } else if (tool == ToolType.TEXT_SELECT) {
+                styleWithIcon(button, "テキスト選択", "/image/selecttext_icon.png");
+            } else if (tool == ToolType.TEXT_MEMO) {
+                styleWithIcon(button, "テキストメモ", "/image/text_icon.png");
+            }
             button.getStyleClass().add("tool-button");
             button.setToggleGroup(toolGroup);
             button.setUserData(tool);
@@ -65,12 +100,13 @@ public final class ToolPanelView {
                     e.consume();
                 }
             });
-            // ハイライト・ペンボタンは設定色の ■ をラベル上部に表示する
+            // ハイライト1〜3はテキストと ■ の代わりに、設定色に着色したマーカーアイコンを表示する
+            // ペン1〜3も同様に、設定色に着色したペンアイコンを表示する
             if (tool.isHighlightTool()) {
-                styleWithColorSwatch(button,
+                styleWithTintedIcon(button, tool.getLabel(), "/image/marker_icon.png",
                         vm.getHighlight(tool.highlightIndex()).colorProperty());
             } else if (tool.isPenTool()) {
-                styleWithColorSwatch(button,
+                styleWithTintedIcon(button, tool.getLabel(), "/image/pen_icon.png",
                         vm.getPen(tool.penIndex()).colorProperty());
             }
             root.getChildren().add(button);
@@ -112,19 +148,93 @@ public final class ToolPanelView {
         // 個々のメモのフォントはメモの右クリックメニューで変更する。
     }
 
-    /** ボタンに設定色の ■ を表示する（設定変更でリアルタイム更新）。 */
-    private void styleWithColorSwatch(ToggleButton button,
-            javafx.beans.property.ObjectProperty<Color> colorProperty) {
-        javafx.scene.layout.Region square = new javafx.scene.layout.Region();
-        square.getStyleClass().add("color-swatch");
-        updateSwatchColor(square, colorProperty.get());
-        button.setGraphic(square);
-        button.setContentDisplay(javafx.scene.control.ContentDisplay.TOP);
-        colorProperty.addListener((o, ov, nv) -> updateSwatchColor(square, nv));
+    /** ボタンをテキストの代わりにアイコン画像のみで表示する（パディングなしで最大化）。 */
+    private static void styleWithIcon(ToggleButton button, String tooltip, String resource) {
+        button.getStyleClass().add("tool-icon-button");
+        javafx.scene.image.ImageView view = new javafx.scene.image.ImageView(
+                new javafx.scene.image.Image(
+                        ToolPanelView.class.getResourceAsStream(resource)));
+        view.setFitWidth(ICON_SIZE);
+        view.setFitHeight(ICON_SIZE);
+        view.setPreserveRatio(true);
+        button.setText("");
+        button.setGraphic(view);
+        button.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
+        button.setTooltip(new javafx.scene.control.Tooltip(tooltip));
     }
 
-    private static void updateSwatchColor(javafx.scene.layout.Region square, Color color) {
-        square.setStyle("-fx-background-color: " + toRgb(color) + ";");
+    /** 着色のベースとなる元画像（緑部分を含むアイコン）のキャッシュ（リソースパス → 画像）。 */
+    private static final java.util.Map<String, java.awt.image.BufferedImage> tintBaseCache =
+            new java.util.HashMap<>();
+
+    /** ハイライト・ペンボタンに、設定色へ着色したアイコンを表示する（設定変更でリアルタイム更新）。 */
+    private void styleWithTintedIcon(ToggleButton button, String label, String resource,
+            javafx.beans.property.ObjectProperty<Color> colorProperty) {
+        button.getStyleClass().add("tool-icon-button");
+        javafx.scene.image.ImageView view = new javafx.scene.image.ImageView();
+        view.setFitWidth(ICON_SIZE);
+        view.setFitHeight(ICON_SIZE);
+        view.setPreserveRatio(true);
+        updateTintedIcon(view, resource, colorProperty.get());
+        button.setText("");
+        button.setGraphic(view);
+        button.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
+        button.setTooltip(new javafx.scene.control.Tooltip(label));
+        colorProperty.addListener((o, ov, nv) -> updateTintedIcon(view, resource, nv));
+    }
+
+    /** 元画像を指定色に着色した画像を生成して ImageView へ設定する。 */
+    private static void updateTintedIcon(javafx.scene.image.ImageView view, String resource,
+            Color color) {
+        java.awt.image.BufferedImage base = tintBaseCache.computeIfAbsent(resource, r -> {
+            try {
+                return javax.imageio.ImageIO.read(ToolPanelView.class.getResource(r));
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+        view.setImage(javafx.embed.swing.SwingFXUtils.toFXImage(
+                tintMarkerIcon(base, color), null));
+    }
+
+    /**
+     * アイコン（緑部分を含む元画像）を指定色に着色する。元画像のうち緑色の部分
+     * （色相が緑の範囲内で彩度を持つピクセル）だけを対象とし、色相・彩度を設定色の
+     * ものへ置き換えて明度と透過はそのまま保つ。
+     * 背景・グレー・黒い輪郭など緑以外の部分は変更しない。
+     */
+    private static java.awt.image.BufferedImage tintMarkerIcon(
+            java.awt.image.BufferedImage source, Color color) {
+        // 元画像の緑は色相 0.382 (約138°)。前後の余裕を持たせた範囲を「緑」と判定する
+        // （アンチエイリアスで色相がずれた中間色も取り込むため）。
+        final float greenHueMin = 0.28f;
+        final float greenHueMax = 0.48f;
+        final float minSaturation = 0.1f;
+        float[] target = java.awt.Color.RGBtoHSB(
+                (int) Math.round(color.getRed() * 255),
+                (int) Math.round(color.getGreen() * 255),
+                (int) Math.round(color.getBlue() * 255), null);
+        java.awt.image.BufferedImage result = new java.awt.image.BufferedImage(
+                source.getWidth(), source.getHeight(), java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < source.getHeight(); y++) {
+            for (int x = 0; x < source.getWidth(); x++) {
+                int argb = source.getRGB(x, y);
+                int alpha = argb >>> 24;
+                if (alpha == 0) {
+                    continue;
+                }
+                float[] src = java.awt.Color.RGBtoHSB(
+                        (argb >>> 16) & 0xFF, (argb >>> 8) & 0xFF, argb & 0xFF, null);
+                if (src[1] < minSaturation || src[0] < greenHueMin || src[0] > greenHueMax) {
+                    // 緑以外（背景・輪郭など）は元のピクセルをそのまま残す
+                    result.setRGB(x, y, argb);
+                    continue;
+                }
+                int rgb = java.awt.Color.HSBtoRGB(target[0], target[1], src[2]);
+                result.setRGB(x, y, (alpha << 24) | (rgb & 0x00FFFFFF));
+            }
+        }
+        return result;
     }
 
     private javafx.scene.layout.Region separator() {
@@ -132,12 +242,6 @@ public final class ToolPanelView {
         separator.getStyleClass().add("tool-separator");
         separator.setPrefHeight(10);
         return separator;
-    }
-
-    private static String toRgb(Color c) {
-        return "rgb(" + (int) Math.round(c.getRed() * 255) + ","
-                + (int) Math.round(c.getGreen() * 255) + ","
-                + (int) Math.round(c.getBlue() * 255) + ")";
     }
 
     public Node getNode() {

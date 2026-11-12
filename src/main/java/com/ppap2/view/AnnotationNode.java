@@ -1,11 +1,11 @@
 package com.ppap2.view;
 
-import com.ppap2.model.ImageAnnotation;
 import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.model.PdfPage;
 import com.ppap2.service.PageCoordinateMapper;
 
 import javafx.event.EventHandler;
+import javafx.scene.Cursor;
 import javafx.geometry.Bounds;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Group;
@@ -18,6 +18,27 @@ import javafx.scene.shape.Rectangle;
  */
 public abstract class AnnotationNode extends Group {
 
+    /** リサイズハンドルの位置（4隅）とカーソル。 */
+    public enum ResizeHandle {
+        TOP_LEFT(Cursor.NW_RESIZE),
+        TOP_RIGHT(Cursor.NE_RESIZE),
+        BOTTOM_LEFT(Cursor.SW_RESIZE),
+        BOTTOM_RIGHT(Cursor.SE_RESIZE);
+
+        private final Cursor cursor;
+
+        ResizeHandle(Cursor cursor) {
+            this.cursor = cursor;
+        }
+
+        Cursor cursor() {
+            return cursor;
+        }
+    }
+
+    /** リサイズハンドルの一辺の長さ（表示空間pt）。 */
+    protected static final double HANDLE_SIZE = 8;
+
     /** ノード上のマウス操作をコントローラへ横流しする口。 */
     public interface InteractionHandler {
         void pressed(PdfAnnotationObject model, AnnotationNode node, MouseEvent e);
@@ -28,9 +49,9 @@ public abstract class AnnotationNode extends Group {
 
         void clicked(PdfAnnotationObject model, AnnotationNode node, MouseEvent e);
 
-        /** 画像リサイズハンドルを押した。イベントを消費するなら true を返す。 */
-        boolean resizeStarted(ImageAnnotation model, ImageNode node,
-                ImageNode.ResizeHandle handle, MouseEvent e);
+        /** リサイズハンドルを押した。イベントを消費するなら true を返す。 */
+        boolean resizeStarted(PdfAnnotationObject model, AnnotationNode node,
+                ResizeHandle handle, MouseEvent e);
     }
 
     private final PdfAnnotationObject model;

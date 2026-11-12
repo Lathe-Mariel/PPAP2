@@ -7,7 +7,6 @@ import com.ppap2.model.ImageAnnotation;
 import com.ppap2.model.PdfPage;
 
 import javafx.geometry.Rectangle2D;
-import javafx.scene.Cursor;
 import javafx.scene.image.ImageView;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.shape.Rectangle;
@@ -20,26 +19,6 @@ import javafx.scene.shape.Rectangle;
  */
 public final class ImageNode extends AnnotationNode {
 
-    /** リサイズハンドルの位置（4隅）とカーソル。 */
-    public enum ResizeHandle {
-        TOP_LEFT(Cursor.NW_RESIZE),
-        TOP_RIGHT(Cursor.NE_RESIZE),
-        BOTTOM_LEFT(Cursor.SW_RESIZE),
-        BOTTOM_RIGHT(Cursor.SE_RESIZE);
-
-        private final Cursor cursor;
-
-        ResizeHandle(Cursor cursor) {
-            this.cursor = cursor;
-        }
-
-        Cursor cursor() {
-            return cursor;
-        }
-    }
-
-    private static final double HANDLE_SIZE = 8;
-
     private final ImageView view = new ImageView();
     private final Map<ResizeHandle, Rectangle> handles = new EnumMap<>(ResizeHandle.class);
 
@@ -48,7 +27,7 @@ public final class ImageNode extends AnnotationNode {
         content.getChildren().add(view);
         for (ResizeHandle position : ResizeHandle.values()) {
             Rectangle handle = new Rectangle(HANDLE_SIZE, HANDLE_SIZE);
-            handle.getStyleClass().add("image-resize-handle");
+            handle.getStyleClass().add("resize-handle");
             handle.setCursor(position.cursor());
             handle.setVisible(false);
             // 未選択のときはハンドルを透過し、下のページ操作を邪魔しない
