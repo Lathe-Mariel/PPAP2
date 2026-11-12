@@ -95,6 +95,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 updateSelectionOverlay();
                 updateCursor();
             };
+    /** XeyesボタンON/OFFのリスナ（dispose で解除する・改修）。 */
+    private final javafx.beans.value.ChangeListener<Boolean> xeyesListener =
+            (o, ov, nv) -> updateCursor();
 
     /** 矩形作成ツール（テキストメモ・四角・円、およびテキストのない領域のハイライト）のドラッグプレビュー。 */
     private final Rectangle createPreview = new Rectangle();
@@ -104,6 +107,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private final Line linePreview = new Line();
     /** ペンの描画中プレビュー。 */
     private final Path penPreview = new Path();
+    /** 投げ縄選択のドラッグプレビュー（自由曲線・表示空間）。 */
+    private final Path lassoPreview = new Path();
     /** Text Select の選択範囲表示（半透明矩形、仕様10）。 */
     private final Group selectionOverlay = new Group();
     /** このビューアの Text Select 選択状態。 */
@@ -128,8 +133,22 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     // --- 作成ツールのドラッグ状態 ---
     private Point2D createStart;
 
+    // --- 投げ縄選択のドラッグ状態 ---
+    /** 描き途中の投げ縄の頂点列（表示空間）。 */
+    private final List<Point2D> lassoPoints = new ArrayList<>();
+    private boolean lassoing;
+
     // --- Text Select（仕様10）のドラッグ状態 ---
     private boolean textSelecting;
+    /** テキスト選択ドラッグの最後の移動時刻（改修: 2秒以上そのまま離すと右クリック相当）。 */
+    private long textSelectLastMoveNanos;
+    /** そのまま押さえ続けた場合に右クリック相当とみなす時間（ミリ秒・改修）。 */
+    private static final long TEXT_SELECT_HOLD_MENU_MS = 1500;
+
+    /** 直近の MOUSE_PRESSED での Ctrl 押下状態。ContextMenuEvent は修飾キーを
+     *  持たないため、右クリック判定（バウンディングボックス選択の Ctrl 規則・改修）
+     *  にこの記録を使う。 */
+    private boolean lastMouseCtrlDown;
 
     // --- ペン（仕様11） ---
     /** 描画中ストローク（ユーザー空間）。 */
@@ -185,6 +204,10 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         penPreview.setMouseTransparent(true);
         penPreview.setVisible(false);
 
+        lassoPreview.getStyleClass().add("lasso-preview");
+        lassoPreview.setMouseTransparent(true);
+        lassoPreview.setVisible(false);
+
         selectionOverlay.getStyleClass().add("text-selection-overlay");
         selectionOverlay.setMouseTransparent(true);
 
@@ -194,6 +217,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         textSelection = owner.getTextSelection();
         textSelection.selectionProperty().addListener(overlayListener);
         tools.selectedToolProperty().addListener(overlayListener);
+        // Xeyesボタン（改修）のON/OFFでもページカーソルを更新する
+        // （ツール選択とは独立した単独のトグルのため、ここで個別に監視する）
+        XeyesCursor.activeProperty().addListener(xeyesListener);
 
         SearchViewModel searchVm = owner.getMainVm().getSearch();
         searchVm.getResults().addListener(searchResultsListener);
@@ -228,6 +254,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         overlay.getChildren().clear();
         textSelection.selectionProperty().removeListener(overlayListener);
         tools.selectedToolProperty().removeListener(overlayListener);
+        XeyesCursor.activeProperty().removeListener(xeyesListener);
         SearchViewModel searchVm = owner.getMainVm().getSearch();
         searchVm.getResults().removeListener(searchResultsListener);
         searchVm.getLinterHits().removeListener(linterHitsListener);
@@ -250,7 +277,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             overlay.getChildren().add(node);
         }
         overlay.getChildren().addAll(searchOverlay, selectionOverlay,
-                createPreview, highlightPreview, linePreview, penPreview);
+                createPreview, highlightPreview, linePreview, penPreview,
+                lassoPreview);
         updateSelectionStyles();
         updateSelectionOverlay();
         updateSearchOverlay();
@@ -274,10 +302,19 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
     }
 
-    /** ツールに応じてページのカーソルを切り替える（改修: テキスト選択時は「I」）。 */
+    /** ツールに応じてページのカーソルを切り替える（改修: テキスト選択時は「I」、
+     *  投げ縄は十字。XeyesボタンON中は実カーソルを隠し、XeyesCursor が描く
+     *  2倍矢印がマウスへ追従する）。 */
     private void updateCursor() {
-        pageNode.setCursor(tools.getSelectedTool() == ToolType.TEXT_SELECT
-                ? Cursor.TEXT : Cursor.DEFAULT);
+        if (XeyesCursor.isActive()) {
+            pageNode.setCursor(XeyesCursor.hiddenCursor());
+            return;
+        }
+        pageNode.setCursor(switch (tools.getSelectedTool()) {
+            case TEXT_SELECT -> Cursor.TEXT;
+            case LASSO -> Cursor.CROSSHAIR;
+            default -> Cursor.DEFAULT;
+        });
     }
 
     /**
@@ -331,13 +368,16 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     /**
      * annotation を右クリックした際の編集メニュー（仕様8）。
-     * Selectツール、またはハイライト・ペン・直線・四角・円ツール選択中
-     * （右クリックで既存オブジェクトを選択して編集）。
+     * Selectツール、または投げ縄・コメント・テキストメモ・ハイライト・ペン・
+     * 直線・四角・円ツール選択中（右クリックで既存オブジェクトを選択して編集。
+     * 投げ縄はSelectと同じ挙動）。
      */
     private void showContextMenu(PdfAnnotationObject model, AnnotationNode node,
             ContextMenuEvent e) {
         ToolType tool = tools.getSelectedTool();
-        if (tool != ToolType.SELECT && tool != ToolType.SQUARE
+        if (tool != ToolType.SELECT && tool != ToolType.LASSO
+                && tool != ToolType.COMMENT && tool != ToolType.TEXT_MEMO
+                && tool != ToolType.SQUARE
                 && tool != ToolType.CIRCLE && tool != ToolType.LINE
                 && !tool.isHighlightTool() && !tool.isPenTool()) {
             return;
@@ -346,7 +386,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         ContextMenu menu = ContextMenuBuilder.build(model, annotations,
                 () -> owner.showCommentPopup((CommentAnnotation) model, node));
         if (menu != null) {
-            menu.show(node, e.getScreenX(), e.getScreenY());
+            ContextMenuTracker.show(menu, node, e.getScreenX(), e.getScreenY());
         }
         e.consume();
     }
@@ -367,11 +407,34 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     }
 
     /**
-     * Text Select で選択範囲を右クリックした際のコンテキストメニュー（仕様10: 5項目）。
-     * 選択範囲外を右クリックした場合は選択を解除する。
+     * ページの右クリックの処理。
+     *
+     * <p>Text Select では選択範囲のコンテキストメニュー（仕様10: 5項目）を表示する。
+     * 選択範囲外を右クリックした場合は選択を解除する。</p>
+     *
+     * <p>選択ツール・ペンツールでは、左クリックの選択判定と同じく、対象オブジェクトの
+     * バウンディングボックス内を右クリックしたときもその annotation を選択して
+     * 編集メニューを表示する（改修。アノテーションそのものを右クリックした場合は
+     * 先にノード側の showContextMenu が処理する）。Ctrl押下中はバウンディング
+     * ボックスによる判定を行わない（左クリックと同じ規則）。</p>
      */
     private void handleContextMenuRequested(ContextMenuEvent e) {
         if (tools.getSelectedTool() != ToolType.TEXT_SELECT) {
+            ToolType tool = tools.getSelectedTool();
+            if (tool != ToolType.SELECT && !tool.isPenTool()) {
+                return;
+            }
+            if (lastMouseCtrlDown) {
+                return;
+            }
+            // 改修: バウンディングボックス内の右クリック → その annotation の
+            // 編集メニュー（showContextMenu で選択とメニュー表示を行う）
+            PdfAnnotationObject hit = hitTest.hitTest(
+                    page.getAnnotations(), page, toDisplay(e));
+            AnnotationNode node = hit == null ? null : nodes.get(hit);
+            if (hit != null && node != null) {
+                showContextMenu(hit, node, e);
+            }
             return;
         }
         PdfSelection selection = textSelection.getSelection();
@@ -383,6 +446,18 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             textSelection.clear();
             return;
         }
+        showTextSelectionMenu(e.getScreenX(), e.getScreenY());
+        e.consume();
+    }
+
+    /** Text Select の選択範囲コンテキストメニューを表示する
+     * （右クリックと、2秒以上そのまま押さえて離した場合の共通処理・改修）。 */
+    private void showTextSelectionMenu(double screenX, double screenY) {
+        PdfSelection selection = textSelection.getSelection();
+        if (selection == null || selection.isEmpty()
+                || selection.getPageIndex() != page.getPageIndex()) {
+            return;
+        }
         ContextMenu menu = ContextMenuBuilder.buildSelection(selection, page,
                 annotations, owner.getMainVm().getCorrections(), tools,
                 owner.getMainVm()::addLinterWord,
@@ -391,10 +466,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                     tools.setSelectedTool(ToolType.SELECT);
                     textSelection.clear();
                     annotations.select(members.get(0), page);
-                });
+                }, pageNode);
         if (menu != null) {
-            menu.show(pageNode, e.getScreenX(), e.getScreenY());
-            e.consume();
+            ContextMenuTracker.show(menu, pageNode, screenX, screenY);
         }
     }
 
@@ -421,6 +495,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     // ---------------------------------------------------------- page mouse
 
     private void handlePagePressed(MouseEvent e) {
+        // 右クリックの Ctrl 規則判定用に記録（ContextMenuEvent は修飾キーを持たない）
+        lastMouseCtrlDown = e.isControlDown();
         owner.hideCommentPopup();
         owner.requestFocusForViewer();
         moveTargets = List.of();
@@ -428,6 +504,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         currentStroke = null;
         erasing = false;
         textSelecting = false;
+        lassoing = false;
+        lassoPoints.clear();
         eraserTargets.clear();
         // 右クリックはコンテキストメニュー用。ここでツール操作（特に Text Select の
         // beginDrag）を実行すると選択がクリアされ、CONTEXT_MENU_REQUESTED が
@@ -437,7 +515,30 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
         Point2D display = toDisplay(e);
         switch (tools.getSelectedTool()) {
-            case SELECT -> annotations.select(null, null);
+            case SELECT -> {
+                // 改修: 対象オブジェクトのバウンディングボックス内をクリックしたら
+                // その annotation を選択する（アノテーションそのものをクリックした
+                // 場合は先にノード側の pressed で選択されるため、ここはバウンディング
+                // ボックス内だが実体のない場所をクリックした場合）。ドラッグで
+                // 移動もできる。Ctrl押下中はバウンディングボックスによる選択は
+                // 行わず、アノテーションそのものをクリックしたときのみ選択される。
+                PdfAnnotationObject hit = e.isControlDown() ? null
+                        : hitTest.hitTest(page.getAnnotations(), page, display);
+                if (hit == null) {
+                    annotations.select(null, null);
+                } else {
+                    annotations.select(hit, page);
+                    if (isMoveable(hit)) {
+                        // グループメンバーは全メンバーを一緒に移動する（仕様17）
+                        moveTargets = List.copyOf(annotations.getSelection());
+                        lastDisplay = display;
+                        totalUserDx = 0;
+                        totalUserDy = 0;
+                        dragMoved = false;
+                    }
+                }
+            }
+            case LASSO -> beginLasso(display);
             case COMMENT -> createComment(display);
             case PEN_1, PEN_2, PEN_3 -> beginPen(display);
             case ERASER -> {
@@ -456,6 +557,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 } else {
                     textSelection.beginDrag(page, display);
                     textSelecting = true;
+                    textSelectLastMoveNanos = System.nanoTime();
                 }
             }
             default -> createStart = display;
@@ -482,6 +584,31 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
         if (textSelecting) {
             textSelection.dragTo(page, toDisplay(e));
+            // 改修: 位置を変えたら「そのまま押さえ続けた時間」をリセットする
+            textSelectLastMoveNanos = System.nanoTime();
+            e.consume();
+            return;
+        }
+        if (lassoing) {
+            addLassoPoint(toDisplay(e));
+            e.consume();
+            return;
+        }
+        // 改修: バウンディングボックス内クリックで選択した annotation の
+        // ページ起点ドラッグ移動（ノード起点の移動は dragged で扱う）
+        if (!moveTargets.isEmpty()) {
+            Point2D now = toDisplay(e);
+            Point2D nowUser = toUser(now);
+            Point2D lastUser = toUser(lastDisplay);
+            double dx = nowUser.getX() - lastUser.getX();
+            double dy = nowUser.getY() - lastUser.getY();
+            if (dx != 0 || dy != 0) {
+                annotations.translateDirect(moveTargets, dx, dy);
+                totalUserDx += dx;
+                totalUserDy += dy;
+                dragMoved = true;
+            }
+            lastDisplay = now;
             e.consume();
             return;
         }
@@ -506,6 +633,26 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
         if (textSelecting) {
             textSelecting = false;
+            // 改修: 2秒以上そのままの位置で押さえ続けてから離した場合、
+            // 右クリック相当として選択範囲のコンテキストメニューを表示する
+            if (System.nanoTime() - textSelectLastMoveNanos
+                    >= TEXT_SELECT_HOLD_MENU_MS * 1_000_000) {
+                showTextSelectionMenu(e.getScreenX(), e.getScreenY());
+            }
+            e.consume();
+            return;
+        }
+        if (lassoing) {
+            finishLasso();
+            e.consume();
+            return;
+        }
+        // 改修: バウンディングボックス内クリックで選択した annotation の移動確定
+        // （1 Undo として登録。ノード起点の移動は released で確定する）
+        if (!moveTargets.isEmpty()) {
+            List<PdfAnnotationObject> targets = moveTargets;
+            moveTargets = List.of();
+            annotations.commitMove(targets, totalUserDx, totalUserDy);
             e.consume();
             return;
         }
@@ -790,7 +937,41 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     /** 作成ツール・Text Select 系のドラッグが進行中か（ノード上で始まってもページ操作として扱う）。 */
     private boolean pageLevelDragActive() {
-        return createStart != null || currentStroke != null || erasing || textSelecting;
+        return createStart != null || currentStroke != null || erasing
+                || textSelecting || lassoing;
+    }
+
+    // ---------------------------------------------------------------- lasso
+
+    /** 投げ縄選択の開始（改修: 自由曲線で囲んだ annotation をまとめて選択）。 */
+    private void beginLasso(Point2D display) {
+        lassoing = true;
+        lassoPoints.add(display);
+        lassoPreview.getElements().clear();
+        lassoPreview.getElements().add(new MoveTo(display.getX(), display.getY()));
+        lassoPreview.setVisible(true);
+        // 新しい投げ縄操作の開始時に既存の選択を解除する
+        annotations.select(null, null);
+    }
+
+    /** 投げ縄の頂点を追加してプレビューを更新（近すぎる点は間引く）。 */
+    private void addLassoPoint(Point2D display) {
+        Point2D last = lassoPoints.get(lassoPoints.size() - 1);
+        if (display.distance(last) < 2) {
+            return;
+        }
+        lassoPoints.add(display);
+        lassoPreview.getElements().add(new LineTo(display.getX(), display.getY()));
+    }
+
+    /** 投げ縄の確定: 閉領域が触れた annotation を全て選択する。 */
+    private void finishLasso() {
+        lassoPreview.setVisible(false);
+        List<Point2D> polygon = List.copyOf(lassoPoints);
+        lassoPoints.clear();
+        lassoing = false;
+        annotations.selectMultiple(
+                hitTest.lassoHits(page.getAnnotations(), page, polygon), page);
     }
 
     /** 直線・四角・円ツールか（改修: 選択中 annotation のドラッグ移動・選択解除に対応）。 */
@@ -809,6 +990,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         currentStroke = null;
         erasing = false;
         textSelecting = false;
+        lassoing = false;
+        lassoPoints.clear();
         eraserTargets.clear();
         if (tools.getSelectedTool() != ToolType.SELECT) {
             // テキストメモ本文も Text Select の対象（仕様10）
@@ -836,8 +1019,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             handlePagePressed(e);
             return;
         }
-        // 改修: Ctrl押下時は、四角・円の内側（輪郭線以外）のクリックによる
-        // 選択を行わない。従来どおり選択を解除する。
+        // 改修: Ctrl押下中は、アノテーションそのものをクリックしたときのみ選択する。
+        // 四角・円の内側（輪郭線以外）はアノテーションそのものではないため、
+        // 選択を解除する。
         if (e.isControlDown() && node instanceof ShapeNode shape
                 && shape.isInteriorHit(e.getTarget())) {
             annotations.select(null, null);

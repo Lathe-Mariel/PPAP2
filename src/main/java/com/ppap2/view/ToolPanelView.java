@@ -52,20 +52,24 @@ public final class ToolPanelView {
 
         for (ToolType tool : ToolType.values()) {
             ToggleButton button = new ToggleButton(tool.getLabel());
-            // 選択・直線・四角・コメント・テキスト選択・テキストメモボタンはテキストの
-            // 代わりにアイコン画像を表示する
+            // 選択・投げ縄・直線・四角・円・コメント・テキスト選択・テキストメモ
+            // ボタンはテキストの代わりにアイコン画像を表示する
             if (tool == ToolType.SELECT) {
                 styleWithIcon(button, "選択", "/image/select_icon.png");
+            } else if (tool == ToolType.LASSO) {
+                styleWithIcon(button, "投げ縄", "/image/rope_icon.png");
             } else if (tool == ToolType.LINE) {
                 styleWithIcon(button, "直線", "/image/line_icon.png");
             } else if (tool == ToolType.SQUARE) {
                 styleWithIcon(button, "四角", "/image/square_icon.png");
+            } else if (tool == ToolType.CIRCLE) {
+                styleWithIcon(button, "円", "/image/circle_icon.png");
             } else if (tool == ToolType.COMMENT) {
                 styleWithIcon(button, "コメント", "/image/comment_icon.png");
             } else if (tool == ToolType.TEXT_SELECT) {
                 styleWithIcon(button, "テキスト選択", "/image/selecttext_icon.png");
             } else if (tool == ToolType.TEXT_MEMO) {
-                styleWithIcon(button, "テキストメモ", "/image/text_icon.png");
+                styleWithIcon(button, "テキスト", "/image/text_icon.png");
             }
             button.getStyleClass().add("tool-button");
             button.setToggleGroup(toolGroup);
@@ -82,19 +86,22 @@ public final class ToolPanelView {
             button.setOnContextMenuRequested(e -> {
                 if (tool.isPenTool()) {
                     new PenSettingsDialog(tool.getLabel(),
-                            vm.getPen(tool.penIndex())).showAndApply();
+                            vm.getPen(tool.penIndex()),
+                            button.getScene().getWindow()).showAndApply();
                     // 取消の場合は値が変わらないため、そのまま保存しても無害
                     vm.persistPen(tool.penIndex());
                     e.consume();
                 } else if (tool.isHighlightTool()) {
                     new HighlightSettingsDialog(tool.getLabel(),
-                            vm.getHighlight(tool.highlightIndex())).showAndApply();
+                            vm.getHighlight(tool.highlightIndex()),
+                            button.getScene().getWindow()).showAndApply();
                     vm.persistHighlight(tool.highlightIndex());
                     e.consume();
                 } else if (tool.isShapeTool()) {
                     // 図形（直線・四角・円・矢印）も右クリックで属性（色・線幅）を編集
                     new PenSettingsDialog(tool.getLabel(),
-                            vm.getShape(tool.shapeIndex()), false).showAndApply();
+                            vm.getShape(tool.shapeIndex()), false,
+                            button.getScene().getWindow()).showAndApply();
                     // 取消の場合は値が変わらないため、そのまま保存しても無害
                     vm.persistShape(tool.shapeIndex());
                     e.consume();
@@ -122,6 +129,22 @@ public final class ToolPanelView {
                 }
             }
         });
+
+        // Xeyesボタン（改修）: 他のツールボタンとは連携しない単独のON/OFFボタン
+        // （チェックボックス的な動作。ToggleGroupに入れないため選択状態が独立）。
+        // ONでマウスカーソルが2倍サイズになる（XeyesCursor 参照）
+        ToggleButton xeyesButton = new ToggleButton();
+        xeyesButton.getStyleClass().add("tool-button");
+        xeyesButton.getStyleClass().add("tool-icon-button");
+        xeyesButton.setText("");
+        XeyesNode eyes = new XeyesNode(ICON_SIZE);
+        eyes.installTracking();
+        xeyesButton.setGraphic(eyes);
+        xeyesButton.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
+        xeyesButton.setTooltip(new javafx.scene.control.Tooltip("Xeyes"));
+        xeyesButton.setMaxWidth(Double.MAX_VALUE);
+        xeyesButton.selectedProperty().bindBidirectional(XeyesCursor.activeProperty());
+        root.getChildren().add(xeyesButton);
 
         // Undo ボタン（Undo機能に紐づく。戻せる操作が無いときは無効化）
         Button undoButton = new Button("Undo");

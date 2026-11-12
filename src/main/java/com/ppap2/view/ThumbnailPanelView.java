@@ -203,7 +203,7 @@ public final class ThumbnailPanelView {
                 MenuItem otherPdf = new MenuItem("別PDFを後ろに挿入");
                 otherPdf.setOnAction(ev -> insertOtherPdfAfter(pageIndex));
                 ContextMenu menu = new ContextMenu(delete, blank, otherPdf);
-                menu.show(this, e.getScreenX(), e.getScreenY());
+                ContextMenuTracker.show(menu, this, e.getScreenX(), e.getScreenY());
                 e.consume();
             });
         }

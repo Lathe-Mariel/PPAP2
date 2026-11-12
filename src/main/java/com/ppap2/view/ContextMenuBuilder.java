@@ -177,12 +177,14 @@ final class ContextMenuBuilder {
      *
      * @param addLinterWord      リンタワード追加の処理
      * @param afterCorrection 校正指示作成後の処理（ツール切替・グループ選択）
+     * @param ownerNode      ダイアログ表示時のオーナーを求めるノード
+     *                      （アプリケーションのフレーム内に表示する・改修）
      */
     static ContextMenu buildSelection(PdfSelection selection, PdfPage page,
             AnnotationViewModel annotations, CorrectionViewModel corrections,
             ToolPanelViewModel tools,
             Consumer<String> addLinterWord,
-            Consumer<List<PdfAnnotationObject>> afterCorrection) {
+            Consumer<List<PdfAnnotationObject>> afterCorrection, javafx.scene.Node ownerNode) {
         ContextMenu menu = new ContextMenu();
 
         // 1. リンタワード追加（仕様16）
@@ -192,12 +194,19 @@ final class ContextMenuBuilder {
 
         // 2. 校正指示（9種、仕様17）
         Menu correctionMenu = new Menu("校正指示");
+        // 改修: ダイアログはアプリケーションのフレーム内に表示する（オーナーはメニュー
+        // 表示時点のウィンドウ。メニュー項目のハンドラ実行時には消えている可能性がある）
+        javafx.stage.Window dialogOwner = ownerNode != null && ownerNode.getScene() != null
+                ? ownerNode.getScene().getWindow() : null;
         for (CorrectionType type : CorrectionType.values()) {
             MenuItem item = new MenuItem(type.getLabel());
             item.setOnAction(e -> {
                 String note = null;
                 if (type == CorrectionType.INSERT || type == CorrectionType.REPLACE) {
                     TextInputDialog dialog = new TextInputDialog();
+                    if (dialogOwner != null) {
+                        dialog.initOwner(dialogOwner);
+                    }
                     dialog.setTitle("校正指示");
                     dialog.setHeaderText(type.getLabel());
                     dialog.setContentText(type == CorrectionType.INSERT

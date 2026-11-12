@@ -9,12 +9,13 @@ import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.layout.GridPane;
 import javafx.scene.paint.Color;
+import javafx.stage.Window;
 
 /**
  * ツール属性設定ダイアログ（ペン1〜3・直線・四角・円・矢印ボタンの右クリックで表示）。
  *
  * <p>対象ツールそれぞれの色と線幅、および不透明度（改修。ペンのみ有効）を編集する。
- * OK で確定、取消で破棄。</p>
+ * OK で確定、取消で破棄。アプリケーションのフレーム内に表示する（改修）。</p>
  */
 final class PenSettingsDialog extends Dialog<ButtonType> {
 
@@ -26,16 +27,20 @@ final class PenSettingsDialog extends Dialog<ButtonType> {
     private final ComboBox<Double> widthBox;
     private final ComboBox<String> opacityBox;
 
-    PenSettingsDialog(String title, PenSettings pen) {
-        this(title, pen, true);
+    PenSettingsDialog(String title, PenSettings pen, Window owner) {
+        this(title, pen, true, owner);
     }
 
     /**
      * @param withOpacity 不透明度の行を表示するか（ペンのみ true。
      *                    図形は不透明度を持たないため false を渡す）
+     * @param owner       アプリケーションのウィンドウ（フレーム内に表示する）
      */
-    PenSettingsDialog(String title, PenSettings pen, boolean withOpacity) {
+    PenSettingsDialog(String title, PenSettings pen, boolean withOpacity, Window owner) {
         this.pen = pen;
+        if (owner != null) {
+            initOwner(owner);
+        }
         setTitle(title + "の設定");
         setHeaderText(title + (withOpacity
                 ? "の色と線幅・不透明度を設定します。" : "の色と線幅を設定します。"));
@@ -44,7 +49,7 @@ final class PenSettingsDialog extends Dialog<ButtonType> {
         colorPicker.setMaxWidth(Double.MAX_VALUE);
         widthBox = new ComboBox<>();
         widthBox.setMaxWidth(Double.MAX_VALUE);
-        for (double width : new double[]{1, 2, 3, 5}) {
+        for (double width : new double[]{0.5, 1, 2, 3, 5, 8}) {
             widthBox.getItems().add(width);
         }
         widthBox.getSelectionModel().select((Double) pen.getStrokeWidth());

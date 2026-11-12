@@ -8,11 +8,13 @@ import javafx.scene.control.ComboBox;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.layout.GridPane;
+import javafx.stage.Window;
 
 /**
  * ハイライト設定ダイアログ（改修: ハイライトボタン右クリックで表示）。
  *
- * <p>ハイライト1〜3それぞれの色と透明度を編集する。OK で確定、取消で破棄。</p>
+ * <p>ハイライト1〜3それぞれの色と透明度を編集する。OK で確定、取消で破棄。
+ * アプリケーションのフレーム内に表示する（改修）。</p>
  */
 final class HighlightSettingsDialog extends Dialog<ButtonType> {
 
@@ -22,8 +24,11 @@ final class HighlightSettingsDialog extends Dialog<ButtonType> {
     private final ColorPicker colorPicker;
     private final ComboBox<Double> opacityBox;
 
-    HighlightSettingsDialog(String title, HighlightSettings highlight) {
+    HighlightSettingsDialog(String title, HighlightSettings highlight, Window owner) {
         this.highlight = highlight;
+        if (owner != null) {
+            initOwner(owner);
+        }
         setTitle(title + "の設定");
         setHeaderText(title + "の色と透明度を設定します。");
 

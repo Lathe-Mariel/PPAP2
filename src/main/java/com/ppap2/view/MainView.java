@@ -143,6 +143,9 @@ public class MainView {
         bindState();
         installDragAndDrop();
         installEditShortcuts();
+        // Xeyes（改修）: Xeyesボタンは他のツールとは連携しない単独のON/OFF。
+        // ON/OFFの切り替え（カーソルの隠蔽と2倍矢印の表示）は XeyesCursor が
+        // シーンに対して行う（App.start でシーンへ attach する）
         stage.titleProperty().bind(Bindings.createStringBinding(() -> {
             Path file = vm.getCurrentFile();
             String mod = vm.isModified() ? " *" : "";
@@ -308,7 +311,7 @@ public class MainView {
         // 設定メニュー（改修: 設定ダイアログを開く）
         Menu settingsMenu = new Menu("設定");
         MenuItem settingsItem = new MenuItem("設定...");
-        settingsItem.setOnAction(e -> new SettingsDialog().showAndApply());
+        settingsItem.setOnAction(e -> new SettingsDialog(stage).showAndApply());
         settingsMenu.getItems().add(settingsItem);
 
         Menu helpMenu = new Menu("ヘルプ");
@@ -597,8 +600,7 @@ public class MainView {
         HBox toolbar = new HBox(6);
         toolbar.getStyleClass().add("toolbar");
 
-        Button openButton = new Button("開く");
-        openButton.setOnAction(e -> showOpenFileChooser());
+        // 「開く」ボタンは表示しない（改修: ファイルを開く操作はメニューから行う）
         Button saveButton = new Button("保存");
         saveButton.disableProperty().bind(vm.currentFileProperty().isNull());
         saveButton.setOnAction(e -> vm.save());
@@ -633,7 +635,7 @@ public class MainView {
         splitButton.setOnAction(e ->
                 vm.getViewer().splitModeProperty().set(!vm.getViewer().isSplitMode()));
 
-        toolbar.getChildren().addAll(openButton, saveButton,
+        toolbar.getChildren().addAll(saveButton,
                 toolbarSeparator(), prevButton, pageField, pageCountLabel, nextButton,
                 toolbarSeparator(), zoomCombo, toolbarSeparator(), splitButton);
         return toolbar;

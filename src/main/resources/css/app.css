@@ -287,6 +287,14 @@
     -fx-stroke-line-join: round;
 }
 
+/* 投げ縄選択のドラッグプレビュー（改修: 自由曲線で囲んだ annotation を選択） */
+.lasso-preview {
+    -fx-fill: rgba(74, 144, 217, 0.08);
+    -fx-stroke: #4a90d9;
+    -fx-stroke-width: 1;
+    -fx-stroke-dash-array: 4 3;
+}
+
 .tool-width-box {
     -fx-font-size: 12px;
 }
@@ -608,4 +616,11 @@
 
 .settings-box {
     -fx-padding: 10;
+}
+
+/* ------------------------------------------------ tooltip */
+
+/* ツールチップのテキストサイズ（改修: 既定12pxの2倍） */
+.tooltip {
+    -fx-font-size: 24px;
 }

@@ -7,6 +7,8 @@ public enum ToolType {
 
     /** annotation の選択・編集ツール */
     SELECT("選択"),
+    /** 投げ縄選択（自由曲線で囲んだ/触れた annotation をまとめて選択） */
+    LASSO("投げ縄"),
     /** 元PDFテキストの選択（仕様10） */
     TEXT_SELECT("テキスト選択"),
     /** コメント追加（Subtype=Text） */

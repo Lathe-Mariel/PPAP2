@@ -102,6 +102,34 @@ public final class AnnotationViewModel {
         selectionPage.set(page);
     }
 
+    /**
+     * 複数の annotation をまとめて選択する（投げ縄選択）。空リストで全解除。
+     * 選択対象に校正指示グループのメンバーが含まれる場合は、構成メンバー全体を
+     * 選択へ追加する（仕様17: グループ単位）。
+     */
+    public void selectMultiple(List<PdfAnnotationObject> items, PdfPage page) {
+        if (items.isEmpty()) {
+            selection.clear();
+            selectionPage.set(null);
+            return;
+        }
+        Set<UUID> groupIds = new LinkedHashSet<>();
+        for (PdfAnnotationObject a : items) {
+            a.getGroupId().ifPresent(groupIds::add);
+        }
+        List<PdfAnnotationObject> result = new ArrayList<>(items);
+        if (!groupIds.isEmpty() && page != null) {
+            for (PdfAnnotationObject a : page.getAnnotations()) {
+                if (a.getGroupId().filter(groupIds::contains).isPresent()
+                        && !result.contains(a)) {
+                    result.add(a);
+                }
+            }
+        }
+        selection.setAll(result);
+        selectionPage.set(page);
+    }
+
     public boolean isSelected(PdfAnnotationObject annotation) {
         return selection.contains(annotation);
     }
