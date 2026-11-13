@@ -160,11 +160,11 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private boolean erasing;
     private final Set<PdfAnnotationObject> eraserTargets = new LinkedHashSet<>();
 
-    // --- リサイズ（改修: 画像・四角・円・直線のハンドルドラッグで拡大縮小） ---
+    // --- リサイズ（改修: 画像・四角・円・直線・テキストメモのハンドルドラッグで拡大縮小） ---
     /** リサイズ中の画像。 */
     private ImageAnnotation resizingImage;
-    /** リサイズ中の図形（四角・円・直線）。 */
-    private com.ppap2.model.ShapeAnnotation resizingShape;
+    /** リサイズ中のオブジェクト（四角・円・直線・テキストメモ）。 */
+    private PdfAnnotationObject resizingShape;
     private ResizeHandle resizeHandle;
     /** ドラッグ開始時の表示空間矩形。 */
     private Rectangle2D resizeStartDisplay;
@@ -498,6 +498,15 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         // 右クリックの Ctrl 規則判定用に記録（ContextMenuEvent は修飾キーを持たない）
         lastMouseCtrlDown = e.isControlDown();
         owner.hideCommentPopup();
+        // 改修: テキストメモ入力中に入力範囲外をクリックした場合は、そのクリックで
+        // 入力を確定してオブジェクト選択も解除する（新規作成・選択には使わない）。
+        // requestFocusForViewer でエディタからフォーカスが外れ commitEdit が走る。
+        if (anyMemoEditing()) {
+            owner.requestFocusForViewer();
+            annotations.select(null, null);
+            e.consume();
+            return;
+        }
         owner.requestFocusForViewer();
         moveTargets = List.of();
         createStart = null;
@@ -560,9 +569,27 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                     textSelectLastMoveNanos = System.nanoTime();
                 }
             }
+            case LINE, ARROW -> {
+                // 改修: 直線・矢印ツールは描画動作を優先する。バウンディングボックスの
+                // 当たり判定は選択済みのオブジェクトに対してだけ行い、掴んで移動できる。
+                // 未選択オブジェクト上のクリックでは選択せず、そのまま描画を開始する。
+                // Ctrl押下中は判定を行わない。
+                PdfAnnotationObject hit = e.isControlDown() ? null : hitSelected(display);
+                if (hit == null) {
+                    annotations.select(null, null);
+                    createStart = display;
+                } else if (isMoveable(hit)) {
+                    // 選択の全メンバー（グループ含む）を一緒に移動する
+                    moveTargets = List.copyOf(annotations.getSelection());
+                    lastDisplay = display;
+                    totalUserDx = 0;
+                    totalUserDy = 0;
+                    dragMoved = false;
+                }
+            }
             default -> createStart = display;
         }
-        // 改修: 四角・円ツール選択中、何もないところをクリックしたら選択を解除する。
+        // 改修: 四角・円・直線・矢印ツール選択中、何もないところをクリックしたら選択を解除する。
         // （ドラッグした場合は createStart に基づく作成プレビューがそのまま続行される。
         //   プレス時点で解除するため、選択ハンドルが残って操作できなくなることを防ぐ）
         if (isShapeCreateToolWithMove() && e.getButton() == MouseButton.PRIMARY) {
@@ -974,16 +1001,25 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 hitTest.lassoHits(page.getAnnotations(), page, polygon), page);
     }
 
-    /** 直線・四角・円ツールか（改修: 選択中 annotation のドラッグ移動・選択解除に対応）。 */
+    /** 直線・四角・円・矢印ツールか（改修: 選択中 annotation のドラッグ移動・選択解除に対応）。 */
     private boolean isShapeCreateToolWithMove() {
         return tools.getSelectedTool() == ToolType.SQUARE
                 || tools.getSelectedTool() == ToolType.CIRCLE
-                || tools.getSelectedTool() == ToolType.LINE;
+                || tools.getSelectedTool() == ToolType.LINE
+                || tools.getSelectedTool() == ToolType.ARROW;
     }
 
     @Override
     public void pressed(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
         owner.hideCommentPopup();
+        // 改修: テキストメモ入力中のクリック（入力範囲外）は、確定＋選択解除として
+        // 処理し、選択・作成には使わない
+        if (anyMemoEditing()) {
+            owner.requestFocusForViewer();
+            annotations.select(null, null);
+            e.consume();
+            return;
+        }
         owner.requestFocusForViewer();
         moveTargets = List.of();
         createStart = null;
@@ -1002,7 +1038,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 e.consume();
                 return;
             }
-            // 改修: 四角・円ツール選択中は、選択中の annotation をドラッグで
+            // 改修: 四角・円・直線・矢印ツール選択中は、選択中の annotation をドラッグで
             // 移動できる（Selectツールと同じ移動操作）。右クリックは除く。
             if (isShapeCreateToolWithMove() && e.getButton() == MouseButton.PRIMARY
                     && annotations.isSelected(model) && isMoveable(model)) {
@@ -1118,7 +1154,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     /** リサイズハンドルを押した（改修）。Selectツールと図形ツール（直線・四角・円）
      * 選択時はリサイズを開始し、それ以外のツールでは通常のページ操作へ委譲する。
-     * 対象は画像と図形（直線・四角・円）。 */
+     * 対象は画像・図形（直線・四角・円）・テキストメモ。 */
     @Override
     public boolean resizeStarted(PdfAnnotationObject model, AnnotationNode node,
             ResizeHandle handle, MouseEvent e) {
@@ -1130,7 +1166,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             return true;
         }
         if (!(model instanceof ImageAnnotation)
-                && !(model instanceof com.ppap2.model.ShapeAnnotation)) {
+                && !(model instanceof com.ppap2.model.ShapeAnnotation)
+                && !(model instanceof TextMemoAnnotation)) {
             return false;
         }
         moveTargets = List.of();
@@ -1146,7 +1183,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             lineOriginalStart = line.getStart();
             lineOriginalEnd = line.getEnd();
         } else {
-            resizingShape = (com.ppap2.model.ShapeAnnotation) model;
+            // 四角・円・テキストメモは bounds のリサイズ（対角アンカー固定）
+            resizingShape = model;
             resizeStartDisplay = PageCoordinateMapper.rectToDisplay(
                     model.getBounds(), page);
             resizeOriginalUser = model.getBounds();
@@ -1217,9 +1255,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 PageCoordinateMapper.rectToUser(new Rectangle2D(x, y, w, h), page));
     }
 
-    /** 図形（四角・円）リサイズのドラッグ確定（1 Undo として登録）。 */
+    /** 図形（四角・円・テキストメモ）リサイズのドラッグ確定（1 Undo として登録）。 */
     private void finishShapeResize() {
-        com.ppap2.model.ShapeAnnotation shape = resizingShape;
+        PdfAnnotationObject shape = resizingShape;
         Rectangle2D original = resizeOriginalUser;
         Point2D originalStart = lineOriginalStart;
         Point2D originalEnd = lineOriginalEnd;
@@ -1272,6 +1310,35 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private boolean isMoveable(PdfAnnotationObject model) {
         // Highlight は移動不可（仕様8: 色変更・削除のみ）
         return !(model instanceof HighlightAnnotation);
+    }
+
+    /** 編集中のテキストメモノードがあるか（改修: 入力範囲外クリックの確定判定用）。 */
+    private boolean anyMemoEditing() {
+        for (AnnotationNode node : nodes.values()) {
+            if (node instanceof TextMemoNode memoNode && memoNode.isEditing()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 選択済み annotation の表示バウンディングボックスが点を含むか
+     * （直線・矢印ツールの左クリック判定・改修。このページの選択済みオブジェクトのみ対象）。
+     */
+    private PdfAnnotationObject hitSelected(Point2D displayPoint) {
+        for (PdfAnnotationObject a : annotations.getSelection()) {
+            if (!page.getAnnotations().contains(a)
+                    || a instanceof com.ppap2.model.UnsupportedAnnotation) {
+                continue;
+            }
+            Rectangle2D displayBounds =
+                    PageCoordinateMapper.rectToDisplay(a.getBounds(), page);
+            if (displayBounds.contains(displayPoint)) {
+                return a;
+            }
+        }
+        return null;
     }
 
     private static Rectangle2D rectBetween(Point2D a, Point2D b) {

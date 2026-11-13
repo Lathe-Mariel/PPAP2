@@ -12,13 +12,13 @@ public enum ArrowStyle {
     /** 両端矢印 */
     BOTH_ARROW;
 
-    /** PDFのラインエンディング値（PDF 32000 LE）。 */
+    /** PDFのラインエンディング値（PDF 32000 LE）。ClosedArrow = 塗り潰し三角形（▲）。 */
     public String[] toLineEndings() {
         return switch (this) {
             case NONE -> new String[]{"None", "None"};
-            case END_ARROW -> new String[]{"None", "OpenArrow"};
-            case START_ARROW -> new String[]{"OpenArrow", "None"};
-            case BOTH_ARROW -> new String[]{"OpenArrow", "OpenArrow"};
+            case END_ARROW -> new String[]{"None", "ClosedArrow"};
+            case START_ARROW -> new String[]{"ClosedArrow", "None"};
+            case BOTH_ARROW -> new String[]{"ClosedArrow", "ClosedArrow"};
         };
     }
 

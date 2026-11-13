@@ -166,7 +166,20 @@ public final class ShapeNode extends AnnotationNode {
                 line.getStart().getX(), line.getStart().getY(), page);
         Point2D e = PageCoordinateMapper.toDisplay(
                 line.getEnd().getX(), line.getEnd().getY(), page);
-        Line node = new Line(s.getX(), s.getY(), e.getX(), e.getY());
+        ArrowStyle style = line.getArrowStyle();
+        double size = Math.max(8, line.getStrokeWidth() * 3);
+        // 矢じり（▲）の底辺中央まで線端を短縮する（矢先から線がはみ出すのを防ぐ）。
+        // ハンドルは true の端点に置くため、短縮は描画線のみに適用する。
+        Point2D lineStart = s;
+        Point2D lineEnd = e;
+        if (style == ArrowStyle.START_ARROW || style == ArrowStyle.BOTH_ARROW) {
+            lineStart = trimToArrowBase(e, s, size);
+        }
+        if (style == ArrowStyle.END_ARROW || style == ArrowStyle.BOTH_ARROW) {
+            lineEnd = trimToArrowBase(s, e, size);
+        }
+        Line node = new Line(lineStart.getX(), lineStart.getY(),
+                lineEnd.getX(), lineEnd.getY());
         node.setStroke(line.getColor());
         node.setStrokeWidth(Math.max(0.4, line.getStrokeWidth()));
         content.getChildren().add(node);
@@ -184,8 +197,6 @@ public final class ShapeNode extends AnnotationNode {
             content.getChildren().add(endHandle);
         }
 
-        ArrowStyle style = line.getArrowStyle();
-        double size = Math.max(8, line.getStrokeWidth() * 3);
         if (style == ArrowStyle.START_ARROW || style == ArrowStyle.BOTH_ARROW) {
             content.getChildren().add(arrowHead(e, s, size, line));
         }
@@ -194,13 +205,29 @@ public final class ShapeNode extends AnnotationNode {
         }
     }
 
-    private Line arrowHead(Point2D from, Point2D tip, double size, LineAnnotation line) {
+    /** tip を矢じりの先端として、線端を矢じりの底辺中央（tip から size 手前）へ短縮する。 */
+    private static Point2D trimToArrowBase(Point2D from, Point2D tip, double size) {
+        Point2D back = from.subtract(tip);
+        double length = back.magnitude();
+        if (length <= 0) {
+            return tip;
+        }
+        // 線長が矢じりより短い場合は半分まで（長さ0・反転を防ぐ）
+        double trim = Math.min(size, length / 2);
+        return tip.add(back.multiply(trim / length));
+    }
+
+    /** 矢先（▲=塗り潰し三角形）。tip が先端、from が線のもう一方の端。 */
+    private javafx.scene.Node arrowHead(Point2D from, Point2D tip, double size,
+            LineAnnotation line) {
         Point2D dir = from.subtract(tip).normalize().multiply(size);
         Point2D left = tip.add(rotate(dir, Math.toRadians(28)));
         Point2D right = tip.add(rotate(dir, Math.toRadians(-28)));
-        Line head = new Line(left.getX(), left.getY(), right.getX(), right.getY());
-        head.setStroke(line.getColor());
-        head.setStrokeWidth(Math.max(0.4, line.getStrokeWidth()));
+        javafx.scene.shape.Polygon head = new javafx.scene.shape.Polygon(
+                tip.getX(), tip.getY(),
+                left.getX(), left.getY(),
+                right.getX(), right.getY());
+        head.setFill(line.getColor());
         return head;
     }
 

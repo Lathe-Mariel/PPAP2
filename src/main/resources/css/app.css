@@ -249,12 +249,34 @@
     -fx-font-smoothing-type: gray;
 }
 
-.memo-editor {
+/* 改修: PDF表示領域下部のフローティングパネル（ズーム・ページ設定）
+   高さ30px固定（MainView で設定）、幅は表示エリアの80%にバインドされる */
+.floating-panel {
     -fx-background-color: rgba(255, 255, 255, 0.96);
-    -fx-text-fill: #222222;
+    -fx-background-radius: 6;
     -fx-border-color: #4a90d9;
-    -fx-border-width: 1.5;
-    -fx-border-radius: 2;
+    -fx-border-width: 1;
+    -fx-border-radius: 6;
+    -fx-padding: 1 12 1 12;
+    -fx-effect: dropshadow(three-pass-box, rgba(0, 0, 0, 0.35), 8, 0.1, 0, 2);
+}
+
+/* 改修: インラインエディタは窓枠を表示せず透過。入力範囲は鎖線枠で示す */
+.memo-editor {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-border-width: 0;
+    -fx-border-color: transparent;
+    -fx-focus-color: transparent;
+    -fx-faint-focus-color: transparent;
+}
+
+/* 編集中の入力用バウンディングボックスを囲う鎖線 */
+.memo-edit-frame {
+    -fx-fill: transparent;
+    -fx-stroke: #4a90d9;
+    -fx-stroke-width: 1;
+    -fx-stroke-dash-array: 5 4;
 }
 
 .create-preview {

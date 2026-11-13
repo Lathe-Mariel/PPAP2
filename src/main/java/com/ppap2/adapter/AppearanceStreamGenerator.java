@@ -258,8 +258,20 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
             cs.setLineWidth(Math.max(0.3f, model.getStrokeWidth()));
             Point2D start = local(model.getStart(), bounds);
             Point2D end = local(model.getEnd(), bounds);
-            cs.moveTo((float) start.getX(), (float) start.getY());
-            cs.lineTo((float) end.getX(), (float) end.getY());
+            // 矢じり（▲）の底辺中央まで線端を短縮する（矢先から線がはみ出すのを防ぐ）。
+            // 矢じり自体は true の端点から描くため、短縮は本体線のみに適用する。
+            double arrowSize = Math.max(8, model.getStrokeWidth() * 3);
+            ArrowStyle style = model.getArrowStyle();
+            Point2D lineStart = start;
+            Point2D lineEnd = end;
+            if (style == ArrowStyle.START_ARROW || style == ArrowStyle.BOTH_ARROW) {
+                lineStart = trimToArrowBase(end, start, arrowSize);
+            }
+            if (style == ArrowStyle.END_ARROW || style == ArrowStyle.BOTH_ARROW) {
+                lineEnd = trimToArrowBase(start, end, arrowSize);
+            }
+            cs.moveTo((float) lineStart.getX(), (float) lineStart.getY());
+            cs.lineTo((float) lineEnd.getX(), (float) lineEnd.getY());
             cs.stroke();
             drawArrowHeads(cs, model, start, end);
         }
@@ -269,30 +281,46 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
             Point2D end) throws IOException {
         double size = Math.max(8, model.getStrokeWidth() * 3);
         ArrowStyle style = model.getArrowStyle();
+        Color color = model.getColor();
         if (style == ArrowStyle.START_ARROW || style == ArrowStyle.BOTH_ARROW) {
-            drawArrowHead(cs, end, start, size);
+            drawArrowHead(cs, color, end, start, size);
         }
         if (style == ArrowStyle.END_ARROW || style == ArrowStyle.BOTH_ARROW) {
-            drawArrowHead(cs, start, end, size);
+            drawArrowHead(cs, color, start, end, size);
         }
     }
 
-    /** tip が先端、from が線のもう一方の端。開いた矢印（V字）を描く。 */
-    private void drawArrowHead(PDPageContentStream cs, Point2D from, Point2D tip, double size)
-            throws IOException {
+    /** tip が先端、from が線のもう一方の端。▲（塗り潰し三角形）を描く。 */
+    private void drawArrowHead(PDPageContentStream cs, Color color, Point2D from, Point2D tip,
+            double size) throws IOException {
         Point2D dir = from.subtract(tip).normalize().multiply(size);
         Point2D left = tip.add(rotate(dir, Math.toRadians(28)));
         Point2D right = tip.add(rotate(dir, Math.toRadians(-28)));
+        cs.setNonStrokingColor((float) color.getRed(), (float) color.getGreen(),
+                (float) color.getBlue());
         cs.moveTo((float) left.getX(), (float) left.getY());
         cs.lineTo((float) tip.getX(), (float) tip.getY());
         cs.lineTo((float) right.getX(), (float) right.getY());
-        cs.stroke();
+        cs.closePath();
+        cs.fill();
     }
 
     private static Point2D rotate(Point2D v, double rad) {
         double cos = Math.cos(rad);
         double sin = Math.sin(rad);
         return new Point2D(v.getX() * cos - v.getY() * sin, v.getX() * sin + v.getY() * cos);
+    }
+
+    /** tip を矢じりの先端として、線端を矢じりの底辺中央（tip から size 手前）へ短縮する。 */
+    private static Point2D trimToArrowBase(Point2D from, Point2D tip, double size) {
+        Point2D back = from.subtract(tip);
+        double length = back.magnitude();
+        if (length <= 0) {
+            return tip;
+        }
+        // 線長が矢じりより短い場合は半分まで（長さ0・反転を防ぐ）
+        double trim = Math.min(size, length / 2);
+        return tip.add(back.multiply(trim / length));
     }
 
     // ---------------------------------------------------------- Square/Circle

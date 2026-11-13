@@ -70,6 +70,9 @@ public final class ToolPanelView {
                 styleWithIcon(button, "テキスト選択", "/image/selecttext_icon.png");
             } else if (tool == ToolType.TEXT_MEMO) {
                 styleWithIcon(button, "テキスト", "/image/text_icon.png");
+            } else if (tool == ToolType.IMAGE) {
+                // 改修: 画像ボタンもテキストの代わりにアイコン画像を表示する
+                styleWithIcon(button, "画像", "/image/picture_icon.png");
             }
             button.getStyleClass().add("tool-button");
             button.setToggleGroup(toolGroup);

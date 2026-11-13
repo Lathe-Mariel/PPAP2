@@ -23,6 +23,7 @@ import com.ppap2.command.UndoManager;
 import com.ppap2.command.UndoableCommand;
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.CommentStatus;
+import com.ppap2.model.ArrowStyle;
 import com.ppap2.model.HighlightAnnotation;
 import com.ppap2.model.ImageAnnotation;
 import com.ppap2.model.InkAnnotation;
@@ -351,6 +352,17 @@ public final class AnnotationViewModel {
         execute(new PropertyChangeCommand("回転",
                 () -> line.rotate(15),
                 () -> line.rotate(-15)));
+    }
+
+    /** 線注釈の矢印スタイル変更（矢印・両矢印など）。 */
+    public void changeArrowStyle(LineAnnotation line, ArrowStyle newStyle) {
+        ArrowStyle old = line.getArrowStyle();
+        if (old == newStyle) {
+            return;
+        }
+        execute(new PropertyChangeCommand("矢印スタイル変更",
+                () -> line.setArrowStyle(newStyle),
+                () -> line.setArrowStyle(old)));
     }
 
     /** 手書きの不透明度変更（仕様11）。 */

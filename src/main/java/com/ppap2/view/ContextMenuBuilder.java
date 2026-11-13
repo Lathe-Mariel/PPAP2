@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import com.ppap2.model.CommentAnnotation;
+import com.ppap2.model.ArrowStyle;
 import com.ppap2.model.CorrectionType;
 import com.ppap2.model.HighlightAnnotation;
 import com.ppap2.model.InkAnnotation;
@@ -112,7 +113,13 @@ final class ContextMenuBuilder {
         if (withRotate && shape instanceof LineAnnotation line) {
             MenuItem rotate = new MenuItem("15°回転");
             rotate.setOnAction(e -> vm.rotateLine(line));
-            menu.getItems().addAll(colorMenu, widthMenu, rotate, deleteItem(shape, vm));
+            // 改修: 片矢印化（終点に矢じり ▲ を付ける）・両矢印化
+            MenuItem addArrow = new MenuItem("片矢印");
+            addArrow.setOnAction(e -> vm.changeArrowStyle(line, ArrowStyle.END_ARROW));
+            MenuItem bothArrow = new MenuItem("両矢印");
+            bothArrow.setOnAction(e -> vm.changeArrowStyle(line, ArrowStyle.BOTH_ARROW));
+            menu.getItems().addAll(colorMenu, widthMenu, rotate, addArrow, bothArrow,
+                    deleteItem(shape, vm));
         } else {
             menu.getItems().addAll(colorMenu, widthMenu, deleteItem(shape, vm));
         }

@@ -38,11 +38,14 @@ import javafx.scene.input.KeyEvent;
 import javafx.scene.input.KeyCombination;
 import javafx.scene.input.TransferMode;
 import javafx.scene.Node;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
@@ -78,6 +81,11 @@ public class MainView {
     private final ComboBox<Double> zoomCombo;
     private final TextField pageField;
     private final Label pageCountLabel;
+    /** ページ戻り・進みボタン（改修: フローティングパネル内に配置）。 */
+    private final Button prevButton;
+    private final Button nextButton;
+    /** PDF表示領域下部のフローティングパネル（ズーム・ページ設定・改修）。 */
+    private final FloatingPanelView floatingPanel;
     private final ThumbnailViewModel thumbnailVm = new ThumbnailViewModel();
 
     public MainView(Stage stage) {
@@ -99,10 +107,39 @@ public class MainView {
 
         splitControlBar = buildSplitControlBar();
 
+        // 改修: ページ移動・ズーム設定コントロールは下部のフローティングパネルへ移動
+        prevButton = new Button("‹");
+        prevButton.getStyleClass().add("page-nav");
+        prevButton.setOnAction(e -> vm.getViewer().previousPage());
+        nextButton = new Button("›");
+        nextButton.getStyleClass().add("page-nav");
+        nextButton.setOnAction(e -> vm.getViewer().nextPage());
+
+        zoomCombo = buildZoomCombo();
+        pageField = new TextField("1");
+        pageCountLabel = new Label("/ 0");
+        stylePageControls();
+        floatingPanel = new FloatingPanelView(
+                prevButton, pageField, pageCountLabel, nextButton,
+                buildFloatingSeparator(), zoomCombo);
+        installFloatingTriggers();
+
+        // PDF表示領域（分割ビューア）の上にフローティングパネルを重ねる
+        // 改修: パネルは表示エリアの最下部・幅は表示エリアの80%・高さは30px程度
+        StackPane viewerStack = new StackPane(splitPane, floatingPanel.getNode());
+        StackPane.setAlignment(floatingPanel.getNode(), Pos.BOTTOM_CENTER);
+        javafx.scene.layout.Region panelRegion =
+                (javafx.scene.layout.Region) floatingPanel.getNode();
+        panelRegion.prefWidthProperty().bind(
+                viewerStack.widthProperty().multiply(0.8));
+        panelRegion.setPrefHeight(30);
+        panelRegion.setMinHeight(30);
+        panelRegion.setMaxHeight(30);
+
         VBox centerBox = new VBox();
         centerBox.getStyleClass().add("viewer-center");
-        centerBox.getChildren().addAll(splitControlBar, splitPane);
-        VBox.setVgrow(splitPane, Priority.ALWAYS);
+        centerBox.getChildren().addAll(splitControlBar, viewerStack);
+        VBox.setVgrow(viewerStack, Priority.ALWAYS);
 
         toolPanel = new ToolPanelView(vm.getToolPanel(), vm.getUndoRedo());
         // 「×」閉じボタン → メニュー項目を非選択に（updateRightPanel 経由で非表示）
@@ -124,11 +161,8 @@ public class MainView {
 
         thumbnailPanel = new ThumbnailPanelView(vm, thumbnailVm);
         recentMenu = new Menu("最近開いたファイル");
-        zoomCombo = buildZoomCombo();
-        pageField = new TextField("1");
-        pageCountLabel = new Label("/ 0");
 
-        root.setTop(new VBox(buildMenuBar(), buildToolbar()));
+        root.setTop(new VBox(buildMenuBar()));
         root.setCenter(centerHolder);
         root.setBottom(statusBar.getNode());
         // デフォルトでサムネイル表示はOFF（managed も落として領域をビューアへ譲る）
@@ -596,22 +630,9 @@ public class MainView {
         return combo;
     }
 
-    private HBox buildToolbar() {
-        HBox toolbar = new HBox(6);
-        toolbar.getStyleClass().add("toolbar");
-
-        // 「開く」ボタンは表示しない（改修: ファイルを開く操作はメニューから行う）
-        Button saveButton = new Button("保存");
-        saveButton.disableProperty().bind(vm.currentFileProperty().isNull());
-        saveButton.setOnAction(e -> vm.save());
-
-        Button prevButton = new Button("‹");
-        prevButton.getStyleClass().add("page-nav");
-        prevButton.setOnAction(e -> vm.getViewer().previousPage());
-        Button nextButton = new Button("›");
-        nextButton.getStyleClass().add("page-nav");
-        nextButton.setOnAction(e -> vm.getViewer().nextPage());
-
+    /** ページ移動・ページ数表示コントロールのスタイルと入力規則（改修: フローティング
+     * パネルへ移動したため、生成箇所から分離）。 */
+    private void stylePageControls() {
         pageField.getStyleClass().add("page-field");
         pageField.setPrefWidth(48);
         TextFormatter<String> formatter = new TextFormatter<>((UnaryOperator<TextFormatter.Change>) change ->
@@ -629,19 +650,10 @@ public class MainView {
         });
 
         pageCountLabel.getStyleClass().add("page-count");
-
-        Button splitButton = new Button("分割");
-        splitButton.getStyleClass().add("split-toggle");
-        splitButton.setOnAction(e ->
-                vm.getViewer().splitModeProperty().set(!vm.getViewer().isSplitMode()));
-
-        toolbar.getChildren().addAll(saveButton,
-                toolbarSeparator(), prevButton, pageField, pageCountLabel, nextButton,
-                toolbarSeparator(), zoomCombo, toolbarSeparator(), splitButton);
-        return toolbar;
     }
 
-    private Region toolbarSeparator() {
+    /** フローティングパネル内のセパレーター。 */
+    private Region buildFloatingSeparator() {
         Region separator = new Region();
         separator.getStyleClass().add("toolbar-separator");
         separator.setPrefWidth(2);
@@ -649,12 +661,27 @@ public class MainView {
         return separator;
     }
 
+    /**
+     * フローティングパネルの表示トリガー（改修）。
+     * 画面スクロール（縦横）とズーム変更で表示し、4秒後に自動で隠れる。
+     */
+    private void installFloatingTriggers() {
+        // パネル外クリックで非表示にする検出はシーン確定後に付け外す
+        root.sceneProperty().addListener((o, ov, scene) -> floatingPanel.attach(scene));
+        // スクロール: 各ビューアのスクロール位置（縦・横）の変化で表示
+        for (PdfViewerView view : new PdfViewerView[]{viewerA, viewerB}) {
+            javafx.scene.control.ScrollPane sp = view.getScrollPane();
+            sp.vvalueProperty().addListener((o, ov, nv) -> floatingPanel.showTransient());
+            sp.hvalueProperty().addListener((o, ov, nv) -> floatingPanel.showTransient());
+        }
+    }
+
     // ------------------------------------------------------------- bindings
 
     /**
      * 表示中の右サイドパネル（検索/コメント一覧/校正一覧）だけを SplitPane へ配置する。
-     * 非表示パネルは SplitPane の項目から外れるため、残りのパネルが
-     * 解放された領域を上下に広げて使う。全パネル非表示時は右領域自体を畳む。
+     * 非表示パネルは SplitPane の項目から外れるため、残りのパネルが上下に広がって解放
+     * された領域を使う。全パネル非表示時は右領域自体を畳む。
      */
     private void updateRightPanel() {
         rightPanel.getItems().clear();
@@ -710,11 +737,15 @@ public class MainView {
                 syncZoomEditor(nv.doubleValue());
             }
             updateStatusBarPage();
+            // 改修: ズーム変更でフローティングパネルを表示
+            floatingPanel.showTransient();
         });
         viewer.getViewB().zoomProperty().addListener((o, ov, nv) -> {
             if (viewer.getActiveState() == viewer.getViewB()) {
                 syncZoomEditor(nv.doubleValue());
             }
+            // 改修: ズーム変更でフローティングパネルを表示
+            floatingPanel.showTransient();
         });
         viewer.activeStateProperty().addListener((o, ov, nv) ->
                 syncZoomEditor(nv == null ? 1.0 : nv.getZoom()));

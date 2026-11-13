@@ -13,7 +13,9 @@
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <maven.compiler.release>21</maven.compiler.release>
-    <javafx.version>21.0.13</javafx.version>
+    <!-- JavaFX 22: JDK-8189282（Hi-DPI で IME 変換窓の位置が左上へずれる）の
+         修正を含む。JDK 21 上で動作する。 -->
+    <javafx.version>22.0.2</javafx.version>
     <pdfbox.version>3.0.7</pdfbox.version>
     <junit.version>5.14.4</junit.version>
   </properties>
