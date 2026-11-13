@@ -291,9 +291,10 @@ public class MainView {
                 mergeItem, splitPdfItem);
 
         Menu viewMenu = new Menu("表示");
-        for (MenuItem zoomItem : buildZoomMenuItems()) {
-            viewMenu.getItems().add(zoomItem);
-        }
+        // 改修: ズームの項目は全て「ズーム」サブメニューにまとめる
+        Menu zoomMenu = new Menu("ズーム");
+        zoomMenu.getItems().addAll(buildZoomMenuItems());
+        viewMenu.getItems().add(zoomMenu);
         viewMenu.getItems().add(new SeparatorMenuItem());
 
         ToggleGroup layoutGroup = new ToggleGroup();

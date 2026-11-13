@@ -39,6 +39,12 @@ public final class TextMemoNode extends AnnotationNode {
     private static final double MIN_EDIT_SIZE = 20;
 
     private final Text text = new Text();
+    /** 塗りつぶし色の背景矩形（カラーなしのときは非表示・改修）。 */
+    private final Rectangle fillRect = new Rectangle();
+    /** 境界線の矩形（カラーなしのときは非表示・改修）。 */
+    private final Rectangle borderRect = new Rectangle();
+    /** 境界線の幅（表示空間pt）。 */
+    private static final double BORDER_WIDTH = 1;
     private TextArea editor;
     /** 編集中の鎖線枠（入力用バウンディングボックス）。 */
     private Rectangle editFrame;
@@ -60,7 +66,14 @@ public final class TextMemoNode extends AnnotationNode {
     public TextMemoNode(TextMemoAnnotation model, PdfPage page) {
         super(model, page);
         text.getStyleClass().add("memo-text");
-        content.getChildren().add(text);
+        // 改修: 塗りつぶし色・境界線色を本文の下に描く
+        fillRect.getStyleClass().add("memo-fill");
+        fillRect.setMouseTransparent(true);
+        borderRect.getStyleClass().add("memo-border");
+        borderRect.setFill(null);
+        borderRect.setStrokeWidth(BORDER_WIDTH);
+        borderRect.setMouseTransparent(true);
+        content.getChildren().addAll(fillRect, borderRect, text);
         // 改修: 選択中に4隅へリサイズハンドルを表示し、ドラッグで表示領域を拡縮
         for (ResizeHandle position : ResizeHandle.values()) {
             createResizeHandle(position);
@@ -96,6 +109,19 @@ public final class TextMemoNode extends AnnotationNode {
         TextMemoAnnotation memo = getModel();
         Rectangle2D d = displayBounds();
         boolean sideways = memo.getRotation() == 90 || memo.getRotation() == 270;
+
+        // 改修: 塗りつぶし色・境界線色・不透明度
+        fillRect.setX(d.getMinX());
+        fillRect.setY(d.getMinY());
+        fillRect.setWidth(d.getWidth());
+        fillRect.setHeight(d.getHeight());
+        fillRect.setFill(memo.getFillColor());
+        borderRect.setX(d.getMinX() + BORDER_WIDTH / 2);
+        borderRect.setY(d.getMinY() + BORDER_WIDTH / 2);
+        borderRect.setWidth(Math.max(0, d.getWidth() - BORDER_WIDTH));
+        borderRect.setHeight(Math.max(0, d.getHeight() - BORDER_WIDTH));
+        borderRect.setStroke(memo.getBorderColor());
+        content.setOpacity(memo.getOpacity());
 
         text.setText(memo.getText().isEmpty() ? "" : memo.getText());
         text.setFont(Font.font(displayFontFamily(memo.getFontFamily()), memo.getFontSize()));

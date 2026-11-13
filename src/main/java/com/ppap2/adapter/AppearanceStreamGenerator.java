@@ -74,6 +74,22 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
         }
     }
 
+    /**
+     * 改修: 今回の保存で appearance を再生成するテキストメモ（新規・編集済み）の本文を
+     * フォントサブセットの対象文字として登録する。フォント生成より前に全メモの文字を
+     * 集めないと、後に生成するメモの文字がサブセットから漏れる。
+     */
+    public void collectMemoText(com.ppap2.model.PdfDocument doc) {
+        for (com.ppap2.model.PdfPage page : doc.getPages()) {
+            for (PdfAnnotationObject model : page.getAnnotations()) {
+                if (model instanceof TextMemoAnnotation memo
+                        && (model.getOriginal().isEmpty() || model.isDirty())) {
+                    fontResolver.addText(memo.getText());
+                }
+            }
+        }
+    }
+
     // ------------------------------------------------------------ Text icon
 
     private void generateCommentIcon(CommentAnnotation model, PDAnnotation annotation)
@@ -116,9 +132,12 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
         double w = model.getBounds().getWidth();
         double h = model.getBounds().getHeight();
         PDAppearanceStream form = createForm(annotation, (float) w, (float) h);
-        PDFont font = fontResolver.resolve(model.getFontFamily());
+        // 改修: 本文が空のメモはフォントを埋め込まない（空のサブセットは cmap を持てず、
+        // Acrobat の埋め込みフォント警告の原因になる）
+        boolean hasText = !model.getText().isBlank();
+        PDFont font = hasText ? fontResolver.resolve(model.getFontFamily()) : null;
         PDResources resources = form.getResources();
-        COSName fontName = resources.add(font);
+        COSName fontName = font == null ? null : resources.add(font);
 
         float fontSize = model.getFontSize();
         float ascent = fontSize * 0.88f;
@@ -127,10 +146,29 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
         String[] lines = model.getText().split("\n", -1);
 
         try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
+            // 改修: 不透明度（ExtGState）
+            applyOpacity(form, cs, model.getOpacity());
+            // 改修: 塗りつぶし色（カラーなしのときは描かない）
+            Color fill = model.getFillColor();
+            if (fill != null) {
+                cs.setNonStrokingColor((float) fill.getRed(), (float) fill.getGreen(),
+                        (float) fill.getBlue());
+                cs.addRect(0, 0, (float) w, (float) h);
+                cs.fill();
+            }
+            // 改修: 境界線色（カラーなしのときは描かない。線は BBox 内側に描く）
+            Color border = model.getBorderColor();
+            if (border != null && w > 1 && h > 1) {
+                cs.setStrokingColor((float) border.getRed(), (float) border.getGreen(),
+                        (float) border.getBlue());
+                cs.setLineWidth(1);
+                cs.addRect(0.5f, 0.5f, (float) w - 1, (float) h - 1);
+                cs.stroke();
+            }
             cs.setNonStrokingColor((float) color.getRed(), (float) color.getGreen(),
                     (float) color.getBlue());
             for (int i = 0; i < lines.length; i++) {
-                if (lines[i].isEmpty()) {
+                if (font == null || lines[i].isEmpty()) {
                     continue;
                 }
                 Matrix tm = textMatrix(model.getRotation(), i, ascent, lineH, (float) w, (float) h);
@@ -180,7 +218,10 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
         COSName gsName = resources.add(gs);
 
         try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
-            cs.appendRawCommands("/" + gsName.getName() + " gs");
+            // 改修: gs 演算子の直後に続くオペランドが "gs" に連結されて
+            // 未知の演算子（gs1 等）にならないよう、末尾に改行を置く。
+            // 連結すると Acrobat は appearance 全体を無効化して注釈が非表示になる。
+            cs.appendRawCommands("/" + gsName.getName() + " gs\n");
             cs.setNonStrokingColor((float) color.getRed(), (float) color.getGreen(),
                     (float) color.getBlue());
             for (Rectangle2D q : model.getQuads()) {
@@ -206,7 +247,9 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
         COSName gsName = form.getResources().add(gs);
 
         try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
-            cs.appendRawCommands("/" + gsName.getName() + " gs");
+            // 改修: gs 演算子の直後に続くオペランドが "gs" に連結されて
+            // 未知の演算子（gs0.5 等）にならないよう、末尾に改行を置く。
+            cs.appendRawCommands("/" + gsName.getName() + " gs\n");
             cs.setStrokingColor((float) color.getRed(), (float) color.getGreen(),
                     (float) color.getBlue());
             cs.setLineWidth(Math.max(0.3f, model.getStrokeWidth()));
@@ -380,10 +423,13 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
         COSName name = form.getResources().add(xobject);
         try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
             if (rotation != 0) {
-                // 画面上の時計回り = appearance空間（Y上向き）の反時計回り（-rotation）
-                Matrix m = Matrix.getTranslateInstance(bw / 2, bh / 2)
+                // 画面上の時計回り = appearance空間（Y上向き）の反時計回り（-rotation）。
+                // 改修: PDFBox の A.multiply(B) は「Aを先に適用してからB」の意味のため、
+                // 中心へ移動 → 回転 → 中心へ戻す の順に並べる。従来は逆順に合成して
+                // 画像が BBox 外の負座標へ写り、Acrobat で全く表示されなかった。
+                Matrix m = Matrix.getTranslateInstance(-bw / 2, -bh / 2)
                         .multiply(Matrix.getRotateInstance(-Math.toRadians(rotation), 0, 0))
-                        .multiply(Matrix.getTranslateInstance(-bw / 2, -bh / 2));
+                        .multiply(Matrix.getTranslateInstance(bw / 2, bh / 2));
                 cs.transform(m);
             }
             cs.drawImage(xobject, (bw - iw) / 2, (bh - ih) / 2, iw, ih);
@@ -429,7 +475,8 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
         gs.setStrokingAlphaConstant((float) opacity);
         gs.setNonStrokingAlphaConstant((float) opacity);
         COSName gsName = form.getResources().add(gs);
-        cs.appendRawCommands("/" + gsName.getName() + " gs");
+        // 改修: 末尾に改行を置き、後続オペランドの "gs" への連結を防ぐ
+        cs.appendRawCommands("/" + gsName.getName() + " gs\n");
     }
 
     private Point2D local(Point2D p, Rectangle2D bounds) {

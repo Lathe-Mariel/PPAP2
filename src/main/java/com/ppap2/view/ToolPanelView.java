@@ -57,7 +57,7 @@ public final class ToolPanelView {
             if (tool == ToolType.SELECT) {
                 styleWithIcon(button, "選択", "/image/select_icon.png");
             } else if (tool == ToolType.LASSO) {
-                styleWithIcon(button, "投げ縄", "/image/rope_icon.png");
+                styleWithIcon(button, "投げ縄選択", "/image/rope_icon.png");
             } else if (tool == ToolType.LINE) {
                 styleWithIcon(button, "直線", "/image/line_icon.png");
             } else if (tool == ToolType.SQUARE) {

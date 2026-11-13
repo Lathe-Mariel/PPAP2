@@ -300,6 +300,39 @@ public final class AnnotationViewModel {
                 () -> memo.setFontSize(old)));
     }
 
+    /** テキストメモの不透明度変更（改修）。 */
+    public void changeMemoOpacity(TextMemoAnnotation memo, double newOpacity) {
+        double old = memo.getOpacity();
+        if (old == newOpacity) {
+            return;
+        }
+        execute(new PropertyChangeCommand("不透明度変更",
+                () -> memo.setOpacity(newOpacity),
+                () -> memo.setOpacity(old)));
+    }
+
+    /** テキストメモの塗りつぶし色変更（null = カラーなし・改修）。 */
+    public void changeMemoFillColor(TextMemoAnnotation memo, Color newColor) {
+        Color old = memo.getFillColor();
+        if (Objects.equals(old, newColor)) {
+            return;
+        }
+        execute(new PropertyChangeCommand("塗りつぶし色変更",
+                () -> memo.setFillColor(newColor),
+                () -> memo.setFillColor(old)));
+    }
+
+    /** テキストメモの境界線色変更（null = カラーなし・改修）。 */
+    public void changeMemoBorderColor(TextMemoAnnotation memo, Color newColor) {
+        Color old = memo.getBorderColor();
+        if (Objects.equals(old, newColor)) {
+            return;
+        }
+        execute(new PropertyChangeCommand("境界線色変更",
+                () -> memo.setBorderColor(newColor),
+                () -> memo.setBorderColor(old)));
+    }
+
     public void changeHighlightColor(HighlightAnnotation highlight, Color newColor) {
         Color old = highlight.getColor();
         if (old.equals(newColor)) {

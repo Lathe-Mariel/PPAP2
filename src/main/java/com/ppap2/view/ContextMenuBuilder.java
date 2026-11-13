@@ -84,10 +84,22 @@ final class ContextMenuBuilder {
         }
         Menu colorMenu = colorMenu("色",
                 color -> vm.changeColor(memo, color));
+        // 改修: 塗りつぶし色・境界線色（カラーなし含む）と不透明度
+        Menu fillMenu = colorMenuWithNone("塗りつぶし色",
+                color -> vm.changeMemoFillColor(memo, color));
+        Menu borderMenu = colorMenuWithNone("境界線色",
+                color -> vm.changeMemoBorderColor(memo, color));
+        Menu opacityMenu = new Menu("不透明度");
+        for (double opacity : new double[]{1.0, 0.8, 0.5, 0.3}) {
+            MenuItem item = new MenuItem((int) (opacity * 100) + "%");
+            item.setOnAction(e -> vm.changeMemoOpacity(memo, opacity));
+            opacityMenu.getItems().add(item);
+        }
         MenuItem rotate = new MenuItem("90°回転");
         rotate.setOnAction(e -> vm.rotateMemo(memo));
         MenuItem delete = deleteItem(memo, vm);
-        menu.getItems().addAll(fontMenu, sizeMenu, colorMenu, rotate, delete);
+        menu.getItems().addAll(fontMenu, sizeMenu, colorMenu, fillMenu, borderMenu,
+                opacityMenu, rotate, delete);
     }
 
     private static void buildHighlight(ContextMenu menu, HighlightAnnotation highlight,
@@ -151,6 +163,27 @@ final class ContextMenuBuilder {
 
     private static Menu colorMenu(String label, java.util.function.Consumer<Color> action) {
         Menu menu = new Menu(label);
+        String[] names = {"赤", "青", "緑", "黒"};
+        for (int i = 0; i < names.length; i++) {
+            Color color = INK_COLORS[i];
+            MenuItem item = new MenuItem(names[i]);
+            item.setOnAction(e -> action.accept(color));
+            menu.getItems().add(item);
+        }
+        return menu;
+    }
+
+    /** 「カラーなし」を持つ色メニュー（塗りつぶし色・境界線色用・改修）。
+     *  null を渡すとカラーなし（塗りつぶし/境界線を描かない）。 */
+    private static Menu colorMenuWithNone(String label,
+            java.util.function.Consumer<Color> action) {
+        Menu menu = new Menu(label);
+        MenuItem none = new MenuItem("カラーなし");
+        none.setOnAction(e -> action.accept(null));
+        menu.getItems().add(none);
+        MenuItem white = new MenuItem("白");
+        white.setOnAction(e -> action.accept(Color.WHITE));
+        menu.getItems().add(white);
         String[] names = {"赤", "青", "緑", "黒"};
         for (int i = 0; i < names.length; i++) {
             Color color = INK_COLORS[i];

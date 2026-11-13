@@ -169,8 +169,12 @@ public final class CorrectionRenderer {
         double w = text.length() * LABEL_FONT_SIZE + 4;
         double left = centered ? x - w / 2 : x;
         Rectangle2D display = new Rectangle2D(left, y, w, LABEL_FONT_SIZE + 4);
-        members.add(new TextMemoAnnotation(
+        TextMemoAnnotation label = new TextMemoAnnotation(
                 PageCoordinateMapper.rectToUser(display, page), text, CORRECTION_COLOR,
-                TextMemoAnnotation.FONT_GOTHIC, LABEL_FONT_SIZE));
+                TextMemoAnnotation.FONT_GOTHIC, LABEL_FONT_SIZE);
+        // 改修: 校正指示ラベルは境界線を描かない（既定の白枠がスキャン面上で
+        // 目立つため。ラベルの見た目は従来どおり文字のみ）
+        label.setBorderColor(null);
+        members.add(label);
     }
 }

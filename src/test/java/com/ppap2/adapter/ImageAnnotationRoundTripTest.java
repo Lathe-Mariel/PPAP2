@@ -9,9 +9,13 @@ import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
+import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationRubberStamp;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -119,6 +123,107 @@ class ImageAnnotationRoundTripTest {
     }
 
     /** /NM マーカーを持たない他ツール製 Stamp は未対応扱いで温存される（仕様9）。 */
+    /**
+     * 改修: 回転した画像の appearance は BBox 内に収まること。
+     * 従来は回転行列の合成順序が逆で、画像が BBox 外の負座標へ写り
+     * Acrobat で全く表示されなかった（cm の平行移動成分の符号が反転する）。
+     */
+    @Test
+    void rotatedImageAppearanceStaysInsideBBox() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("rot-ap.pdf"), 1);
+        Path saved = tempDir.resolve("rot-ap-saved.pdf");
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            new PdfAnnotationReader().read(doc);
+            ImageAnnotation image = new ImageAnnotation(
+                    fxImage(30, 12, BufferedImage.TYPE_INT_ARGB), "png",
+                    new Rectangle2D(100, 600, 60, 24));
+            image.setRotation(90);
+            image.swapBounds();
+            doc.getPage(0).getAnnotations().add(image);
+            save(doc, saved);
+        }
+
+        try (PDDocument pd = org.apache.pdfbox.Loader.loadPDF(saved.toFile())) {
+            for (PDAnnotation ann : pd.getPage(0).getAnnotations()) {
+                if (!(ann instanceof PDAnnotationRubberStamp)) {
+                    continue;
+                }
+                var apBase = ann.getCOSObject().getDictionaryObject(COSName.AP);
+                org.apache.pdfbox.cos.COSDictionary ap = null;
+                if (apBase instanceof org.apache.pdfbox.cos.COSDictionary d) {
+                    ap = d;
+                }
+                assertNotNull(ap, "appearance がある");
+                org.apache.pdfbox.cos.COSStream form =
+                        ap.getDictionaryObject(COSName.N) instanceof org.apache.pdfbox.cos.COSStream s
+                                ? s : null;
+                assertNotNull(form, "normal appearance フォームがある");
+
+                float bw = bboxWidth(form);
+                float bh = bboxHeight(form);
+                String content;
+                try (var in = form.createInputStream()) {
+                    content = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII);
+                }
+
+                // content: "<回転> cm q <配置> cm /Im1 Do Q"（cm は各行末の演算子）
+                List<float[]> cms = parseCmMatrices(content);
+                assertTrue(cms.size() >= 2, "回転と配置の2つの cm がある: " + content);
+                float[] rotate = cms.get(0);
+                float[] place = cms.get(1);
+
+                // 画像の4隅（単位正方形）を配置cm → 回転cm の順に変換し、
+                // BBox [0,bw]x[0,bh] 内に全て収まることを検証する
+                for (float[] corner : new float[][]{{0, 0}, {1, 0}, {0, 1}, {1, 1}}) {
+                    float[] p1 = apply(place, corner);
+                    float[] p2 = apply(rotate, p1);
+                    assertTrue(p2[0] >= -0.5 && p2[0] <= bw + 0.5,
+                            "回転後のxがBBox内: " + p2[0] + " / " + bw);
+                    assertTrue(p2[1] >= -0.5 && p2[1] <= bh + 0.5,
+                            "回転後のyがBBox内: " + p2[1] + " / " + bh);
+                }
+            }
+        }
+    }
+
+    /** PDF行列 [a b c d e f] を点 (x,y) へ適用する。 */
+    private static float[] apply(float[] m, float[] p) {
+        return new float[]{
+                m[0] * p[0] + m[2] * p[1] + m[4],
+                m[1] * p[0] + m[3] * p[1] + m[5]};
+    }
+
+    /** appearance 内容文字列から cm 演算子の行列 [a b c d e f] を順に取り出す。 */
+    private static List<float[]> parseCmMatrices(String content) {
+        List<float[]> result = new ArrayList<>();
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("([-\\d.]+) ([-\\d.]+) ([-\\d.]+) ([-\\d.]+) ([-\\d.]+) ([-\\d.]+) cm")
+                .matcher(content);
+        while (matcher.find()) {
+            float[] m = new float[6];
+            for (int i = 0; i < 6; i++) {
+                m[i] = Float.parseFloat(matcher.group(i + 1));
+            }
+            result.add(m);
+        }
+        return result;
+    }
+
+    private static float bboxWidth(org.apache.pdfbox.cos.COSStream form) {
+        org.apache.pdfbox.cos.COSArray bbox =
+                form.getDictionaryObject(COSName.BBOX) instanceof org.apache.pdfbox.cos.COSArray a
+                        ? a : null;
+        return ((org.apache.pdfbox.cos.COSNumber) bbox.getObject(2)).floatValue();
+    }
+
+    private static float bboxHeight(org.apache.pdfbox.cos.COSStream form) {
+        org.apache.pdfbox.cos.COSArray bbox =
+                form.getDictionaryObject(COSName.BBOX) instanceof org.apache.pdfbox.cos.COSArray a
+                        ? a : null;
+        return ((org.apache.pdfbox.cos.COSNumber) bbox.getObject(3)).floatValue();
+    }
+
     @Test
     void otherToolStampIsUnsupportedButPreserved() throws IOException {
         Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("src3.pdf"), 1);

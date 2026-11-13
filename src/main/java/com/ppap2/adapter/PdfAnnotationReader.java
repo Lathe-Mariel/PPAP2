@@ -133,12 +133,82 @@ public final class PdfAnnotationReader {
             family = TextMemoAnnotation.FONT_GOTHIC;
         }
         int rotation = a.getCOSObject().getInt(KEY_ROT, 0);
+        // 改修: テキストの色は /DA から読む。境界線の色 /C はテキスト色と別管理のため、
+        // /C はテキスト色として使わない。他ツール製（/DA に色が無い場合）は /C、
+        // 無ければ既定色。
+        // 改修: 境界線の色は /C、塗りつぶしの色は /IC、不透明度は /CA から読む
+        // （キーが無い場合は境界線・塗りつぶしなし・不透明度1）。
+        double opacity = a.getCOSObject().getFloat(COSName.CA, 1f);
         return new TextMemoAnnotation(a, toBounds(a.getRectangle()),
-                colorOf(a, TextMemoAnnotation.DEFAULT_COLOR),
+                textColorFromDa(a, colorOf(a, TextMemoAnnotation.DEFAULT_COLOR)),
                 orEmpty(a.getContents()),
                 family,
                 fontSizeFromDa(a),
-                rotation);
+                rotation,
+                opacity <= 0 ? 1.0 : Math.min(1, opacity),
+                colorFromDict(a, COSName.IC),
+                colorFromDict(a, COSName.C));
+    }
+
+    /** annotation 辞書の RGB 色配列（/C・/IC）をJavaFX Colorへ。無ければ null。 */
+    private static Color colorFromDict(PDAnnotation a, COSName key) {
+        COSBase base = a.getCOSObject().getDictionaryObject(key);
+        if (base instanceof org.apache.pdfbox.cos.COSArray arr
+                && arr.size() >= 3
+                && arr.getObject(0) instanceof org.apache.pdfbox.cos.COSNumber r
+                && arr.getObject(1) instanceof org.apache.pdfbox.cos.COSNumber g
+                && arr.getObject(2) instanceof org.apache.pdfbox.cos.COSNumber b) {
+            return Color.rgb(
+                    (int) Math.round(clamp01(r.floatValue()) * 255),
+                    (int) Math.round(clamp01(g.floatValue()) * 255),
+                    (int) Math.round(clamp01(b.floatValue()) * 255));
+        }
+        return null;
+    }
+
+    /**
+     * DA文字列からテキストの色を取り出す。
+     * "r g b rg"（RGB）・"g"（グレー）・"c m y k k"（CMYK）に対応する。
+     * 色演算子が無い・値が不正な場合は代替色を返す。
+     */
+    private static Color textColorFromDa(PDAnnotation a, Color fallback) {
+        String da = a.getCOSObject().getString(COSName.DA);
+        if (da == null) {
+            return fallback;
+        }
+        String[] tokens = da.split("[\\s\\[\\]()/]+");
+        try {
+            for (int i = 1; i < tokens.length; i++) {
+                switch (tokens[i]) {
+                    case "rg" -> {
+                        return Color.rgb(
+                                (int) Math.round(clamp01(Float.parseFloat(tokens[i - 3])) * 255),
+                                (int) Math.round(clamp01(Float.parseFloat(tokens[i - 2])) * 255),
+                                (int) Math.round(clamp01(Float.parseFloat(tokens[i - 1])) * 255));
+                    }
+                    case "g" -> {
+                        int gray = (int) Math.round(
+                                clamp01(Float.parseFloat(tokens[i - 1])) * 255);
+                        return Color.rgb(gray, gray, gray);
+                    }
+                    case "k" -> {
+                        float c = (float) clamp01(Float.parseFloat(tokens[i - 4]));
+                        float m = (float) clamp01(Float.parseFloat(tokens[i - 3]));
+                        float y = (float) clamp01(Float.parseFloat(tokens[i - 2]));
+                        float kk = (float) clamp01(Float.parseFloat(tokens[i - 1]));
+                        return Color.rgb(
+                                (int) Math.round(255 * (1 - Math.min(1, c + kk))),
+                                (int) Math.round(255 * (1 - Math.min(1, m + kk))),
+                                (int) Math.round(255 * (1 - Math.min(1, y + kk))));
+                    }
+                    default -> {
+                    }
+                }
+            }
+        } catch (RuntimeException ignore) {
+            // 値が数値でないDA（色を持たない）→ 代替色
+        }
+        return fallback;
     }
 
     /** DA文字列 "/F1 12 Tf 1 0 0 rg" からフォントサイズを取り出す。 */

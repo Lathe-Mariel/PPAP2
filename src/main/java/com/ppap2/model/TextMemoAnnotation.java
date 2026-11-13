@@ -14,20 +14,39 @@ public final class TextMemoAnnotation extends PdfAnnotationObject {
     public static final String FONT_MINCHO = "mincho";
     /** 新規作成時・色情報が無い場合の既定色（赤字）。 */
     public static final Color DEFAULT_COLOR = Color.rgb(220, 40, 40);
+    /** 境界線色の既定値（白。保存時に境界線の色として書かれる）。 */
+    public static final Color DEFAULT_BORDER_COLOR = Color.WHITE;
 
     private String text;
     private String fontFamily;
     private float fontSize;
     /** 回転角（度・時計回り、0/90/180/270）。 */
     private int rotation;
+    /** 境界線色（null = カラーなし）。既定は白。 */
+    private Color borderColor;
+    /** 塗りつぶし色（null = カラーなし）。既定は無し。 */
+    private Color fillColor;
+    /** 不透明度（0.05〜1.0）。 */
+    private double opacity;
 
     public TextMemoAnnotation(PDAnnotation original, Rectangle2D bounds, Color color,
             String text, String fontFamily, float fontSize, int rotation) {
+        this(original, bounds, color, text, fontFamily, fontSize, rotation,
+                1.0, null, DEFAULT_BORDER_COLOR);
+    }
+
+    /** 全属性を指定するコンストラクタ（読み込み用。改修: 境界線色・塗りつぶし色・不透明度）。 */
+    public TextMemoAnnotation(PDAnnotation original, Rectangle2D bounds, Color color,
+            String text, String fontFamily, float fontSize, int rotation,
+            double opacity, Color fillColor, Color borderColor) {
         super(original, bounds, color);
         this.text = text == null ? "" : text;
         this.fontFamily = fontFamily == null ? FONT_GOTHIC : fontFamily;
         this.fontSize = fontSize <= 0 ? 12 : fontSize;
         this.rotation = rotation;
+        this.opacity = opacity <= 0 ? 1.0 : Math.min(1, opacity);
+        this.fillColor = fillColor;
+        this.borderColor = borderColor;
     }
 
     public TextMemoAnnotation(Rectangle2D bounds, String text, Color color,
@@ -74,6 +93,36 @@ public final class TextMemoAnnotation extends PdfAnnotationObject {
     public void setRotation(int rotation) {
         int normalized = Math.floorMod(rotation, 360);
         this.rotation = normalized / 90 * 90;
+        markDirty();
+    }
+
+    /** 境界線色（null = カラーなし）。 */
+    public Color getBorderColor() {
+        return borderColor;
+    }
+
+    public void setBorderColor(Color borderColor) {
+        this.borderColor = borderColor;
+        markDirty();
+    }
+
+    /** 塗りつぶし色（null = カラーなし）。 */
+    public Color getFillColor() {
+        return fillColor;
+    }
+
+    public void setFillColor(Color fillColor) {
+        this.fillColor = fillColor;
+        markDirty();
+    }
+
+    /** 不透明度（0.05〜1.0）。 */
+    public double getOpacity() {
+        return opacity;
+    }
+
+    public void setOpacity(double opacity) {
+        this.opacity = Math.max(0.05, Math.min(1, opacity));
         markDirty();
     }
 

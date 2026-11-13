@@ -8,6 +8,7 @@ import java.util.Set;
 import org.apache.pdfbox.cos.COSArray;
 import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.cos.COSDictionary;
+import org.apache.pdfbox.cos.COSFloat;
 import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -64,6 +65,9 @@ public final class PdfAnnotationWriter {
     /** 保存前に呼び、全ページのモデル変更を PDDocument へ反映する。 */
     public void apply(PdfDocument doc) throws IOException {
         try {
+            // 改修: フォントサブセットの対象文字を先に集める
+            // （テキストメモの appearance に使う埋め込みフォントのため）
+            appearanceGenerator.collectMemoText(doc);
             for (PdfPage page : doc.getPages()) {
                 applyPage(page);
             }
@@ -174,7 +178,26 @@ public final class PdfAnnotationWriter {
         COSDictionary dict = target.getCOSObject();
         dict.setString(PdfAnnotationReader.KEY_FONT, memo.getFontFamily());
         dict.setInt(PdfAnnotationReader.KEY_ROT, memo.getRotation());
-        setRgbColor(target, memo.getColor());
+        // 改修: 境界線の色は /C、塗りつぶしの色は /IC、不透明度は /CA へ保存する。
+        // null（カラーなし）は何も書かない。既定（境界線=白・塗りつぶし=カラーなし）で
+        // 保存すると、Acrobatのプロパティで「境界線の色=白」「塗りつぶしの色=カラーなし」
+        // と表示される。テキストの色は /DA だけが持つ。
+        if (memo.getBorderColor() != null) {
+            setRgbColor(target, memo.getBorderColor());
+        } else {
+            dict.removeItem(COSName.C);
+        }
+        if (memo.getFillColor() != null) {
+            Color fill = memo.getFillColor();
+            COSArray ic = new COSArray();
+            ic.add(new COSFloat((float) fill.getRed()));
+            ic.add(new COSFloat((float) fill.getGreen()));
+            ic.add(new COSFloat((float) fill.getBlue()));
+            dict.setItem(COSName.IC, ic);
+        } else {
+            dict.removeItem(COSName.IC);
+        }
+        setOpacity(target, memo.getOpacity());
         Color color = memo.getColor();
         String da = "/F1 " + memo.getFontSize() + " Tf "
                 + (float) color.getRed() + " " + (float) color.getGreen() + " "

@@ -1154,13 +1154,20 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     /** リサイズハンドルを押した（改修）。Selectツールと図形ツール（直線・四角・円）
      * 選択時はリサイズを開始し、それ以外のツールでは通常のページ操作へ委譲する。
-     * 対象は画像・図形（直線・四角・円）・テキストメモ。 */
+     * 対象は画像・図形（直線・四角・円）・テキストメモ。
+     * 改修: 投げ縄ツール選択時も、テキストメモのハンドルドラッグで
+     * 表示領域（バウンディングボックス）を変更できるようにする。 */
     @Override
     public boolean resizeStarted(PdfAnnotationObject model, AnnotationNode node,
             ResizeHandle handle, MouseEvent e) {
         ToolType tool = tools.getSelectedTool();
+        // 改修: 投げ縄ツール選択時、テキストメモのハンドルだけは
+        // リサイズを開始する（他の操作・オブジェクトは投げ縄のまま）
+        boolean lassoMemoResize = tool == ToolType.LASSO
+                && model instanceof TextMemoAnnotation;
         if (tool != ToolType.SELECT && tool != ToolType.SQUARE
-                && tool != ToolType.CIRCLE && tool != ToolType.LINE) {
+                && tool != ToolType.CIRCLE && tool != ToolType.LINE
+                && !lassoMemoResize) {
             // その他の作成ツールではハンドル上でもページ操作（作成）を行う
             handlePagePressed(e);
             return true;

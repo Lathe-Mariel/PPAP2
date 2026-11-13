@@ -1,6 +1,8 @@
 package com.ppap2.adapter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -8,10 +10,15 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.cos.COSArray;
 import org.apache.pdfbox.cos.COSBase;
+import org.apache.pdfbox.cos.COSDictionary;
 import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationFreeText;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationStrikeout;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -109,6 +116,10 @@ class AnnotationRoundTripTest {
             assertEquals(80, memo.getBounds().getMinX(), 0.01);
             assertEquals(640, memo.getBounds().getMinY(), 0.01);
             assertEquals(30, memo.getBounds().getHeight(), 0.01);
+            // 改修: テキスト色は /DA 経由で保持される（/C は境界線色=白のため使われない）
+            assertEquals(30, memo.getColor().getRed() * 255, 0.5);
+            assertEquals(90, memo.getColor().getGreen() * 255, 0.5);
+            assertEquals(220, memo.getColor().getBlue() * 255, 0.5);
 
             HighlightAnnotation highlight = find(models, HighlightAnnotation.class);
             assertEquals(2, highlight.getQuads().size());
@@ -151,6 +162,94 @@ class AnnotationRoundTripTest {
             assertEquals("StrikeOut", preserved.getSubtype());
             assertEquals(100, preserved.getBounds().getMinX(), 0.01);
             assertEquals(200, preserved.getBounds().getWidth(), 0.01);
+        }
+    }
+
+    @Test
+    void textMemoFillBorderAndOpacityRoundTrip() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("fbo-source.pdf"), 1);
+        Path saved = tempDir.resolve("fbo-saved.pdf");
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            new PdfAnnotationReader().read(doc);
+            TextMemoAnnotation memo = new TextMemoAnnotation(
+                    new Rectangle2D(80, 600, 160, 30), "塗りつぶしと境界線",
+                    Color.rgb(220, 40, 40), TextMemoAnnotation.FONT_GOTHIC, 12f);
+            memo.setFillColor(Color.rgb(255, 255, 0));
+            memo.setBorderColor(Color.rgb(0, 128, 255));
+            memo.setOpacity(0.5);
+            doc.getPage(0).getAnnotations().add(memo);
+            save(doc, saved);
+        }
+
+        // PDF上のキー: /C=境界線色 /IC=塗りつぶし色 /CA=不透明度 /DA=テキスト色
+        try (PDDocument pd = Loader.loadPDF(saved.toFile())) {
+            for (PDAnnotation ann : pd.getPage(0).getAnnotations()) {
+                if (!(ann instanceof PDAnnotationFreeText ft)) {
+                    continue;
+                }
+                float[] border = ft.getColor().getComponents();
+                assertEquals(0f, border[0], 0.01, "境界線の色 /C は青");
+                assertEquals(128f / 255f, border[1], 0.01);
+                assertEquals(1f, border[2], 0.01);
+                COSDictionary dict = ft.getCOSObject();
+                COSArray ic = dict.getDictionaryObject(COSName.IC) instanceof COSArray arr
+                        ? arr : null;
+                assertNotNull(ic, "塗りつぶしの色 /IC が保存される");
+                float r0 = ic.getObject(0) instanceof org.apache.pdfbox.cos.COSNumber n
+                        ? n.floatValue() : -1;
+                assertEquals(1f, r0, 0.01, "塗りつぶしの色 /IC は黄");
+                assertEquals(0.5f, dict.getFloat(COSName.CA, 1f), 0.001,
+                        "不透明度 /CA が保存される");
+            }
+        }
+
+        // 再読込: モデルへ復元される
+        try (PdfDocument reloaded = new PdfBoxDocumentAdapter().load(saved)) {
+            new PdfAnnotationReader().read(reloaded);
+            TextMemoAnnotation memo = find(reloaded.getPage(0).getAnnotations(),
+                    TextMemoAnnotation.class);
+            assertEquals(Color.rgb(255, 255, 0).toString(), memo.getFillColor().toString(),
+                    "塗りつぶし色が復元される");
+            assertEquals(Color.rgb(0, 128, 255).toString(), memo.getBorderColor().toString(),
+                    "境界線色が復元される");
+            assertEquals(0.5, memo.getOpacity(), 0.01, "不透明度が復元される");
+            assertEquals(220, memo.getColor().getRed() * 255, 0.5,
+                    "テキストの色は /DA 経由で復元される");
+        }
+    }
+
+    @Test
+    void textMemoIsSavedWithWhiteBorderAndNoFillColor() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("memo-source.pdf"), 1);
+        Path saved = tempDir.resolve("memo-saved.pdf");
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            new PdfAnnotationReader().read(doc);
+            doc.getPage(0).getAnnotations().add(new TextMemoAnnotation(
+                    new Rectangle2D(80, 640, 160, 30), "メモ本文", Color.rgb(30, 90, 220),
+                    TextMemoAnnotation.FONT_GOTHIC, 12f));
+            save(doc, saved);
+        }
+
+        // 保存されたPDFの FreeText は「境界線の色=白」「塗りつぶしの色=カラーなし」。
+        // テキストの色は /DA だけが持つ。
+        try (PDDocument pd = org.apache.pdfbox.Loader.loadPDF(saved.toFile())) {
+            PDAnnotationFreeText freeText = null;
+            for (PDAnnotation ann : pd.getPage(0).getAnnotations()) {
+                if (ann instanceof PDAnnotationFreeText ft) {
+                    freeText = ft;
+                }
+            }
+            assertNotNull(freeText, "FreeText annotation が保存されている");
+            float[] border = freeText.getColor().getComponents();
+            assertEquals(1f, border[0], 0.001, "境界線の色 /C は白");
+            assertEquals(1f, border[1], 0.001, "境界線の色 /C は白");
+            assertEquals(1f, border[2], 0.001, "境界線の色 /C は白");
+            assertFalse(freeText.getCOSObject().containsKey(COSName.getPDFName("IC")),
+                    "塗りつぶしの色 /IC は書かれない（カラーなし）");
+            String da = freeText.getDefaultAppearance();
+            assertTrue(da != null && da.contains("rg"), "テキストの色は /DA が持つ: " + da);
         }
     }
 
