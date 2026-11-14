@@ -53,11 +53,18 @@ public final class PdfViewerView {
     private boolean pageChangeFromScroll;
     /** モデル由来のスクロール設定で、状態を書き戻さないためのガード。 */
     private boolean scrollChangeFromState;
-    /** ピンチジェスチャ開始時のズーム中心（ズーム補正用）。 */
-    private Point2D gestureContentAnchor;
-    private double gestureStartZoom;
-    private double gestureViewportAnchorX;
-    private double gestureViewportAnchorY;
+    /** ピンチジェスチャ開始時に取得したズームアンカー（ズーム補正用）。 */
+    private ZoomAnchor gestureAnchor;
+    /** Ctrl+ホイール・ピンチなど、明示的なアンカー付きのズーム変更であることを示すフラグ。 */
+    private boolean anchoredZoomChange;
+    /** ズーム補正中にスクロール追跡による現在ページ更新を抑止するフラグ。 */
+    private boolean pageTrackSuppressed;
+    /** ズーム変更の通し番号（追跡抑止の解除判定用）。 */
+    private long zoomSequence;
+    /** モデル由来のスクロール設定（読込・Swap・ミラー同期等）の通し番号（補正の取消判定用）。 */
+    private long stateScrollStamp;
+    /** vvalue→state 書き戻し由来の scrollPosition 変化であることを示すフラグ。 */
+    private boolean scrollPositionFromVvalue;
 
     public PdfViewerView(MainViewModel mainVm, ViewerState state, boolean primary) {
         this.mainVm = mainVm;
@@ -156,11 +163,27 @@ public final class PdfViewerView {
         });
         state.pageProperty().addListener((o, ov, nv) -> handlePageChange(nv.intValue()));
         state.zoomProperty().addListener((o, ov, nv) -> {
+            // ズーム中はコンテンツ再レイアウトに伴う一時的なスクロール値変化で
+            // 現在ページが実態と異なる値へ変わるため、補正確定まで追跡を抑止する
+            zoomSequence++;
+            pageTrackSuppressed = true;
+            // アンカーはズーム前のレイアウト（スロット配置・コンテンツ寸法）から
+            // 取得する必要があるため、engine.setZoom より前にキャプチャする
+            ZoomAnchor centerAnchor = anchoredZoomChange ? null
+                    : captureViewportCenterAnchor();
             engine.setZoom(nv.doubleValue());
+            if (anchoredZoomChange) {
+                // Ctrl+ホイール・ピンチ由来 → 呼び出し元がマウス位置等で補正する
+                anchoredZoomChange = false;
+            } else {
+                // ツールバー等のズーム変更 → 現在の画面中心が留まるよう補正する
+                applyZoomAnchorLater(centerAnchor);
+            }
             Platform.runLater(this::updateVisible);
         });
         state.scrollPositionProperty().addListener((o, ov, nv) -> {
-            if (!scrollChangeFromState) {
+            if (!scrollChangeFromState && !scrollPositionFromVvalue) {
+                stateScrollStamp++;
                 scrollPane.setVvalue(nv.doubleValue());
             }
         });
@@ -174,7 +197,12 @@ public final class PdfViewerView {
         });
         scrollPane.vvalueProperty().addListener((o, ov, nv) -> {
             if (!scrollChangeFromState) {
-                state.setScrollPosition(nv.doubleValue());
+                scrollPositionFromVvalue = true;
+                try {
+                    state.setScrollPosition(nv.doubleValue());
+                } finally {
+                    scrollPositionFromVvalue = false;
+                }
             }
             updateVisibleAndTrack();
         });
@@ -223,9 +251,18 @@ public final class PdfViewerView {
 
     // ----------------------------------------------------------- visibility
 
-    /** 可視矩形を更新し、必要なら現在ページ・スキャン状態を追跡する。 */
+    /**
+     * 可視矩形を更新し、必要なら現在ページ・スキャン状態を追跡する。
+     *
+     * <p>ズーム補正中（{@code pageTrackSuppressed}）は、コンテンツ再レイアウトに伴う
+     * 一時的なスクロール値変化で現在ページが実態と異なる値（例: 1ページ目）へ
+     * 変わってしまうため、現在ページの更新を行わない。</p>
+     */
     private void updateVisibleAndTrack() {
         updateVisible();
+        if (pageTrackSuppressed) {
+            return;
+        }
         int top = engine.getTopVisiblePage();
         if (top >= 0) {
             int topPage = top + 1;
@@ -340,27 +377,27 @@ public final class PdfViewerView {
             double current = state.getZoom();
             double next = e.getDeltaY() > 0 ? current * ZOOM_WHEEL_FACTOR
                     : current / ZOOM_WHEEL_FACTOR;
-            Point2D contentAnchor = content.sceneToLocal(e.getSceneX(), e.getSceneY());
-            Point2D viewportAnchor = viewportAnchor(e.getSceneX(), e.getSceneY());
-            vm.setZoom(next, state);
-            queueZoomAnchor(contentAnchor, current,
-                    viewportAnchor.getX(), viewportAnchor.getY());
+            ZoomAnchor anchor = captureZoomAnchor(e.getSceneX(), e.getSceneY());
+            anchoredZoomChange = true;
+            try {
+                vm.setZoom(next, state);
+            } finally {
+                anchoredZoomChange = false;
+            }
+            applyZoomAnchorLater(anchor);
         });
         // ピンチズーム: ジェスチャ開始位置をズームの中心とする
-        scrollPane.addEventFilter(ZoomEvent.ZOOM_STARTED, e -> {
-            gestureStartZoom = state.getZoom();
-            gestureContentAnchor = content.sceneToLocal(e.getSceneX(), e.getSceneY());
-            Point2D viewportAnchor = viewportAnchor(e.getSceneX(), e.getSceneY());
-            gestureViewportAnchorX = viewportAnchor.getX();
-            gestureViewportAnchorY = viewportAnchor.getY();
-        });
+        scrollPane.addEventFilter(ZoomEvent.ZOOM_STARTED, e ->
+                gestureAnchor = captureZoomAnchor(e.getSceneX(), e.getSceneY()));
         scrollPane.addEventFilter(ZoomEvent.ZOOM, e -> {
             e.consume();
-            vm.setZoom(state.getZoom() * e.getZoomFactor(), state);
-            if (gestureContentAnchor != null) {
-                queueZoomAnchor(gestureContentAnchor, gestureStartZoom,
-                        gestureViewportAnchorX, gestureViewportAnchorY);
+            anchoredZoomChange = true;
+            try {
+                vm.setZoom(state.getZoom() * e.getZoomFactor(), state);
+            } finally {
+                anchoredZoomChange = false;
             }
+            applyZoomAnchorLater(gestureAnchor);
         });
         scrollPane.setOnKeyPressed(e -> {
             if (e.isControlDown()) {
@@ -390,40 +427,192 @@ public final class PdfViewerView {
     }
 
     /**
-     * ズーム後、アンカー（マウス位置・ピンチ中心）が同じ画面位置に留まるよう
-     * スクロール位置を補正する。
+     * ズーム補正のアンカー（文書上の点と、その点が画面上に留まるべきビューポート内位置）。
      *
-     * <p>2つ目の {@link Platform#runLater}（次パルス先頭）で適用することで
-     * ズーム後のレイアウト確定後のコンテンツ寸法を用いる。補正は適用時点の
-     * ズーム比率から毎回計算するため、連続ジェスチャ中の複数投入でも冪等。</p>
-     *
-     * @param contentAnchor ズーム前のコンテンツ座標系でのアンカー位置
-     * @param zoomAtCapture アンカー取得時のズーム
+     * <p>文書上の位置は「スロット＋ページ表示空間（ズームなし）の座標」で保持する。
+     * ページ間ギャップや余白はズームで拡縮されないため、コンテンツ座標を単純に
+     * ズーム倍率で比例させる方式では位置がずれる。ページ単位で保持することで
+     * 任意のズーム倍率に対して正確な位置へ写せる。</p>
      */
-    private void queueZoomAnchor(Point2D contentAnchor, double zoomAtCapture,
-            double viewportAnchorX, double viewportAnchorY) {
+    private static final class ZoomAnchor {
+        final PageLayoutEngine.Slot slot;
+        final double pageX;
+        final double pageY;
+        final double viewportAnchorX;
+        final double viewportAnchorY;
+        final PdfDocument docAtCapture;
+
+        ZoomAnchor(PageLayoutEngine.Slot slot, double pageX, double pageY,
+                double viewportAnchorX, double viewportAnchorY, PdfDocument docAtCapture) {
+            this.slot = slot;
+            this.pageX = pageX;
+            this.pageY = pageY;
+            this.viewportAnchorX = viewportAnchorX;
+            this.viewportAnchorY = viewportAnchorY;
+            this.docAtCapture = docAtCapture;
+        }
+    }
+
+    /**
+     * シーン上の点（マウス位置・ピンチ中心）をズーム補正のアンカーへ変換する。
+     *
+     * <p>座標はノードの実際の座標変換（＝ユーザーが見ている視覚状態）のみから
+     * 算出する。変換はレイアウトパルスをまたいで常に自己整合しているため、
+     * ホイール連続入力などイベントがパルス前に立て続けに投入されても正確な
+     * アンカーが得られる（{@code slot.x/y} はズーム変更で即時更新されるため、
+     * これらと変換を混ぜると不整合な座標となる）。</p>
+     */
+    private ZoomAnchor captureZoomAnchor(double sceneX, double sceneY) {
+        PdfDocument doc = vm.getDocument();
+        if (doc == null) {
+            return null;
+        }
+        Point2D viewportPt = viewportAnchor(sceneX, sceneY);
+        if (viewportPt == null) {
+            return null;
+        }
+        return anchorFromScenePoint(sceneX, sceneY,
+                viewportPt.getX(), viewportPt.getY(), doc);
+    }
+
+    /** 現在の画面中心のアンカーを取得する（ツールバー等のズーム変更用）。 */
+    private ZoomAnchor captureViewportCenterAnchor() {
+        PdfDocument doc = vm.getDocument();
+        if (doc == null) {
+            return null;
+        }
+        Bounds viewport = scrollPane.getViewportBounds();
+        Point2D origin = viewportOriginInScene();
+        if (viewport == null || origin == null) {
+            return null;
+        }
+        double viewW = viewport.getWidth();
+        double viewH = viewport.getHeight();
+        double centerSceneX = origin.getX() + viewW / 2;
+        double centerSceneY = origin.getY() + viewH / 2;
+        return anchorFromScenePoint(centerSceneX, centerSceneY,
+                viewW / 2, viewH / 2, doc);
+    }
+
+    /**
+     * シーン上の点を、最寄りページを基準としたアンカーへ変換する。
+     *
+     * <p>点がページ外（余白・ギャップ）にある場合は最寄りページの端にクランプする。</p>
+     */
+    private ZoomAnchor anchorFromScenePoint(double sceneX, double sceneY,
+            double viewportAnchorX, double viewportAnchorY, PdfDocument doc) {
+        PageLayoutEngine.Slot slot = engine.nearestSceneSlot(sceneX, sceneY);
+        if (slot == null) {
+            return null;
+        }
+        Point2D slotLocal = slot.sceneToLocal(sceneX, sceneY);
+        if (slotLocal == null) {
+            return null;
+        }
+        PdfPage page = doc.getPage(slot.pageIndex);
+        double displayW = page.getDisplayWidth();
+        double displayH = page.getDisplayHeight();
+        if (displayW <= 0 || displayH <= 0
+                || slot.getWidth() <= 0 || slot.getHeight() <= 0) {
+            return null;
+        }
+        // 視覚上のズーム = スロットの実寸法 ÷ ページ表示寸法
+        // （スロットは拡大されず寸法で表現されるため、変換スケールは常に1になる。
+        //   実寸法は最終レイアウト時のもので、sceneToLocal と自己整合する）
+        double visualZoomX = slot.getWidth() / displayW;
+        double visualZoomY = slot.getHeight() / displayH;
+        double pageX = Math.max(0, Math.min(displayW, slotLocal.getX() / visualZoomX));
+        double pageY = Math.max(0, Math.min(displayH, slotLocal.getY() / visualZoomY));
+        return new ZoomAnchor(slot, pageX, pageY,
+                viewportAnchorX, viewportAnchorY, doc);
+    }
+
+    /**
+     * ズーム後、アンカー（マウス位置・ピンチ中心・画面中心）が同じ画面位置に
+     * 留まるようスクロール位置を補正する。
+     *
+     * <p>補正は「ズーム後のレイアウト確定後」に適用する。レイアウトパルスは
+     * 連続する runLater 処理中は留められ、中間のズーム状態を飛ばして統合される
+     * ため、固定回数の runLater では適用タイミングがレイアウト前になることが
+     * ある（その場合、古いコンテンツ寸法で算出したスクロール値がパルス後の
+     * ScrollPaneSkin による再調整で上書きされ、誤った位置へずれる）。
+     * そのため {@link #applyWhenZoomLayoutSettled} で確定を確認してから適用する。
+     * 補正はアンカーと適用時点のズームから毎回計算するため、連続ジェスチャ中の
+     * 複数投入でも冪等。</p>
+     *
+     * <p>補正適用までにモデル由来のスクロール設定（文書読込・Swap・ミラー同期等）が
+     * あった場合はそちらを優先して補正を中止する。また、補正完了後、それ以降に
+     * 新たなズーム変更がなければ現在ページ追跡の抑止を解除する。</p>
+     */
+    private void applyZoomAnchorLater(ZoomAnchor anchor) {
+        long seq = zoomSequence;
+        long scrollStamp = stateScrollStamp;
+        applyWhenZoomLayoutSettled(0, () -> {
+            try {
+                // モデル由来のスクロール設定、文書差し替え、スロット再構築
+                // （ページ編集・表示方式変更）があった場合は補正しない
+                if (anchor == null || stateScrollStamp != scrollStamp
+                        || vm.getDocument() != anchor.docAtCapture
+                        || engine.findSlot(anchor.slot.pageIndex) != anchor.slot) {
+                    return;
+                }
+                double zoom = state.getZoom();
+                Bounds engineBounds = engine.getBoundsInParent();
+                // アンカーの文書上の位置の、ズーム後のコンテンツ座標
+                double targetX = engineBounds.getMinX() + anchor.slot.x + anchor.pageX * zoom;
+                double targetY = engineBounds.getMinY() + anchor.slot.y + anchor.pageY * zoom;
+                Bounds viewport = scrollPane.getViewportBounds();
+                double viewW = viewport == null ? scrollPane.getWidth() : viewport.getWidth();
+                double viewH = viewport == null ? scrollPane.getHeight() : viewport.getHeight();
+                double maxW = Math.max(0, content.getWidth() - viewW);
+                double maxH = Math.max(0, content.getHeight() - viewH);
+                double scrollX = targetX - anchor.viewportAnchorX;
+                double scrollY = targetY - anchor.viewportAnchorY;
+                scrollChangeFromState = true;
+                try {
+                    scrollPane.setHvalue(maxW <= 0 ? 0 : clamp01(scrollX / maxW));
+                    scrollPane.setVvalue(maxH <= 0 ? 0 : clamp01(scrollY / maxH));
+                } finally {
+                    scrollChangeFromState = false;
+                }
+                updateVisible();
+            } finally {
+                // この補正以降に新たなズーム変更がなければ現在ページ追跡を再開する
+                Platform.runLater(() -> {
+                    if (zoomSequence == seq) {
+                        pageTrackSuppressed = false;
+                    }
+                });
+            }
+        });
+    }
+
+    /**
+     * ズーム後のレイアウトが確定した時点で action を実行する。
+     *
+     * <p>レイアウト確定＝コンテンツ（content）の実寸法がエンジンの同期値
+     * （現在のズームに対する寸法）と一致すること。未確定なら再キューして待つ。
+     * パルスは中間ズーム状態を統合するため、待機は連続ジェスチャ中も自動的に
+     * 最終状態へ収束する。</p>
+     */
+    private void applyWhenZoomLayoutSettled(int attempt, Runnable action) {
         Platform.runLater(() -> Platform.runLater(() -> {
-            if (contentAnchor == null) {
+            if (attempt < 200 && !isZoomLayoutSettled()) {
+                applyWhenZoomLayoutSettled(attempt + 1, action);
                 return;
             }
-            // ズームによりコンテンツ上の同じ位置は比率倍へ写るため、アンカーも同率で写す
-            double ratio = state.getZoom() / zoomAtCapture;
-            Bounds viewport = scrollPane.getViewportBounds();
-            double viewW = viewport == null ? scrollPane.getWidth() : viewport.getWidth();
-            double viewH = viewport == null ? scrollPane.getHeight() : viewport.getHeight();
-            double maxW = Math.max(0, content.getWidth() - viewW);
-            double maxH = Math.max(0, content.getHeight() - viewH);
-            double targetX = contentAnchor.getX() * ratio - viewportAnchorX;
-            double targetY = contentAnchor.getY() * ratio - viewportAnchorY;
-            scrollChangeFromState = true;
-            try {
-                scrollPane.setHvalue(maxW <= 0 ? 0 : clamp01(targetX / maxW));
-                scrollPane.setVvalue(maxH <= 0 ? 0 : clamp01(targetY / maxH));
-            } finally {
-                scrollChangeFromState = false;
-            }
-            updateVisible();
+            action.run();
         }));
+    }
+
+    /** ズーム後のレイアウトが確定済みか（コンテンツ実寸法が現在のズームに一致）。 */
+    private boolean isZoomLayoutSettled() {
+        if (vm.getDocument() == null) {
+            // 文書なしでは content が空ラベル寸法になるため一致判定は意味を成さない
+            return true;
+        }
+        return Math.abs(content.getWidth() - engine.getContentWidth()) < 0.5
+                && Math.abs(content.getHeight() - engine.getContentHeight()) < 0.5;
     }
 
     /** 検索フォーカスを画面端からどれだけ離すか（コンテンツpx）。 */
@@ -499,12 +688,31 @@ public final class PdfViewerView {
         updateVisible();
     }
 
+    /**
+     * ビューポート（可視領域）原点のシーン座標を返す。
+     *
+     * <p>{@link ScrollPane#getViewportBounds()} の minX/minY は「ビューポート内での
+     * コンテンツの位置」（＝−スクロールオフセット）であり、ビューポート自体の
+     * オフセットではない点に注意。ビューポート原点は「コンテンツ原点のシーン座標 −
+     * viewportBounds の min」で求める。</p>
+     */
+    private Point2D viewportOriginInScene() {
+        Bounds viewport = scrollPane.getViewportBounds();
+        Point2D contentOrigin = content.localToScene(0, 0);
+        if (viewport == null || contentOrigin == null) {
+            return null;
+        }
+        return new Point2D(contentOrigin.getX() - viewport.getMinX(),
+                contentOrigin.getY() - viewport.getMinY());
+    }
+
     /** シーン座標の点をビューポート内の位置へ変換する（スクロール補正の基準点）。 */
     private Point2D viewportAnchor(double sceneX, double sceneY) {
-        Point2D local = scrollPane.sceneToLocal(sceneX, sceneY);
-        Bounds viewport = scrollPane.getViewportBounds();
-        return new Point2D(local.getX() - (viewport == null ? 0 : viewport.getMinX()),
-                local.getY() - (viewport == null ? 0 : viewport.getMinY()));
+        Point2D origin = viewportOriginInScene();
+        if (origin == null) {
+            return null;
+        }
+        return new Point2D(sceneX - origin.getX(), sceneY - origin.getY());
     }
 
     private static double clamp01(double v) {

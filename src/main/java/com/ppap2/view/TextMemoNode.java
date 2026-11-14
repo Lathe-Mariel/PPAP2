@@ -120,7 +120,18 @@ public final class TextMemoNode extends AnnotationNode {
         borderRect.setY(d.getMinY() + BORDER_WIDTH / 2);
         borderRect.setWidth(Math.max(0, d.getWidth() - BORDER_WIDTH));
         borderRect.setHeight(Math.max(0, d.getHeight() - BORDER_WIDTH));
-        borderRect.setStroke(memo.getBorderColor());
+        // 改修: 境界線は色＋スタイル両方が設定されたときだけ描く
+        // （境界線なし・カラーなしは stroke=null で非表示）。スタイルで鎖線等を描く。
+        TextMemoAnnotation.BorderStyle style = memo.getBorderStyle();
+        boolean bordered = memo.getBorderColor() != null
+                && style != TextMemoAnnotation.BorderStyle.NONE;
+        borderRect.setStroke(bordered ? memo.getBorderColor() : null);
+        borderRect.getStrokeDashArray().clear();
+        if (bordered) {
+            for (float dash : style.getDashPattern()) {
+                borderRect.getStrokeDashArray().add((double) dash);
+            }
+        }
         content.setOpacity(memo.getOpacity());
 
         text.setText(memo.getText().isEmpty() ? "" : memo.getText());

@@ -25,4 +25,10 @@ public final class SquareAnnotation extends ShapeAnnotation {
     public String getSubtype() {
         return "Square";
     }
+
+    @Override
+    public PdfAnnotationObject copy() {
+        return new SquareAnnotation(null, getBounds(), getColor(), getStrokeWidth(),
+                getOpacity());
+    }
 }

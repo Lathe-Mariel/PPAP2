@@ -77,6 +77,19 @@ public final class InkAnnotation extends PdfAnnotationObject {
         super.translate(dx, dy);
     }
 
+    @Override
+    public PdfAnnotationObject copy() {
+        InkAnnotation copy = new InkAnnotation(getColor(), strokeWidth, opacity);
+        for (InkStroke stroke : strokes) {
+            InkStroke copied = new InkStroke();
+            for (InkPoint p : stroke.getPoints()) {
+                copied.addPoint(new InkPoint(p.getX(), p.getY(), p.getPressure()));
+            }
+            copy.addStroke(copied);
+        }
+        return copy;
+    }
+
     private static Rectangle2D unionOf(List<InkStroke> strokes, float strokeWidth) {
         if (strokes == null || strokes.isEmpty()) {
             return new Rectangle2D(0, 0, 1, 1);

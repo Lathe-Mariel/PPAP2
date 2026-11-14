@@ -54,6 +54,11 @@ public final class HighlightAnnotation extends PdfAnnotationObject {
         super.translate(dx, dy);
     }
 
+    @Override
+    public PdfAnnotationObject copy() {
+        return new HighlightAnnotation(new ArrayList<>(quads), getColor());
+    }
+
     private static Rectangle2D union(List<Rectangle2D> quads, Color color) {
         if (quads == null || quads.isEmpty()) {
             return new Rectangle2D(0, 0, 1, 1);

@@ -17,6 +17,7 @@ import com.ppap2.command.AddShapeCommand;
 import com.ppap2.command.AddTextMemoCommand;
 import com.ppap2.command.CompositeCommand;
 import com.ppap2.command.DeleteObjectCommand;
+import com.ppap2.command.DuplicateObjectCommand;
 import com.ppap2.command.MoveObjectCommand;
 import com.ppap2.command.PropertyChangeCommand;
 import com.ppap2.command.UndoManager;
@@ -32,6 +33,7 @@ import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.model.PdfPage;
 import com.ppap2.model.ShapeAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
+import com.ppap2.service.PageCoordinateMapper;
 
 import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleObjectProperty;
@@ -237,6 +239,33 @@ public final class AnnotationViewModel {
                 : new CompositeCommand("削除", commands));
     }
 
+    // -------------------------------------------------------------- duplicate
+
+    /** 複製時のオフセット（表示空間pt。右下へずらす）。 */
+    private static final double DUPLICATE_OFFSET = 12;
+
+    /**
+     * annotation を複製し、元より少し右下へ配置する（コンテキストメニュー「複製」・改修）。
+     * 1回の複製 = 1 Undo。複製後の annotation を選択する。
+     */
+    public void duplicate(PdfAnnotationObject target) {
+        if (target == null) {
+            return;
+        }
+        PdfPage page = pageLookup.pageOf(target);
+        PdfAnnotationObject copy = target.copy();
+        if (page == null || copy == null) {
+            return;
+        }
+        // 表示空間で右下へのオフセットをユーザー空間へ変換（ページ回転を考慮）
+        Point2D origin = PageCoordinateMapper.toUser(0, 0, page);
+        Point2D offset = PageCoordinateMapper.toUser(
+                DUPLICATE_OFFSET, DUPLICATE_OFFSET, page);
+        copy.translate(offset.getX() - origin.getX(), offset.getY() - origin.getY());
+        execute(new DuplicateObjectCommand(page, copy));
+        select(copy, page);
+    }
+
     // ----------------------------------------------------------- property ops
 
     /** コメント本文編集（編集確定 = 1 Undo）。 */
@@ -331,6 +360,18 @@ public final class AnnotationViewModel {
         execute(new PropertyChangeCommand("境界線色変更",
                 () -> memo.setBorderColor(newColor),
                 () -> memo.setBorderColor(old)));
+    }
+
+    /** テキストメモの境界線スタイル変更（改修。1回 = 1 Undo）。 */
+    public void changeMemoBorderStyle(TextMemoAnnotation memo,
+            TextMemoAnnotation.BorderStyle newStyle) {
+        TextMemoAnnotation.BorderStyle old = memo.getBorderStyle();
+        if (old == newStyle) {
+            return;
+        }
+        execute(new PropertyChangeCommand("境界線スタイル変更",
+                () -> memo.setBorderStyle(newStyle),
+                () -> memo.setBorderStyle(old)));
     }
 
     public void changeHighlightColor(HighlightAnnotation highlight, Color newColor) {

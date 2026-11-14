@@ -25,4 +25,10 @@ public final class CircleAnnotation extends ShapeAnnotation {
     public String getSubtype() {
         return "Circle";
     }
+
+    @Override
+    public PdfAnnotationObject copy() {
+        return new CircleAnnotation(null, getBounds(), getColor(), getStrokeWidth(),
+                getOpacity());
+    }
 }

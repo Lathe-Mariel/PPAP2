@@ -14,16 +14,61 @@ public final class TextMemoAnnotation extends PdfAnnotationObject {
     public static final String FONT_MINCHO = "mincho";
     /** 新規作成時・色情報が無い場合の既定色（赤字）。 */
     public static final Color DEFAULT_COLOR = Color.rgb(220, 40, 40);
-    /** 境界線色の既定値（白。保存時に境界線の色として書かれる）。 */
-    public static final Color DEFAULT_BORDER_COLOR = Color.WHITE;
+
+    /**
+     * 境界線スタイル（改修）。ダッシュパターンは PDF・JavaFX 共通
+     * （線幅1ptあたりの描画単位。実線・境界線なしは空配列）。
+     */
+    public enum BorderStyle {
+        /** 境界線なし（既定）。 */
+        NONE("境界線なし", new float[0]),
+        /** 実線。 */
+        SOLID("実線", new float[0]),
+        /** 破線。 */
+        DASH("破線", new float[]{3, 2}),
+        /** 一点鎖線（長い破線と点の繰り返し）。 */
+        DASH_DOT("一点鎖線", new float[]{5, 2, 1, 2}),
+        /** 二点鎖線（長い破線と2つの点の繰り返し）。 */
+        DASH_DOT_DOT("二点鎖線", new float[]{5, 2, 1, 2, 1, 2});
+
+        private final String label;
+        private final float[] dashPattern;
+
+        BorderStyle(String label, float[] dashPattern) {
+            this.label = label;
+            this.dashPattern = dashPattern;
+        }
+
+        /** メニュー表示名。 */
+        public String getLabel() {
+            return label;
+        }
+
+        /** 描画用ダッシュパターン（呼び出し側で変更しても enum に影響しない）。 */
+        public float[] getDashPattern() {
+            return dashPattern.clone();
+        }
+
+        /** 保存文字列から復元する。無効・未設定は境界線なし。 */
+        public static BorderStyle of(String name) {
+            for (BorderStyle style : values()) {
+                if (style.name().equals(name)) {
+                    return style;
+                }
+            }
+            return NONE;
+        }
+    }
 
     private String text;
     private String fontFamily;
     private float fontSize;
     /** 回転角（度・時計回り、0/90/180/270）。 */
     private int rotation;
-    /** 境界線色（null = カラーなし）。既定は白。 */
+    /** 境界線色（null = カラーなし）。既定はカラーなし。 */
     private Color borderColor;
+    /** 境界線スタイル（改修）。既定は境界線なし。境界線は色とスタイル両方が設定されたときだけ描く。 */
+    private BorderStyle borderStyle;
     /** 塗りつぶし色（null = カラーなし）。既定は無し。 */
     private Color fillColor;
     /** 不透明度（0.05〜1.0）。 */
@@ -31,14 +76,15 @@ public final class TextMemoAnnotation extends PdfAnnotationObject {
 
     public TextMemoAnnotation(PDAnnotation original, Rectangle2D bounds, Color color,
             String text, String fontFamily, float fontSize, int rotation) {
+        // 改修: 新規作成時の境界線色はカラーなし（null）で境界線スタイルも「境界線なし」。
         this(original, bounds, color, text, fontFamily, fontSize, rotation,
-                1.0, null, DEFAULT_BORDER_COLOR);
+                1.0, null, null, BorderStyle.NONE);
     }
 
-    /** 全属性を指定するコンストラクタ（読み込み用。改修: 境界線色・塗りつぶし色・不透明度）。 */
+    /** 全属性を指定するコンストラクタ（読み込み用。改修: 境界線スタイル）。 */
     public TextMemoAnnotation(PDAnnotation original, Rectangle2D bounds, Color color,
             String text, String fontFamily, float fontSize, int rotation,
-            double opacity, Color fillColor, Color borderColor) {
+            double opacity, Color fillColor, Color borderColor, BorderStyle borderStyle) {
         super(original, bounds, color);
         this.text = text == null ? "" : text;
         this.fontFamily = fontFamily == null ? FONT_GOTHIC : fontFamily;
@@ -47,6 +93,7 @@ public final class TextMemoAnnotation extends PdfAnnotationObject {
         this.opacity = opacity <= 0 ? 1.0 : Math.min(1, opacity);
         this.fillColor = fillColor;
         this.borderColor = borderColor;
+        this.borderStyle = borderStyle == null ? BorderStyle.NONE : borderStyle;
     }
 
     public TextMemoAnnotation(Rectangle2D bounds, String text, Color color,
@@ -106,6 +153,16 @@ public final class TextMemoAnnotation extends PdfAnnotationObject {
         markDirty();
     }
 
+    /** 境界線スタイル（改修。既定は境界線なし）。 */
+    public BorderStyle getBorderStyle() {
+        return borderStyle;
+    }
+
+    public void setBorderStyle(BorderStyle borderStyle) {
+        this.borderStyle = borderStyle == null ? BorderStyle.NONE : borderStyle;
+        markDirty();
+    }
+
     /** 塗りつぶし色（null = カラーなし）。 */
     public Color getFillColor() {
         return fillColor;
@@ -145,5 +202,11 @@ public final class TextMemoAnnotation extends PdfAnnotationObject {
         double w = b.getWidth();
         double h = b.getHeight();
         setBounds(new Rectangle2D(cx - h / 2, cy - w / 2, h, w));
+    }
+
+    @Override
+    public PdfAnnotationObject copy() {
+        return new TextMemoAnnotation(null, getBounds(), getColor(), text, fontFamily,
+                fontSize, rotation, opacity, fillColor, borderColor, borderStyle);
     }
 }

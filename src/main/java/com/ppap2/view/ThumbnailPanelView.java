@@ -48,6 +48,8 @@ public final class ThumbnailPanelView {
     private final MainViewModel mainVm;
     /** モデル由来の選択変更で、選択→移動フィードバックループを防ぐガード。 */
     private boolean selectingFromModel;
+    /** サムネイル一覧内の操作でページ移動した際、一覧自体のスクロールを防ぐガード（改修）。 */
+    private boolean navigatingFromList;
     /** WeakInvalidationListener に渡すための強参照（GCによる動作停止を防ぐ）。 */
     @SuppressWarnings("unused")
     private final InvalidationListener pageSyncListener;
@@ -69,16 +71,26 @@ public final class ThumbnailPanelView {
         list.setItems(thumbnailVm.getThumbnails());
 
         // サムネイル選択 → 対象ページへ移動
+        // 改修: クリック起点の移動では、移動後の同期処理で一覧自体をスクロールさせない
+        // （クリックしたセルの位置が動くと操作感が悪いため）。
         list.getSelectionModel().selectedIndexProperty().addListener((o, ov, nv) -> {
             if (selectingFromModel || nv.intValue() < 0) {
                 return;
             }
-            mainVm.getViewer().goToPage(nv.intValue() + 1);
+            navigatingFromList = true;
+            try {
+                mainVm.getViewer().goToPage(nv.intValue() + 1);
+            } finally {
+                navigatingFromList = false;
+            }
         });
 
         // ビューアの現在ページ → サムネイル選択を同期
         pageSyncListener = obs -> {
             syncSelectionToCurrentPage();
+            if (navigatingFromList) {
+                return;
+            }
             int page = thumbnailVm.getCurrentPage();
             if (page > 0 && page <= list.getItems().size()) {
                 list.scrollTo(page - 1);

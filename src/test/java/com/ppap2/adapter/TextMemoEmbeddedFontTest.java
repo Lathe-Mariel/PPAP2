@@ -104,7 +104,7 @@ class TextMemoEmbeddedFontTest {
             assertEquals(0, ((ttf[os2Offset] & 0xFF) << 8) | (ttf[os2Offset + 1] & 0xFF),
                     "OS/2 の version は 0 に書き換えられている");
 
-            // テキストの色は /DA に保存されている（境界線色 /C は白のため）
+            // テキストの色は /DA に保存されている（境界線色 /C はカラーなしのため）
             String da = memo.getDefaultAppearance();
             assertNotNull(da);
             assertTrue(da.contains("rg"), "DA にテキスト色がある: " + da);

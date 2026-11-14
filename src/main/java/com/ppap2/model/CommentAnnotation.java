@@ -87,4 +87,10 @@ public final class CommentAnnotation extends PdfAnnotationObject {
         return cal == null ? null
                 : LocalDateTime.ofInstant(cal.toInstant(), ZoneId.systemDefault());
     }
+
+    @Override
+    public PdfAnnotationObject copy() {
+        return new CommentAnnotation(getBounds(), text, author, createdAt, status,
+                getColor());
+    }
 }

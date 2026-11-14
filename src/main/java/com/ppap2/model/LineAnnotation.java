@@ -84,6 +84,12 @@ public final class LineAnnotation extends ShapeAnnotation {
                 center.getY() + px * sin + py * cos);
     }
 
+    @Override
+    public PdfAnnotationObject copy() {
+        return new LineAnnotation(null, start, end, getColor(), getStrokeWidth(),
+                arrowStyle, getOpacity());
+    }
+
     private static Rectangle2D boundsOf(Point2D start, Point2D end, float pad) {
         double minX = Math.min(start.getX(), end.getX()) - pad;
         double minY = Math.min(start.getY(), end.getY()) - pad;

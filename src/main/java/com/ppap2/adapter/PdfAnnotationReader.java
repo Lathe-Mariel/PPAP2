@@ -61,6 +61,17 @@ public final class PdfAnnotationReader {
     static final COSName KEY_FONT = COSName.getPDFName("PPAP2Font");
     static final COSName KEY_ROT = COSName.getPDFName("PPAP2Rot");
     static final COSName KEY_OPACITY = COSName.getPDFName("PPAP2Opacity");
+    static final COSName KEY_BORDER_STYLE = COSName.getPDFName("PPAP2Border");
+    /** 塗りつぶしの不透明度（PDF標準キー /ca）。Acrobatは「塗りつぶし無し」を ≒0 で書く。 */
+    static final COSName KEY_FILL_OPACITY = COSName.getPDFName("ca");
+
+    /**
+     * 塗りつぶし不透明度がこの値未満なら「塗りつぶし無し」とみなす。
+     * Acrobat は「塗りつぶし無し」のテキストボックスに /IC（色）と /ca=3/255≈0.0118
+     * を書く（見た目上は完全に透明）。 PPAP2 の保存で /IC を書くときは /ca=1 を
+     * 書くため、PPAP2 製の塗りつぶしが誤って消えることはない。
+     */
+    private static final float NO_FILL_OPACITY_THRESHOLD = 0.05f;
 
     /** 文書内の全ページの annotation をモデル化する。 */
     public void read(PdfDocument doc) throws IOException {
@@ -139,6 +150,20 @@ public final class PdfAnnotationReader {
         // 改修: 境界線の色は /C、塗りつぶしの色は /IC、不透明度は /CA から読む
         // （キーが無い場合は境界線・塗りつぶしなし・不透明度1）。
         double opacity = a.getCOSObject().getFloat(COSName.CA, 1f);
+        Color borderColor = colorFromDict(a, COSName.C);
+        // 改修: 他ツール（Acrobat等）は「境界線無し」を /BS << /W 0 >>（境界線幅0）で
+        // 表す。その場合も色があっても境界線は描かない（カラーなしとして読み込む）。
+        if (borderColor != null && borderWidthIsZero(a)) {
+            borderColor = null;
+        }
+        // 改修: 境界線スタイルはカスタムキーから読む。キーが無い旧ファイルは
+        // 境界線色があれば実線（旧既定）として復元し、見た目を変えない。
+        TextMemoAnnotation.BorderStyle borderStyle =
+                TextMemoAnnotation.BorderStyle.of(a.getCOSObject().getString(KEY_BORDER_STYLE));
+        if (a.getCOSObject().getString(KEY_BORDER_STYLE) == null
+                && borderColor != null) {
+            borderStyle = TextMemoAnnotation.BorderStyle.SOLID;
+        }
         return new TextMemoAnnotation(a, toBounds(a.getRectangle()),
                 textColorFromDa(a, colorOf(a, TextMemoAnnotation.DEFAULT_COLOR)),
                 orEmpty(a.getContents()),
@@ -146,8 +171,34 @@ public final class PdfAnnotationReader {
                 fontSizeFromDa(a),
                 rotation,
                 opacity <= 0 ? 1.0 : Math.min(1, opacity),
-                colorFromDict(a, COSName.IC),
-                colorFromDict(a, COSName.C));
+                fillColorOf(a),
+                borderColor,
+                borderStyle);
+    }
+
+    /** /BS（境界線スタイル辞書）の /W が 0（境界線を描かない）か。/BS 無き場合は false。 */
+    private static boolean borderWidthIsZero(PDAnnotation a) {
+        if (a.getCOSObject().getDictionaryObject(COSName.BS)
+                instanceof COSDictionary bs) {
+            // /W が無い場合のPDF規定値は 1（境界線あり）
+            return bs.getFloat(COSName.getPDFName("W"), 1f) == 0f;
+        }
+        return false;
+    }
+
+    /**
+     * 塗りつぶし色（/IC）を読む。他ツール（Acrobat等）は「塗りつぶし無し」を
+     * /ca（塗りつぶし不透明度）≒0 と /IC の組で表すため、その場合はカラーなし
+     * （null）として読み込む（改修: 読み込んだPDFのテキストオブジェクトの
+     * 見えない塗りつぶしを描かない）。
+     */
+    private static Color fillColorOf(PDAnnotation a) {
+        Color fill = colorFromDict(a, COSName.IC);
+        if (fill == null) {
+            return null;
+        }
+        float fillOpacity = a.getCOSObject().getFloat(KEY_FILL_OPACITY, 1f);
+        return fillOpacity < NO_FILL_OPACITY_THRESHOLD ? null : fill;
     }
 
     /** annotation 辞書の RGB 色配列（/C・/IC）をJavaFX Colorへ。無ければ null。 */

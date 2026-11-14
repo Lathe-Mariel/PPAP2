@@ -83,4 +83,11 @@ public final class ImageAnnotation extends PdfAnnotationObject {
     public String markerName() {
         return NM_PREFIX + UUID.randomUUID();
     }
+
+    @Override
+    public PdfAnnotationObject copy() {
+        ImageAnnotation copy = new ImageAnnotation(image, format, getBounds());
+        copy.setRotation(rotation);
+        return copy;
+    }
 }

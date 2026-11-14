@@ -156,12 +156,19 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
                 cs.addRect(0, 0, (float) w, (float) h);
                 cs.fill();
             }
-            // 改修: 境界線色（カラーなしのときは描かない。線は BBox 内側に描く）
+            // 改修: 境界線は色＋スタイル両方が設定されたときだけ描く
+            // （境界線なし・カラーなしは描かない。線は BBox 内側に描く）
             Color border = model.getBorderColor();
-            if (border != null && w > 1 && h > 1) {
+            TextMemoAnnotation.BorderStyle borderStyle = model.getBorderStyle();
+            if (border != null && borderStyle != TextMemoAnnotation.BorderStyle.NONE
+                    && w > 1 && h > 1) {
                 cs.setStrokingColor((float) border.getRed(), (float) border.getGreen(),
                         (float) border.getBlue());
                 cs.setLineWidth(1);
+                float[] dash = borderStyle.getDashPattern();
+                if (dash.length > 0) {
+                    cs.setLineDashPattern(dash, 0);
+                }
                 cs.addRect(0.5f, 0.5f, (float) w - 1, (float) h - 1);
                 cs.stroke();
             }

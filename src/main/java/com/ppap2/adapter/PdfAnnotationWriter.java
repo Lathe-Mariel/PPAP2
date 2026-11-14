@@ -179,9 +179,9 @@ public final class PdfAnnotationWriter {
         dict.setString(PdfAnnotationReader.KEY_FONT, memo.getFontFamily());
         dict.setInt(PdfAnnotationReader.KEY_ROT, memo.getRotation());
         // 改修: 境界線の色は /C、塗りつぶしの色は /IC、不透明度は /CA へ保存する。
-        // null（カラーなし）は何も書かない。既定（境界線=白・塗りつぶし=カラーなし）で
-        // 保存すると、Acrobatのプロパティで「境界線の色=白」「塗りつぶしの色=カラーなし」
-        // と表示される。テキストの色は /DA だけが持つ。
+        // null（カラーなし）は何も書かない。既定（境界線=カラーなし・塗りつぶし=カラーなし）
+        // で保存すると、Acrobatのプロパティで両方「カラーなし」と表示される。
+        // テキストの色は /DA だけが持つ。
         if (memo.getBorderColor() != null) {
             setRgbColor(target, memo.getBorderColor());
         } else {
@@ -194,8 +194,18 @@ public final class PdfAnnotationWriter {
             ic.add(new COSFloat((float) fill.getGreen()));
             ic.add(new COSFloat((float) fill.getBlue()));
             dict.setItem(COSName.IC, ic);
+            // 改修: 塗りつぶし不透明度は1。Acrobat製の「/IC色+/ca≒0（実質 塗りつぶし無し）」
+            // を編集して PPAP2 から色を設定した場合に、読み込み側で消されないように上書きする
+            dict.setFloat(PdfAnnotationReader.KEY_FILL_OPACITY, 1f);
         } else {
             dict.removeItem(COSName.IC);
+        }
+        // 改修: 境界線スタイル。境界線なしはキーを書かない（旧ファイルと同じ扱い）
+        if (memo.getBorderStyle() != TextMemoAnnotation.BorderStyle.NONE) {
+            dict.setString(PdfAnnotationReader.KEY_BORDER_STYLE,
+                    memo.getBorderStyle().name());
+        } else {
+            dict.removeItem(PdfAnnotationReader.KEY_BORDER_STYLE);
         }
         setOpacity(target, memo.getOpacity());
         Color color = memo.getColor();

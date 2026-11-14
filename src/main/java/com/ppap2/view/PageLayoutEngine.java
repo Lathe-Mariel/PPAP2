@@ -8,6 +8,7 @@ import com.ppap2.model.PdfDocument;
 import com.ppap2.model.PdfPage;
 import com.ppap2.viewmodel.PdfViewerViewModel.PageLayout;
 
+import javafx.geometry.Point2D;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
@@ -136,6 +137,34 @@ final class PageLayoutEngine extends Region {
             }
         }
         return null;
+    }
+
+    /**
+     * シーン上の点に最も近いスロットを実レイアウト（視覚状態）基準で返す
+     * （ズーム補正のアンカー用）。
+     *
+     * <p>{@code slot.x/y} は {@link #setZoom} で即時更新される一方、ノードの座標変換
+     * （{@code sceneToLocal}）は次のレイアウトパルスまで更新されない。両者はホイール
+     * 連続入力中に不整合となるため、スロット配置ではなく各スロットの実際の変換・寸法
+     * （ユーザーが見ている視覚状態）で判定する。</p>
+     */
+    Slot nearestSceneSlot(double sceneX, double sceneY) {
+        Slot best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (Slot slot : slots) {
+            Point2D local = slot.sceneToLocal(sceneX, sceneY);
+            if (local == null) {
+                continue;
+            }
+            double dx = Math.max(Math.max(-local.getX(), local.getX() - slot.getWidth()), 0);
+            double dy = Math.max(Math.max(-local.getY(), local.getY() - slot.getHeight()), 0);
+            double dist = dx * dx + dy * dy;
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = slot;
+            }
+        }
+        return best;
     }
 
     PdfPage pageOf(Slot slot) {

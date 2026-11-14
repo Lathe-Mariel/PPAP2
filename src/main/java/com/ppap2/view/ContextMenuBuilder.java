@@ -65,8 +65,9 @@ final class ContextMenuBuilder {
             AnnotationViewModel vm, Runnable openCommentPopup) {
         MenuItem open = new MenuItem("コメントを開く");
         open.setOnAction(e -> openCommentPopup.run());
+        MenuItem duplicate = duplicateItem(comment, vm);
         MenuItem delete = deleteItem(comment, vm);
-        menu.getItems().addAll(open, delete);
+        menu.getItems().addAll(open, duplicate, delete);
     }
 
     private static void buildMemo(ContextMenu menu, TextMemoAnnotation memo, AnnotationViewModel vm) {
@@ -89,6 +90,13 @@ final class ContextMenuBuilder {
                 color -> vm.changeMemoFillColor(memo, color));
         Menu borderMenu = colorMenuWithNone("境界線色",
                 color -> vm.changeMemoBorderColor(memo, color));
+        // 改修: 境界線スタイル（境界線なし・実線・破線・一点鎖線・二点鎖線）
+        Menu borderStyleMenu = new Menu("境界線スタイル");
+        for (TextMemoAnnotation.BorderStyle style : TextMemoAnnotation.BorderStyle.values()) {
+            MenuItem item = new MenuItem(style.getLabel());
+            item.setOnAction(e -> vm.changeMemoBorderStyle(memo, style));
+            borderStyleMenu.getItems().add(item);
+        }
         Menu opacityMenu = new Menu("不透明度");
         for (double opacity : new double[]{1.0, 0.8, 0.5, 0.3}) {
             MenuItem item = new MenuItem((int) (opacity * 100) + "%");
@@ -97,9 +105,10 @@ final class ContextMenuBuilder {
         }
         MenuItem rotate = new MenuItem("90°回転");
         rotate.setOnAction(e -> vm.rotateMemo(memo));
+        MenuItem duplicate = duplicateItem(memo, vm);
         MenuItem delete = deleteItem(memo, vm);
         menu.getItems().addAll(fontMenu, sizeMenu, colorMenu, fillMenu, borderMenu,
-                opacityMenu, rotate, delete);
+                borderStyleMenu, opacityMenu, rotate, duplicate, delete);
     }
 
     private static void buildHighlight(ContextMenu menu, HighlightAnnotation highlight,
@@ -114,14 +123,16 @@ final class ContextMenuBuilder {
         MenuItem pink = new MenuItem("ピンク");
         pink.setOnAction(e -> vm.changeHighlightColor(highlight, HighlightAnnotation.PINK));
         colorMenu.getItems().addAll(yellow, green, blue, pink);
+        MenuItem duplicate = duplicateItem(highlight, vm);
         MenuItem delete = deleteItem(highlight, vm);
-        menu.getItems().addAll(colorMenu, delete);
+        menu.getItems().addAll(colorMenu, duplicate, delete);
     }
 
     private static void buildShape(ContextMenu menu, PdfAnnotationObject shape,
             AnnotationViewModel vm, boolean withRotate) {
         Menu colorMenu = colorMenu("色", color -> vm.changeColor(shape, color));
         Menu widthMenu = widthMenu(vm, shape);
+        MenuItem duplicate = duplicateItem(shape, vm);
         if (withRotate && shape instanceof LineAnnotation line) {
             MenuItem rotate = new MenuItem("15°回転");
             rotate.setOnAction(e -> vm.rotateLine(line));
@@ -131,9 +142,9 @@ final class ContextMenuBuilder {
             MenuItem bothArrow = new MenuItem("両矢印");
             bothArrow.setOnAction(e -> vm.changeArrowStyle(line, ArrowStyle.BOTH_ARROW));
             menu.getItems().addAll(colorMenu, widthMenu, rotate, addArrow, bothArrow,
-                    deleteItem(shape, vm));
+                    duplicate, deleteItem(shape, vm));
         } else {
-            menu.getItems().addAll(colorMenu, widthMenu, deleteItem(shape, vm));
+            menu.getItems().addAll(colorMenu, widthMenu, duplicate, deleteItem(shape, vm));
         }
     }
 
@@ -146,7 +157,8 @@ final class ContextMenuBuilder {
             item.setOnAction(e -> vm.changeInkOpacity(ink, opacity));
             opacityMenu.getItems().add(item);
         }
-        menu.getItems().addAll(colorMenu, widthMenu, opacityMenu, deleteItem(ink, vm));
+        menu.getItems().addAll(colorMenu, widthMenu, opacityMenu,
+                duplicateItem(ink, vm), deleteItem(ink, vm));
     }
 
     /** 画像注釈のメニュー（仕様22: 移動/回転/拡大縮小/削除。移動はドラッグで行う）。 */
@@ -158,7 +170,8 @@ final class ContextMenuBuilder {
         scaleDown.setOnAction(e -> vm.scaleImage(image, 0.8));
         MenuItem rotate = new MenuItem("90°回転");
         rotate.setOnAction(e -> vm.rotateImage(image));
-        menu.getItems().addAll(scaleUp, scaleDown, rotate, deleteItem(image, vm));
+        menu.getItems().addAll(scaleUp, scaleDown, rotate,
+                duplicateItem(image, vm), deleteItem(image, vm));
     }
 
     private static Menu colorMenu(String label, java.util.function.Consumer<Color> action) {
@@ -208,6 +221,13 @@ final class ContextMenuBuilder {
         MenuItem delete = new MenuItem("削除");
         delete.setOnAction(e -> vm.delete(List.of(target)));
         return delete;
+    }
+
+    /** 複製メニュー項目（改修: 元より少し右下へ配置。1回 = 1 Undo）。 */
+    private static MenuItem duplicateItem(PdfAnnotationObject target, AnnotationViewModel vm) {
+        MenuItem duplicate = new MenuItem("複製");
+        duplicate.setOnAction(e -> vm.duplicate(target));
+        return duplicate;
     }
 
     // ------------------------------------------------- text selection (仕様10)
