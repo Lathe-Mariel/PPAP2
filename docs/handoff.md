@@ -35,6 +35,7 @@
 - 2026-11-29: 赤入れ一覧のアイテムをクリックしたときに、一覧がスクロールしないよう修正。一覧クリック起点のジャンプ中は `suppressScroll` フラグで `scrollTo` を抑止する（PDF側の選択による該当行へのスクロールは維持）
 - 2026-11-29: コメント一覧パネルを削除し、代わりに「作業一覧」パネルを追加（改修）。ファイルを開いてから編集した項目をセッション内だけで一覧表示する（永続化しない）。`MainViewModel.refreshWorkItems` が `isDirty` の立った annotation を `editedAnnotations`（LinkedHashSet）へ記録し、保存で clean になっても追跡を維持、ドキュメントから消えたものは除外する。赤入れ一覧と表示部品 `AnnotationListView` を共用し、選択ジャンプ・選択ハイライトも共通。メニュー「表示」−「作業一覧表示」で切替、**デフォルト表示**。`CommentListView` は削除
 - 2026-11-29: 「コメント」ツールの挙動を改修。コメント生成直後は選択状態になり、コメントアイコンをドラッグすると位置を移動できる（従来は新規コメントが生成されていた）。選択中に何もない場所をクリックすると、新規生成せず選択解除のみを行う。解除後のクリックで新規コメントを生成できる。`AnnotationOverlayController.pressed` のコメント分岐（選択＋ドラッグ開始）と `handlePagePressed` の `COMMENT` 分岐（`deselectSelectedComment`）で判定
+- 2026-11-29: Text Select の2段組対応（改修）。従来は「直前の文字と同じ高さなら同一行」で行を作っていたため、左右の段が同じ高さに並ぶ2段組PDFでは行がページ幅いっぱいに連結され、片方の段の複数行選択が他方の段を巻き込んでいた。新規 `service/TextLineLayout` で、行の高さの重なりで行の帯を作り、行カバレッジ（各Xを覆う行数）の谷から縦の段間を検出し、段ごとに行を分割して読み順（左段→右段）に並べる。`MarkerHighlightService.selectGlyphs`（ドラッグ選択・マーカーハイライト）と `TextSelectionViewModel`（単語・行選択）が共用。段をまたぐ見出し行は分割しない。単段組・短い段・段をまたぐ見出しをテスト（`TextLineLayoutTest` 6件、`TextSelectionColumnTest` 5件）
 - **残作業**: `docs/manual-test.md` の手動確認の実施（特に ペンタブ実機、保存PDFをAcrobat/Chromeで開く確認）
 
 ## 3. 新PCでの環境構築

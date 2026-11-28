@@ -132,4 +132,37 @@ class MarkerHighlightServiceTest {
                 List.of(), new Point2D(10, 10), new Point2D(50, 50));
         assertTrue(quads.isEmpty(), "テキストなしページはフォールバック（矩形）へ");
     }
+
+    /** 左段 x=50..249、右段 x=300..499 の2段組を模した文字群。 */
+    private static List<Glyph> twoColumnGlyphs(int rows) {
+        List<Glyph> glyphs = new java.util.ArrayList<>();
+        for (int row = 0; row < rows; row++) {
+            double y = 100 + row * 14;
+            for (int i = 0; i < 20; i++) {
+                glyphs.add(new Glyph("L", new Rectangle2D(50 + i * 10, y, 9, 10)));
+            }
+            for (int i = 0; i < 20; i++) {
+                glyphs.add(new Glyph("R", new Rectangle2D(300 + i * 10, y, 9, 10)));
+            }
+        }
+        return glyphs;
+    }
+
+    @Test
+    void twoColumnDragSelectsOnlyOneColumn() {
+        List<Glyph> twoCol = twoColumnGlyphs(8);
+        // 左段の2行目 → 4行目（行の両端を超えた位置から）
+        Point2D start = new Point2D(45, 114);
+        Point2D end = new Point2D(260, 142);
+
+        List<Glyph> selected = MarkerHighlightService.selectGlyphs(twoCol, start, end);
+        assertEquals(60, selected.size(), "左段の3行 × 20文字");
+        assertTrue(selected.stream().allMatch(g -> g.bounds().getMaxX() < 290),
+                "右段の文字を含まない");
+
+        List<Rectangle2D> quads = MarkerHighlightService.computeQuads(twoCol, start, end);
+        assertEquals(3, quads.size(), "3行分の矩形");
+        assertTrue(quads.stream().allMatch(q -> q.getMaxX() < 300),
+                "矩形も左段に収まる");
+    }
 }

@@ -37,10 +37,13 @@ public final class MarkerHighlightService {
     /**
      * ドラッグ（始点→終点、表示空間）がなぞったテキストを選ぶ（読み順の文字列）。
      * 始点がテキスト行から離れている（スナップしない）場合は空リスト。
+     *
+     * <p>行は {@link TextLineLayout} で段（カラム）を考慮して分割する（改修）。
+     * 2段組のPDFでは、片方の段を縦になぞった選択が他方の段へ広がらない。</p>
      */
     public static List<Glyph> selectGlyphs(List<Glyph> glyphs, Point2D start,
             Point2D end) {
-        List<List<Glyph>> lines = clusterLines(glyphs);
+        List<TextLineLayout.Line> lines = TextLineLayout.lines(glyphs);
         if (lines.isEmpty()) {
             return List.of();
         }
@@ -54,7 +57,7 @@ public final class MarkerHighlightService {
                 || (last == first && end.getX() >= start.getX());
         List<Glyph> selected = new ArrayList<>();
         for (int i = Math.min(first, last); i <= Math.max(first, last); i++) {
-            for (Glyph g : lines.get(i)) {
+            for (Glyph g : lines.get(i).glyphs()) {
                 if (inXRange(g, i, first, last, forward, start, end)) {
                     selected.add(g);
                 }
@@ -110,23 +113,6 @@ public final class MarkerHighlightService {
 
     // ----------------------------------------------------------------- lines
 
-    /** 文字列を読み順に行クラスタへ分割する（TextSelectionViewModel と同じ基準）。 */
-    private static List<List<Glyph>> clusterLines(List<Glyph> glyphs) {
-        List<List<Glyph>> lines = new ArrayList<>();
-        List<Glyph> current = new ArrayList<>();
-        for (Glyph g : glyphs) {
-            if (!current.isEmpty() && !sameLine(current.get(current.size() - 1), g)) {
-                lines.add(current);
-                current = new ArrayList<>();
-            }
-            current.add(g);
-        }
-        if (!current.isEmpty()) {
-            lines.add(current);
-        }
-        return lines;
-    }
-
     /** 2文字が同じ視覚行に属するか（高さの過半が重なる）。 */
     private static boolean sameLine(Glyph a, Glyph b) {
         double top = Math.max(a.bounds().getMinY(), b.bounds().getMinY());
@@ -135,13 +121,13 @@ public final class MarkerHighlightService {
     }
 
     /** 点に最も近い行のインデックス。limitDistance が true なら遠すぎる場合は -1。 */
-    private static int nearestLine(List<List<Glyph>> lines, Point2D point,
+    private static int nearestLine(List<TextLineLayout.Line> lines, Point2D point,
             boolean limitDistance) {
         int best = -1;
         double bestDist = Double.MAX_VALUE;
         double bestHeight = 1;
         for (int i = 0; i < lines.size(); i++) {
-            Rectangle2D b = union(lines.get(i));
+            Rectangle2D b = lines.get(i).bounds();
             double d = distance(point, b);
             if (d < bestDist) {
                 bestDist = d;

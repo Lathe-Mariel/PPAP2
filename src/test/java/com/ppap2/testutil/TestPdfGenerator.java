@@ -67,6 +67,38 @@ public final class TestPdfGenerator {
         return file;
     }
 
+    /**
+     * 2段組テキストPDFを生成する（Text Select の段対応テスト用）。
+     * 左段は "left line N alpha beta gamma"、右段は "right line N delta epsilon zeta"。
+     */
+    public static Path generateTwoColumnTextPdf(Path file, int lines) throws IOException {
+        try (PDDocument doc = new PDDocument()) {
+            PDPage page = new PDPage(PDRectangle.A4);
+            doc.addPage(page);
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                float leftX = 50;
+                float rightX = 330;
+                float topY = 750;
+                float lineHeight = 18;
+                for (int i = 0; i < lines; i++) {
+                    float y = topY - i * lineHeight;
+                    cs.beginText();
+                    cs.setFont(new PDType1Font(FontName.HELVETICA), 11);
+                    cs.newLineAtOffset(leftX, y);
+                    cs.showText("left line " + (i + 1) + " alpha beta gamma");
+                    cs.endText();
+                    cs.beginText();
+                    cs.setFont(new PDType1Font(FontName.HELVETICA), 11);
+                    cs.newLineAtOffset(rightX, y);
+                    cs.showText("right line " + (i + 1) + " delta epsilon zeta");
+                    cs.endText();
+                }
+            }
+            doc.save(file.toFile());
+        }
+        return file;
+    }
+
     /** 画像のみのページ（スキャン相当・テキストなし）を末尾に1ページ追加したPDFを生成する。 */
     public static Path generateScanPdf(Path file) throws IOException {
         try (PDDocument doc = new PDDocument()) {

@@ -10,6 +10,7 @@ import com.ppap2.model.PdfSelection;
 import com.ppap2.model.TextMemoAnnotation;
 import com.ppap2.service.MarkerHighlightService;
 import com.ppap2.service.PageCoordinateMapper;
+import com.ppap2.service.TextLineLayout;
 
 import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleObjectProperty;
@@ -80,16 +81,28 @@ public final class TextSelectionViewModel {
             selection.set(new PdfSelection(page.getPageIndex(), "", List.of()));
             return;
         }
+        // 単語は同じ視覚行（同一段）の中だけで前後に広げる（改修: 2段組対応）。
+        // 段をまたいだり、行をまたいでページ全体を1語として扱ったりしない。
+        List<Glyph> line = lineGlyphs(glyphs, glyphs.get(index));
+        if (line == null) {
+            selection.set(new PdfSelection(page.getPageIndex(), "", List.of()));
+            return;
+        }
+        int inLine = indexOfSame(line, glyphs.get(index));
+        if (inLine < 0) {
+            selection.set(new PdfSelection(page.getPageIndex(), "", List.of()));
+            return;
+        }
         // 前後に空白を挟まない範囲を単語とする
-        int from = index;
-        while (from > 0 && !glyphs.get(from - 1).isWhitespace()) {
+        int from = inLine;
+        while (from > 0 && !line.get(from - 1).isWhitespace()) {
             from--;
         }
-        int to = index;
-        while (to + 1 < glyphs.size() && !glyphs.get(to + 1).isWhitespace()) {
+        int to = inLine;
+        while (to + 1 < line.size() && !line.get(to + 1).isWhitespace()) {
             to++;
         }
-        setSelected(page, glyphs.subList(from, to + 1));
+        setSelected(page, line.subList(from, to + 1));
     }
 
     /** トリプルクリック = 行選択。 */
@@ -101,12 +114,13 @@ public final class TextSelectionViewModel {
             selection.set(new PdfSelection(page.getPageIndex(), "", List.of()));
             return;
         }
-        List<Integer> line = sameLineGlyphs(glyphs, index);
-        List<Glyph> selected = new ArrayList<>();
-        for (int i : line) {
-            selected.add(glyphs.get(i));
+        // 2段組では段ごとの行になる（改修: ページ幅いっぱいの1行にしない）
+        List<Glyph> line = lineGlyphs(glyphs, glyphs.get(index));
+        if (line == null) {
+            selection.set(new PdfSelection(page.getPageIndex(), "", List.of()));
+            return;
         }
-        setSelected(page, selected);
+        setSelected(page, line);
     }
 
     /**
@@ -162,15 +176,21 @@ public final class TextSelectionViewModel {
         return bottom - top > Math.min(a.bounds().getHeight(), b.bounds().getHeight()) / 2;
     }
 
-    /** index と同じ行の文字インデックス一覧。 */
-    private static List<Integer> sameLineGlyphs(List<Glyph> glyphs, int index) {
-        List<Integer> result = new ArrayList<>();
+    /** 指定文字が属する段内の行の文字一覧。見つからなければ null。 */
+    private static List<Glyph> lineGlyphs(List<Glyph> glyphs, Glyph target) {
+        TextLineLayout.Line line = TextLineLayout.lineContaining(
+                TextLineLayout.lines(glyphs), target);
+        return line == null ? null : line.glyphs();
+    }
+
+    /** リスト内の同一インスタンスのインデックス（Glyph は値等価のため == で探す）。 */
+    private static int indexOfSame(List<Glyph> glyphs, Glyph target) {
         for (int i = 0; i < glyphs.size(); i++) {
-            if (sameLine(glyphs.get(i), glyphs.get(index))) {
-                result.add(i);
+            if (glyphs.get(i) == target) {
+                return i;
             }
         }
-        return result;
+        return -1;
     }
 
     private static Rectangle2D union(List<Glyph> glyphs) {
