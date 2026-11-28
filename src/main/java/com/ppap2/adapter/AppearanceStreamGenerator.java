@@ -1,7 +1,14 @@
 package com.ppap2.adapter;
 
+import java.awt.geom.AffineTransform;
+import java.awt.geom.GeneralPath;
+import java.awt.geom.Path2D;
+import java.awt.geom.PathIterator;
 import java.io.IOException;
 
+import org.apache.fontbox.ttf.CmapLookup;
+import org.apache.fontbox.ttf.GlyphData;
+import org.apache.fontbox.ttf.TrueTypeFont;
 import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -14,7 +21,6 @@ import org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream;
-import org.apache.pdfbox.pdmodel.font.PDFont;
 import org.apache.pdfbox.util.Matrix;
 
 import com.ppap2.model.ArrowStyle;
@@ -47,11 +53,11 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
     private static final double KAPPA = 0.5522847498;
 
     private final PDDocument document;
-    private final PdfFontResolver fontResolver;
+    private final MemoFontResolver fontResolver;
 
     public AppearanceStreamGenerator(PDDocument document) {
         this.document = document;
-        this.fontResolver = new PdfFontResolver(document);
+        this.fontResolver = new MemoFontResolver();
     }
 
     @Override
@@ -74,21 +80,8 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
         }
     }
 
-    /**
-     * 改修: 今回の保存で appearance を再生成するテキストメモ（新規・編集済み）の本文を
-     * フォントサブセットの対象文字として登録する。フォント生成より前に全メモの文字を
-     * 集めないと、後に生成するメモの文字がサブセットから漏れる。
-     */
-    public void collectMemoText(com.ppap2.model.PdfDocument doc) {
-        for (com.ppap2.model.PdfPage page : doc.getPages()) {
-            for (PdfAnnotationObject model : page.getAnnotations()) {
-                if (model instanceof TextMemoAnnotation memo
-                        && (model.getOriginal().isEmpty() || model.isDirty())) {
-                    fontResolver.addText(memo.getText());
-                }
-            }
-        }
-    }
+    // PDFBox 標準のサブセット埋め込みは showText 時に使用文字を追跡するため、
+    // 事前の文字収集は不要。
 
     // ------------------------------------------------------------ Text icon
 
@@ -132,12 +125,11 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
         double w = model.getBounds().getWidth();
         double h = model.getBounds().getHeight();
         PDAppearanceStream form = createForm(annotation, (float) w, (float) h);
-        // 改修: 本文が空のメモはフォントを埋め込まない（空のサブセットは cmap を持てず、
-        // Acrobat の埋め込みフォント警告の原因になる）
+        // 改修: 埋め込みフォントを使わず、グリフのベクターアウトラインで描画する。
+        // Acrobat は注釈の appearance に埋め込みフォントがあると「埋め込みフォントを
+        // 抽出できません」と警告し、フォントによってはテキストが表示されない。
         boolean hasText = !model.getText().isBlank();
-        PDFont font = hasText ? fontResolver.resolve(model.getFontFamily()) : null;
-        PDResources resources = form.getResources();
-        COSName fontName = font == null ? null : resources.add(font);
+        TrueTypeFont font = hasText ? fontResolver.resolve(model.getFontFamily()) : null;
 
         float fontSize = model.getFontSize();
         float ascent = fontSize * 0.88f;
@@ -179,12 +171,107 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
                     continue;
                 }
                 Matrix tm = textMatrix(model.getRotation(), i, ascent, lineH, (float) w, (float) h);
-                cs.beginText();
-                cs.setFont(font, fontSize);
-                cs.setTextMatrix(tm);
-                cs.showText(lines[i]);
-                cs.endText();
+                drawOutlineText(cs, font, lines[i], fontSize, tm);
             }
+        }
+    }
+
+    /** 1行分の文字をグリフアウトラインで描画する。 */
+    private void drawOutlineText(PDPageContentStream cs, TrueTypeFont font, String text,
+            float fontSize, Matrix tm) throws IOException {
+        GeneralPath path = buildLinePath(font, text, fontSize);
+        if (path == null) {
+            return;
+        }
+        cs.saveGraphicsState();
+        cs.transform(tm);
+        fillPath(cs, path);
+        cs.restoreGraphicsState();
+    }
+
+    /**
+     * 文字列をグリフのベクターアウトライン（テキスト空間・ベースライン原点）へ変換する。
+     * 描くグリフが無い場合は null。
+     */
+    private static GeneralPath buildLinePath(TrueTypeFont font, String text, float fontSize)
+            throws IOException {
+        CmapLookup cmap = font.getUnicodeCmapLookup(false);
+        if (cmap == null) {
+            return null;
+        }
+        double scale = fontSize / (double) font.getUnitsPerEm();
+        GeneralPath result = new GeneralPath(Path2D.WIND_NON_ZERO);
+        double penX = 0;
+        for (int codePoint : text.codePoints().toArray()) {
+            int gid = cmap.getGlyphId(codePoint);
+            GlyphData glyph = font.getGlyph().getGlyph(gid);
+            if (glyph != null) {
+                GeneralPath glyphPath = glyph.getPath();
+                if (glyphPath != null) {
+                    AffineTransform at = new AffineTransform();
+                    at.translate(penX, 0);
+                    at.scale(scale, scale);
+                    result.append(glyphPath.getPathIterator(at), false);
+                }
+            }
+            penX += font.getAdvanceWidth(gid) * scale;
+        }
+        return result.getCurrentPoint() == null ? null : result;
+    }
+
+    /** GeneralPath を PDF の塗りつぶしパスとして出力する（非ゼロワインディング）。 */
+    private static void fillPath(PDPageContentStream cs, GeneralPath path) throws IOException {
+        double[] c = new double[6];
+        double startX = 0;
+        double startY = 0;
+        double currX = 0;
+        double currY = 0;
+        boolean emitted = false;
+        for (PathIterator it = path.getPathIterator(null); !it.isDone(); it.next()) {
+            switch (it.currentSegment(c)) {
+                case PathIterator.SEG_MOVETO -> {
+                    cs.moveTo((float) c[0], (float) c[1]);
+                    startX = currX = c[0];
+                    startY = currY = c[1];
+                    emitted = true;
+                }
+                case PathIterator.SEG_LINETO -> {
+                    cs.lineTo((float) c[0], (float) c[1]);
+                    currX = c[0];
+                    currY = c[1];
+                }
+                case PathIterator.SEG_QUADTO -> {
+                    // PDF に2次ベジェは無いため3次ベジェへ変換する
+                    double qx = c[0];
+                    double qy = c[1];
+                    double x = c[2];
+                    double y = c[3];
+                    double c1x = currX + 2.0 / 3.0 * (qx - currX);
+                    double c1y = currY + 2.0 / 3.0 * (qy - currY);
+                    double c2x = x + 2.0 / 3.0 * (qx - x);
+                    double c2y = y + 2.0 / 3.0 * (qy - y);
+                    cs.curveTo((float) c1x, (float) c1y,
+                            (float) c2x, (float) c2y, (float) x, (float) y);
+                    currX = x;
+                    currY = y;
+                }
+                case PathIterator.SEG_CUBICTO -> {
+                    cs.curveTo((float) c[0], (float) c[1], (float) c[2], (float) c[3],
+                            (float) c[4], (float) c[5]);
+                    currX = c[4];
+                    currY = c[5];
+                }
+                case PathIterator.SEG_CLOSE -> {
+                    cs.closePath();
+                    currX = startX;
+                    currY = startY;
+                }
+                default -> {
+                }
+            }
+        }
+        if (emitted) {
+            cs.fill();
         }
     }
 

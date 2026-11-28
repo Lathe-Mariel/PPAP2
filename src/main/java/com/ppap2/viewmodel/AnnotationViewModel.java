@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
+import com.ppap2.command.AddAnnotationsCommand;
 import com.ppap2.command.AddCommentCommand;
 import com.ppap2.command.AddHighlightCommand;
 import com.ppap2.command.AddImageCommand;
@@ -22,6 +23,7 @@ import com.ppap2.command.MoveObjectCommand;
 import com.ppap2.command.PropertyChangeCommand;
 import com.ppap2.command.UndoManager;
 import com.ppap2.command.UndoableCommand;
+import com.ppap2.model.AnnotationGroup;
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.CommentStatus;
 import com.ppap2.model.ArrowStyle;
@@ -31,6 +33,7 @@ import com.ppap2.model.InkAnnotation;
 import com.ppap2.model.LineAnnotation;
 import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.model.PdfPage;
+import com.ppap2.model.PdfSelection;
 import com.ppap2.model.ShapeAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
 import com.ppap2.service.PageCoordinateMapper;
@@ -82,7 +85,7 @@ public final class AnnotationViewModel {
 
     /**
      * 選択を1件にする（null で全解除）。
-     * 校正指示グループのメンバーは構成メンバー全体を選択する（仕様17: グループ単位）。
+     * グループ化された annotation は構成メンバー全体を選択する。
      */
     public void select(PdfAnnotationObject annotation, PdfPage page) {
         if (annotation == null) {
@@ -107,8 +110,8 @@ public final class AnnotationViewModel {
 
     /**
      * 複数の annotation をまとめて選択する（投げ縄選択）。空リストで全解除。
-     * 選択対象に校正指示グループのメンバーが含まれる場合は、構成メンバー全体を
-     * 選択へ追加する（仕様17: グループ単位）。
+     * 選択対象にグループ化された annotation が含まれる場合は、構成メンバー全体を
+     * 選択へ追加する（グループ単位）。
      */
     public void selectMultiple(List<PdfAnnotationObject> items, PdfPage page) {
         if (items.isEmpty()) {
@@ -167,6 +170,39 @@ public final class AnnotationViewModel {
         select(annotation, page);
     }
 
+    /** トルツメの取消線の色（校正赤字）。 */
+    private static final Color TORITSUME_COLOR = Color.rgb(220, 40, 40);
+    private static final float TORITSUME_STROKE_WIDTH = 1.5f;
+
+    /**
+     * Text Select の選択行に取消線を引く（トルツメ・仕様19。1回 = 1 Undo）。
+     *
+     * <p>複数行は1グループとして束ね、グループ単位で選択・移動・削除できる。</p>
+     *
+     * @return 追加した取消線（選択が空なら空リスト）
+     */
+    public List<PdfAnnotationObject> addToritsume(PdfPage page, PdfSelection selection) {
+        if (page == null || selection == null || selection.isEmpty()) {
+            return List.of();
+        }
+        AnnotationGroup group = new AnnotationGroup();
+        List<PdfAnnotationObject> members = new ArrayList<>();
+        for (Rectangle2D line : selection.getLineRects()) {
+            double y = (line.getMinY() + line.getMaxY()) / 2;
+            LineAnnotation strike = new LineAnnotation(
+                    PageCoordinateMapper.toUser(line.getMinX(), y, page),
+                    PageCoordinateMapper.toUser(line.getMaxX(), y, page),
+                    TORITSUME_COLOR, TORITSUME_STROKE_WIDTH, ArrowStyle.NONE);
+            group.add(strike);
+            members.add(strike);
+        }
+        if (members.isEmpty()) {
+            return List.of();
+        }
+        execute(new AddAnnotationsCommand(page, members, "トルツメ"));
+        return members;
+    }
+
     // ------------------------------------------------------------------ move
 
     /** ドラッグ中のライブ移動（Model を直接変更、履歴未登録）。 */
@@ -197,7 +233,7 @@ public final class AnnotationViewModel {
 
     /**
      * 選択中（または指定）の annotation を削除する。
-     * 校正指示グループのメンバーは構成メンバー全体をまとめて削除する（仕様17）。
+     * グループ化された annotation は構成メンバー全体をまとめて削除する。
      */
     public void delete(List<PdfAnnotationObject> targets) {
         if (targets.isEmpty()) {
@@ -508,6 +544,190 @@ public final class AnnotationViewModel {
                     image.setRotation(old);
                     image.swapBounds();
                 }));
+    }
+
+    // ------------------------------------------------- multi-target operations
+
+    /**
+     * 複数対象への属性変更を1 Undo にまとめる（コンテキストメニューの複数選択用）。
+     * getter で変更前の値を取得し、setter で適用・復元する。
+     */
+    private <S> void changeAll(String description, List<PdfAnnotationObject> targets,
+            java.util.function.Function<PdfAnnotationObject, S> getter,
+            java.util.function.BiConsumer<PdfAnnotationObject, S> setter, S newValue) {
+        List<UndoableCommand> commands = new ArrayList<>();
+        for (PdfAnnotationObject target : targets) {
+            S old = getter.apply(target);
+            if (Objects.equals(old, newValue)) {
+                continue;
+            }
+            commands.add(new PropertyChangeCommand(description,
+                    () -> setter.accept(target, newValue),
+                    () -> setter.accept(target, old)));
+        }
+        executeAll(commands, description);
+    }
+
+    /** 複数コマンドを1 Undo にまとめて実行する（空なら何もしない）。 */
+    private void executeAll(List<UndoableCommand> commands, String description) {
+        if (commands.isEmpty()) {
+            return;
+        }
+        UndoableCommand command = commands.size() == 1
+                ? commands.get(0) : new CompositeCommand(description, commands);
+        undoManager.execute(command);
+        notifyModified();
+    }
+
+    /** 複数対象の色変更（1 Undo）。 */
+    public void changeColorAll(List<PdfAnnotationObject> targets, Color newColor) {
+        changeAll("色変更", targets, PdfAnnotationObject::getColor,
+                PdfAnnotationObject::setColor, newColor);
+    }
+
+    /** 複数テキストメモのフォント変更（1 Undo）。 */
+    public void changeMemoFontFamilyAll(List<PdfAnnotationObject> targets, String family) {
+        changeAll("フォント変更", targets,
+                a -> ((TextMemoAnnotation) a).getFontFamily(),
+                (a, v) -> ((TextMemoAnnotation) a).setFontFamily(v), family);
+    }
+
+    /** 複数テキストメモのフォントサイズ変更（1 Undo）。 */
+    public void changeMemoFontSizeAll(List<PdfAnnotationObject> targets, float size) {
+        changeAll("フォントサイズ変更", targets,
+                a -> ((TextMemoAnnotation) a).getFontSize(),
+                (a, v) -> ((TextMemoAnnotation) a).setFontSize(v), size);
+    }
+
+    /** 複数テキストメモの塗りつぶし色変更（1 Undo・null = カラーなし）。 */
+    public void changeMemoFillColorAll(List<PdfAnnotationObject> targets, Color color) {
+        changeAll("塗りつぶし色変更", targets,
+                a -> ((TextMemoAnnotation) a).getFillColor(),
+                (a, v) -> ((TextMemoAnnotation) a).setFillColor(v), color);
+    }
+
+    /** 複数テキストメモの境界線色変更（1 Undo・null = カラーなし）。 */
+    public void changeMemoBorderColorAll(List<PdfAnnotationObject> targets, Color color) {
+        changeAll("境界線色変更", targets,
+                a -> ((TextMemoAnnotation) a).getBorderColor(),
+                (a, v) -> ((TextMemoAnnotation) a).setBorderColor(v), color);
+    }
+
+    /** 複数テキストメモの境界線スタイル変更（1 Undo）。 */
+    public void changeMemoBorderStyleAll(List<PdfAnnotationObject> targets,
+            TextMemoAnnotation.BorderStyle style) {
+        changeAll("境界線スタイル変更", targets,
+                a -> ((TextMemoAnnotation) a).getBorderStyle(),
+                (a, v) -> ((TextMemoAnnotation) a).setBorderStyle(v), style);
+    }
+
+    /** 複数図形・手書きの線幅変更（1 Undo）。 */
+    public void changeStrokeWidthAll(List<PdfAnnotationObject> targets, float width) {
+        changeAll("線幅変更", targets, AnnotationViewModel::strokeWidthOf,
+                AnnotationViewModel::applyStrokeWidth, width);
+    }
+
+    /** 複数テキストメモ・手書きの不透明度変更（1 Undo）。 */
+    public void changeOpacityAll(List<PdfAnnotationObject> targets, double opacity) {
+        changeAll("不透明度変更", targets,
+                a -> a instanceof TextMemoAnnotation memo
+                        ? memo.getOpacity() : ((InkAnnotation) a).getOpacity(),
+                (a, v) -> {
+                    if (a instanceof TextMemoAnnotation memo) {
+                        memo.setOpacity(v);
+                    } else {
+                        ((InkAnnotation) a).setOpacity(v);
+                    }
+                }, opacity);
+    }
+
+    /** 複数テキストメモ・画像の90度回転（1 Undo）。 */
+    public void rotate90All(List<PdfAnnotationObject> targets) {
+        List<UndoableCommand> commands = new ArrayList<>();
+        for (PdfAnnotationObject target : targets) {
+            if (target instanceof TextMemoAnnotation memo) {
+                commands.add(new PropertyChangeCommand("回転",
+                        memo::rotateBy90, memo::rotateByMinus90));
+            } else if (target instanceof ImageAnnotation image) {
+                double old = image.getRotation();
+                commands.add(new PropertyChangeCommand("回転",
+                        () -> {
+                            image.setRotation((old + 90) % 360);
+                            image.swapBounds();
+                        },
+                        () -> {
+                            image.setRotation(old);
+                            image.swapBounds();
+                        }));
+            }
+        }
+        executeAll(commands, "回転");
+    }
+
+    /** 複数直線の回転（1 Undo）。 */
+    public void rotateLinesAll(List<PdfAnnotationObject> targets, double degrees) {
+        List<UndoableCommand> commands = new ArrayList<>();
+        for (PdfAnnotationObject target : targets) {
+            if (target instanceof LineAnnotation line) {
+                commands.add(new PropertyChangeCommand("回転",
+                        () -> line.rotate(degrees),
+                        () -> line.rotate(-degrees)));
+            }
+        }
+        executeAll(commands, "回転");
+    }
+
+    /** 複数直線の矢印スタイル変更（1 Undo）。 */
+    public void changeArrowStyleAll(List<PdfAnnotationObject> targets, ArrowStyle style) {
+        changeAll("矢印スタイル変更", targets,
+                a -> ((LineAnnotation) a).getArrowStyle(),
+                (a, v) -> ((LineAnnotation) a).setArrowStyle(v), style);
+    }
+
+    /** 複数画像の拡大縮小（1 Undo）。 */
+    public void scaleImageAll(List<PdfAnnotationObject> targets, double factor) {
+        List<UndoableCommand> commands = new ArrayList<>();
+        for (PdfAnnotationObject target : targets) {
+            if (target instanceof ImageAnnotation image) {
+                commands.add(new PropertyChangeCommand("拡大縮小",
+                        () -> image.scale(factor),
+                        () -> image.scale(1 / factor)));
+            }
+        }
+        executeAll(commands, "拡大縮小");
+    }
+
+    /**
+     * 複数 annotation の複製（1 Undo）。元より少し右下へずらして配置し、
+     * 複製した annotation をまとめて選択する。
+     */
+    public List<PdfAnnotationObject> duplicateAll(List<PdfAnnotationObject> targets) {
+        List<PdfAnnotationObject> copies = new ArrayList<>();
+        List<UndoableCommand> commands = new ArrayList<>();
+        for (PdfAnnotationObject target : targets) {
+            PdfPage page = pageLookup.pageOf(target);
+            PdfAnnotationObject copy = target.copy();
+            if (page == null || copy == null) {
+                continue;
+            }
+            Point2D origin = PageCoordinateMapper.toUser(0, 0, page);
+            Point2D offset = PageCoordinateMapper.toUser(
+                    DUPLICATE_OFFSET, DUPLICATE_OFFSET, page);
+            copy.translate(offset.getX() - origin.getX(), offset.getY() - origin.getY());
+            commands.add(new DuplicateObjectCommand(page, copy));
+            copies.add(copy);
+        }
+        if (commands.isEmpty()) {
+            return List.of();
+        }
+        executeAll(commands, "複製");
+        // 投げ縄選択は同一ページ内のため、複製も同じページにまとめて選択する
+        PdfPage page = pageLookup.pageOf(copies.get(0));
+        if (page != null) {
+            selection.setAll(copies);
+            selectionPage.set(page);
+        }
+        return copies;
     }
 
     // ----------------------------------------------------------------- misc

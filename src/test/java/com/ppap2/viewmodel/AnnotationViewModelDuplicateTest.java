@@ -63,7 +63,7 @@ class AnnotationViewModelDuplicateTest {
             assertTrue(vm.getSelection().contains(copy), "複製が選択される");
             assertTrue(copy.isDirty(), "複製は新規（要保存）");
             assertTrue(copy.getOriginal().isEmpty(), "複製は元PDAnnotationを持たない");
-            assertTrue(copy.getGroupId().isEmpty(), "複製は校正グループに参加しない");
+            assertTrue(copy.getGroupId().isEmpty(), "複製はグループに参加しない");
 
             // 1回の複製 = 1 Undo
             undoManager.undo();

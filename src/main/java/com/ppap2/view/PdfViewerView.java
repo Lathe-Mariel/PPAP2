@@ -239,7 +239,11 @@ public final class PdfViewerView {
         }
         Bounds engineBounds = engine.getBoundsInParent();
         double slotY = engineBounds.getMinY() + engine.slotTopY(index);
-        double viewportH = scrollPane.getHeight();
+        // 改修: ScrollPane の外寸ではなく実際のビューポート寸法でスクロール量を求める
+        // （スクロールバー・ヘッダ分だけ外寸が大きいため、最終ページでずれる）
+        Bounds viewport = scrollPane.getViewportBounds();
+        double viewportH = viewport == null || viewport.getHeight() <= 0
+                ? scrollPane.getHeight() : viewport.getHeight();
         double maxScroll = Math.max(0, content.getHeight() - viewportH);
         scrollChangeFromState = true;
         try {
@@ -260,12 +264,22 @@ public final class PdfViewerView {
      */
     private void updateVisibleAndTrack() {
         updateVisible();
-        if (pageTrackSuppressed) {
+        // 状態→スクロールの反映中（プログラム移動）は、途中の vvalue 変化で
+        // ページを追跡し直さない（呼び出し元が反映後に改めて追跡する）
+        if (pageTrackSuppressed || scrollChangeFromState) {
             return;
         }
         int top = engine.getTopVisiblePage();
         if (top >= 0) {
             int topPage = top + 1;
+            // 改修: 最下部までスクロールしている場合は最終ページを現在ページとする。
+            // 最終ページがビューポートより短いと、最上部の可視ページが前ページのままに
+            // なり、ページ番号表示だけが最終ページ-1で止まるため。
+            if (topPage < vm.getPageCount()
+                    && vm.getPageLayout() != PdfViewerViewModel.PageLayout.SINGLE
+                    && isAtScrollBottom()) {
+                topPage = vm.getPageCount();
+            }
             if (topPage != state.getPage()) {
                 pageChangeFromScroll = true;
                 try {
@@ -280,6 +294,11 @@ public final class PdfViewerView {
         }
     }
 
+    /** スクロールが最下部に達しているか。 */
+    private boolean isAtScrollBottom() {
+        return scrollPane.getVvalue() >= scrollPane.getVmax() - 1e-6;
+    }
+
     private void updateVisible() {
         PdfDocument doc = vm.getDocument();
         if (doc == null) {
@@ -287,8 +306,12 @@ public final class PdfViewerView {
             return;
         }
         Bounds engineBounds = engine.getBoundsInParent();
-        double viewportW = scrollPane.getWidth();
-        double viewportH = scrollPane.getHeight();
+        // 改修: 実際のビューポート寸法を使う（外寸との差で最終ページの追跡がずれるため）
+        Bounds viewport = scrollPane.getViewportBounds();
+        double viewportW = viewport == null || viewport.getWidth() <= 0
+                ? scrollPane.getWidth() : viewport.getWidth();
+        double viewportH = viewport == null || viewport.getHeight() <= 0
+                ? scrollPane.getHeight() : viewport.getHeight();
         double contentW = content.getWidth();
         double contentH = content.getHeight();
         double scrollX = scrollPane.getHvalue() * Math.max(0, contentW - viewportW);

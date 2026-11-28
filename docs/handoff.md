@@ -15,13 +15,15 @@
 ## 2. 現在の状態
 
 - **計画フェーズ0〜7 すべて完了**。仕様25領域すべて実装済み。
-- 自動テスト **74件すべて合格** (`./mvnw verify` = BUILD SUCCESS)
+- 自動テスト **92件すべて合格** (`./mvnw verify` = BUILD SUCCESS)
 - スモークテスト (`timeout 40 ./mvnw javafx:run`、exit 143 はタイムアウトkillによる正常) エラーなし
 - 2026-11-09: ユーザー指摘のズーム不具合4件を修正済み
   1. `PageLayoutEngine.setZoom` が実体化済みページの画像・annotationオーバーレイを更新していなかった → `updateSize(zoom)` + 再ラスタ依頼を追加
   2. Ctrl+ホイールの方向が逆だった → 上回転=拡大へ修正
   3. マウス位置中心のズーム補正が無効だった（pickedノード相対座標の誤用 + レイアウト前の古い寸法で計算）→ シーン座標 + 二重runLaterでレイアウト確定後に補正
   4. ピンチズームに中心補正がなかった → ZOOM_STARTED でアンカー記録、ZOOM で冪等補正
+- 2026-11-28: 「次ページ」で最終ページへ移動してもページ番号が最終ページ-1のままになる問題を修正。ScrollPane の外寸ではなく `getViewportBounds()` で可視領域を計算し、最下部スクロール時は最終ページを現在ページとして追跡する
+- 2026-11-28: コメントアイコンの右クリックでコメント編集カードが開かないよう修正（左クリック時のみ開く）。右クリックはコンテキストメニューのみ
 - **残作業**: `docs/manual-test.md` の手動確認の実施（特に ペンタブ実機、保存PDFをAcrobat/Chromeで開く確認）
 
 ## 3. 新PCでの環境構築
@@ -47,7 +49,7 @@ https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jdk/hotspot/normal/e
 ```bash
 # コマンドプロンプト
 set JAVA_HOME=C:\tools\jdk-21
-mvnw.cmd verify          # コンパイル + JUnit 74件
+mvnw.cmd verify          # コンパイル + JUnit 92件
 mvnw.cmd javafx:run      # アプリ起動 (com.ppap2.view.App)
 
 # Git Bash
@@ -59,37 +61,36 @@ export JAVA_HOME=/c/tools/jdk-21
 - 手動テスト手順書: `docs/manual-test.md`（25領域の全項目）
 - テスト用PDF生成: `src/test/java/com/ppap2/testutil/TestPdfGenerator.java`
 
-## 5. ソース構成 (98ファイル / 約11,300行 + テスト15ファイル)
+## 5. ソース構成 (107ファイル / 約15,400行 + テスト19ファイル)
 
 ```
 src/main/java/com/ppap2/
   model/      真実の源となるメモリモデル。PdfDocument, PdfPage,
               PdfAnnotationObject(abstract), Text/FreeText/Highlight/Ink/Line/
               Square/Circle/Image/Unsupported Annotation, InkStroke, InkPoint,
-              CorrectionObject, CorrectionType, AnnotationGroup, PdfSelection,
+              AnnotationGroup, PdfSelection,
               LinterWord, SearchHit ほか
   adapter/    PdfBoxDocumentAdapter(load/render/save), PdfAnnotationReader/Writer,
               AppearanceStreamGenerator(保存時appearance自前生成),
               TextRectangleExtractor(PDFTextStripper継承・文字矩形抽出),
-              UnsupportedAppearanceRenderer(未対応annotation表示), PdfFontResolver,
+              UnsupportedAppearanceRenderer(未対応annotation表示), MemoFontResolver,
               PageRenderCache(ラスタキャッシュ・0.25刻みスケール), AppPreferences
   command/    UndoableCommand(if), UndoManager(100件上限), annotation系
               (Add/Move/Delete/PropertyChange等), ページ系
               (InsertPage/DeletePages/RotatePages/DuplicatePages/MovePages/
               InsertPdf/MergePdf/SplitPdf), CompositeCommand
   service/    SearchService, LinterService(最長一致), TextNormalizer,
-              AnnotationHitTestService, CorrectionRenderer(9種の校正指示),
-              WebSearchService
+              AnnotationHitTestService, WebSearchService
   viewmodel/  MainViewModel, PdfViewerViewModel(viewA/viewB・ミラー同期),
               ViewerState(page/zoom/scroll), ThumbnailViewModel, 各ツールViewModel,
               PageEditorViewModel, UndoRedoViewModel ほか
   view/       App, MainView, PdfViewerView, PageLayoutEngine(単一/連続/見開き
               仮想化), PageNode, AnnotationNodeFactory, 各annotation Node,
               CommentPopupView, ThumbnailPanelView, ToolPanelView, SearchPanelView,
-              CommentListView, CorrectionPanelView, StatusBarView,
+              CommentListView, StatusBarView,
               ContextMenuBuilder, AnnotationOverlayController ほか
 src/main/resources/css/app.css
-src/test/java/com/ppap2/...  (JUnit 74件 + TestPdfGenerator)
+src/test/java/com/ppap2/...  (JUnit 92件 + TestPdfGenerator)
 ```
 
 ## 6. 主要アーキテクチャ決定
@@ -97,15 +98,16 @@ src/test/java/com/ppap2/...  (JUnit 74件 + TestPdfGenerator)
 - **ページ構造の真実の源は PDDocument**（PdfDocument が ReadWriteLayout 付きで同期ラップ）。ページ操作コマンドは PDPage 参照を保持し、undo は逆操作（insert/remove/rotation復元）
 - **annotation はメモリモデルが真実の源**。保存時、未編集（dirty=false）annotation は元 PDAnnotation を温存し、dirty のみ再生成 → 他ツール製 annotation を破壊しない
 - **描画**: `PDFRenderer.setAnnotationsFilter(a -> false)` でページ本体のみラスタライズ（annotationは二重描画防止＋PDFBoxのappearance自動生成による未編集annotation破壊を防止）。annotation は全て JavaFX ノードでオーバーレイ
-- **保存**: `AppearanceStreamGenerator` が全 annotation の appearance stream を自前生成（Ink可変幅・FreeText日本語フォント埋め込み・Highlight quad塗り・矢印先端・画像XObject）。NeedAppearances は使わない
+- **保存**: `AppearanceStreamGenerator` が全 annotation の appearance stream を自前生成（Ink可変幅・**FreeTextはグリフのベクターアウトライン描画（フォントを埋め込まない）**・Highlight quad塗り・矢印先端・画像XObject）。NeedAppearances は使わない。FreeText の appearance に埋め込みフォントを使うと Acrobat が「埋め込みフォントを抽出できません」と警告し、フォントによってはテキストが表示されないため、アウトライン方式にしている。**上書き保存は同一ディレクトリの一時ファイルへ保存してから置換**（PDFBox は読み込み元を遅延読み込みするため、同一パスへ直接 save すると元PDFの埋め込みフォント・ストリームが破壊され Acrobat で「埋め込みフォントを抽出できません」になる）
 - **画像注釈**: `Subtype=Stamp` + appearance内画像XObject + `/NM` に `ppap2-image:<uuid>` マーカー（自アプリ製=編集可 vs 他ツール製Stamp=未対応扱いの判別）
 - **annotation カスタムキー**: `/PPAP2Status`(コメント状態), `/PPAP2Font`(ゴシック/明朝), `/PPAP2Rot`(メモ・画像回転), `/PPAP2Opacity`(Ink不透明度)
-- **校正指示9種**（削除/挿入/修正/改行/トルツメ/ツメ/アキ/移動/要確認）: `AnnotationGroup`(UUID)で束ね、セッション内はグループ単位で選択・移動・Undo。保存時はメンバー個別の PDAnnotation（FreeText+Line/Square/Circle）へ分解。**groupId は保存PDFに含まれない**（仕様20: 再読込は個別annotation扱い）
+- **トルツメ**（仕様19）: Text Select の選択行の中央に取消線（Line）を引く。複数行は `AnnotationGroup`(UUID)で束ね、セッション内はグループ単位で選択・移動・削除・Undo。**groupId は保存PDFに含まれない**（再読込は個別annotation扱い）
 - **Text Select**: `TextRectangleExtractor extends PDFTextStripper` で文字矩形（Glyph=表示空間矩形）を抽出。ドラッグ矩形→文字中心点の包含、ダブルクリック=単語、トリプル=行、Shift=範囲延長。選択行矩形を QuadPoints 化 → ハイライト/トルツメ生成
+- **投げ縄の複数選択メニュー**: 投げ縄選択（LASSO）では選択を保持したまま右クリックでき、`ContextMenuBuilder.buildForSelection` が全対象に共通する操作だけを表示する（型ごとの能力集合の積）。各操作は `AnnotationViewModel` の `*All` メソッドで選択全体へ適用し、1操作 = 1 Undo（`CompositeCommand`）
+- **日本語IMEのインライン入力**: JavaFX の TextInputControl は IME コンポジションを自前処理しないため、`setInputMethodRequests` + `setOnInputMethodTextChanged` を設定して `InputMethodEvent` を本文へ描き込む `view/InlineImeSupport` を用意。テキストメモのインラインエディタとコメント編集カード（CommentPopupView の TextArea）が共用。コメントカードは Popup をやめシーンルート直下のオーバーレイに置く（Popup はオーナーウィンドウのフォーカスを借りるため、Popup 内の TextArea ではメインシーンの view に IME が有効化されない）
 - **分割表示**: SplitPane(vertical) に PdfViewerView を2インスタンス。ViewerState（page/zoom/scroll）独立、ミラーON時は page/scroll のみ同期（再帰防止ガードあり、ズームは独立）、Swap で状態入替
 - **仮想化**: PageLayoutEngine が全ページ分のスロットを保持し、可視±3倍程度のみ PageNode 実体化、スクロールで差し替え。見開きは表紙（1ページ目）を右側単独配置
 - **ペン入力**: 1ストローク=1 InkAnnotation=1 Undo。筆圧は JavaFX API に存在しないため `InkPoint.pressure` を 0.5 固定で記録（モデルは筆圧保持）。直線補正=移動平均+端点シフト（InkStrokeSmoother）
-- **消しゴム**: ユーザー空間での点線分距離ヒット、release時にまとめ削除=1 Undo
 - **設定**: `java.util.prefs.Preferences` で最近のファイル（最大10）のみ永続化。リンタワードは仕様16により保存対象外（MainViewModel 内 ObservableList でセッション内のみ管理、最大20件・PDFには保存しない）
 - **UndoManager**: 100操作上限、101操作目で最古を破棄。redo() は execute() 再呼び出しのため各コマンドの execute は多回呼び出し安全。Redo 履歴は新操作でクリア。検索・スクロール・ズーム・ページ移動・表示切替は Undo 対象外
 - **ページ構造変更の伝播**: PageEditCommand マーカー → UndoManager afterCommandListener → MainViewModel.refreshAfterCommand → structureVersion++ → PdfViewerView（engine再構築）と MainView（thumbnailVm.rebuild）がリスン

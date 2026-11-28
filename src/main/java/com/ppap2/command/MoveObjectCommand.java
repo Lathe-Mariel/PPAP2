@@ -8,7 +8,7 @@ import com.ppap2.model.PdfAnnotationObject;
 
 /**
  * annotation の移動。ドラッグ開始〜終了で1コマンド（1 Undo）。
- * 複数選択（校正指示グループ）を同時に移動できる。
+ * 複数選択（グループ化された annotation を含む）を同時に移動できる。
  */
 public final class MoveObjectCommand implements UndoableCommand {
 

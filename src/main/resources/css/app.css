@@ -369,36 +369,10 @@
     -fx-font-size: 12px;
 }
 
-/* ------------------------------------------------ correction panel + text select */
+/* ------------------------------------------------ right side panel + text select */
 
 .right-side-panel {
     -fx-background-color: #46494c;
-}
-
-.correction-panel {
-    -fx-background-color: #46494c;
-    -fx-padding: 6;
-    -fx-pref-width: 250;
-}
-
-.correction-list {
-    -fx-background-color: #3c3f41;
-    -fx-border-color: #5c5f62;
-    -fx-border-radius: 3;
-}
-
-.correction-cell {
-    -fx-padding: 2;
-}
-
-.correction-cell-meta {
-    -fx-text-fill: #ffb0a0;
-    -fx-font-size: 11px;
-}
-
-.correction-cell-text {
-    -fx-text-fill: #dddddd;
-    -fx-font-size: 12px;
 }
 
 .panel-hint {

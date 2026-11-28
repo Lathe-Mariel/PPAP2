@@ -16,7 +16,7 @@ ViewModel は Model を直接変更しない。
 # ViewModel構成
 
 
-| 1     `MainViewModel`2     `│`3     `├─ PdfViewerViewModel`4     `├─ ThumbnailViewModel`5     `├─ ToolPanelViewModel`6     `├─ SearchViewModel`7     `├─ AnnotationViewModel`8     `│    ├─ CommentViewModel`9     `│    ├─ TextMemoViewModel`10     `│    ├─ HighlightViewModel`11     `│    ├─ InkViewModel`12     `│    ├─ ShapeViewModel`13     `│    └─ CorrectionViewModel`14     `│`15     `├─ PageEditorViewModel`16     `└─ UndoRedoViewModel` |
+| 1     `MainViewModel`2     `│`3     `├─ PdfViewerViewModel`4     `├─ ThumbnailViewModel`5     `├─ ToolPanelViewModel`6     `├─ SearchViewModel`7     `├─ AnnotationViewModel`8     `│    ├─ CommentViewModel`9     `│    ├─ TextMemoViewModel`10     `│    ├─ HighlightViewModel`11     `│    ├─ InkViewModel`12     `│    ├─ ShapeViewModel`13     `│`14     `├─ PageEditorViewModel`15     `└─ UndoRedoViewModel` |
 | --- |
 # MainViewModel
 アプリケーション全体を統括する。
@@ -85,7 +85,7 @@ PDF Viewer状態を管理する。
 ## ToolType
 
 
-| 1     `enum``   ``ToolType``  { `2     3     `    SELECT,`4     5     `    TEXT_SELECT,`6     7     `    PEN,`8     9     `    HIGHLIGHT,`10     11     `    ERASER,`12     13     `    COMMENT,`14     15     `    TEXT_MEMO,`16     17     `    CORRECTION`18     `}` |
+| 1     `enum``   ``ToolType``  { `2     3     `    SELECT,`4     5     `    TEXT_SELECT,`6     7     `    PEN,`8     9     `    HIGHLIGHT,`10     11     `    COMMENT,`14     15     `    TEXT_MEMO,`16     17     `    CORRECTION`18     `}` |
 | --- |
 ## 保持
 
@@ -128,7 +128,7 @@ Annotation系 ViewModel の管理ハブ。
 ## 管理対象
 
 
-| 1     `CommentViewModel`2     3     `TextMemoViewModel`4     5     `HighlightViewModel`6     7     `InkViewModel`8     9     `ShapeViewModel`10     11     `CorrectionViewModel` |
+| 1     `CommentViewModel`2     3     `TextMemoViewModel`4     5     `HighlightViewModel`6     7     `InkViewModel`8     9     `ShapeViewModel` |
 | --- |
 # CommentViewModel
 対象
@@ -156,7 +156,6 @@ Annotation系 ViewModel の管理ハブ。
 
 | 1     `Subtype = FreeText` |
 | --- |
-（校正指示を除く）
 
 ## 責務
 - テキストメモ作成
@@ -201,7 +200,6 @@ Annotation系 ViewModel の管理ハブ。
 ## 責務
 - 手書き描画
 
-- 消しゴム
 
 - 色変更
 
@@ -232,33 +230,6 @@ Annotation系 ViewModel の管理ハブ。
 
 
 | 1     `ObservableList``<``ShapeAnnotation``>` |
-| --- |
-# CorrectionViewModel
-校正指示専用。
-
-## 責務
-以下の校正指示を生成する。
-
-| 1     `削除`2     `挿入`3     `修正`4     `改行`5     `トルツメ`6     `ツメ`7     `アキ`8     `移動`9     `要確認` |
-| --- |
-## 編集中
-
-
-| 1     `CorrectionObject` |
-| --- |
-を保持する。
-
-## 保存時
-
-
-| 1     `CorrectionObject`2     `  ↓ `3     `FreeText Annotation`4     `  + `5     `Line Annotation`6     `  + `7     `Square Annotation`8     `  + `9     `Circle Annotation` |
-| --- |
-へ変換する。
-
-## 保持
-
-
-| 1     `ObservableList``<``CorrectionObject``>` |
 | --- |
 # PageEditorViewModel
 ページ編集機能を管理する。
@@ -315,7 +286,6 @@ ViewModelは直接Modelを変更しない。
 | HighlightViewModel | Highlight |
 | InkViewModel | Ink |
 | ShapeViewModel | Line / Square / Circle |
-| CorrectionViewModel | 校正指示生成 |
 # 今後の拡張性
 この構成であれば将来的に
 

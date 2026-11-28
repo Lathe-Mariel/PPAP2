@@ -71,12 +71,10 @@ public class MainView {
     private final ToolPanelView toolPanel;
     private final SearchPanelView searchPanel;
     private final CommentListView commentList;
-    private final CorrectionPanelView correctionPanel;
-    /** 右サイドの3パネルを束ねる SplitPane（表示切替で項目を増減）。 */
+    /** 右サイドの2パネルを束ねる SplitPane（表示切替で項目を増減）。 */
     private final SplitPane rightPanel;
     private CheckMenuItem searchPanelItem;
     private CheckMenuItem commentListItem;
-    private CheckMenuItem correctionListItem;
     private final Menu recentMenu;
     private final ComboBox<Double> zoomCombo;
     private final TextField pageField;
@@ -145,16 +143,14 @@ public class MainView {
         // 「×」閉じボタン → メニュー項目を非選択に（updateRightPanel 経由で非表示）
         searchPanel = new SearchPanelView(vm, () -> searchPanelItem.setSelected(false));
         commentList = new CommentListView(vm, () -> commentListItem.setSelected(false));
-        correctionPanel = new CorrectionPanelView(vm, () -> correctionListItem.setSelected(false));
         // 右サイドパネルは境界線（ディバイダー）をドラッグして
-        // 検索パネル・コメント一覧・校正指示パネルの大きさを調整できるよう SplitPane にする。
+        // 検索パネル・コメント一覧の大きさを調整できるよう SplitPane にする。
         // パネルの表示/非表示は updateRightPanel() で SplitPane の項目を増減して反映する。
         rightPanel = new SplitPane();
         rightPanel.getStyleClass().add("right-side-panel");
         rightPanel.setOrientation(javafx.geometry.Orientation.VERTICAL);
         ((javafx.scene.layout.Region) searchPanel.getNode()).setMinHeight(120);
         ((javafx.scene.layout.Region) commentList.getNode()).setMinHeight(100);
-        ((javafx.scene.layout.Region) correctionPanel.getNode()).setMinHeight(80);
         HBox centerHolder = new HBox(toolPanel.getNode(), centerBox);
         centerHolder.getStyleClass().add("center-holder");
         HBox.setHgrow(centerBox, Priority.ALWAYS);
@@ -337,11 +333,6 @@ public class MainView {
         commentListItem.setSelected(true);
         commentListItem.selectedProperty().addListener((o, ov, nv) -> updateRightPanel());
         viewMenu.getItems().add(commentListItem);
-
-        correctionListItem = new CheckMenuItem("校正指示一覧表示");
-        correctionListItem.setSelected(true);
-        correctionListItem.selectedProperty().addListener((o, ov, nv) -> updateRightPanel());
-        viewMenu.getItems().add(correctionListItem);
 
         // 設定メニュー（改修: 設定ダイアログを開く）
         Menu settingsMenu = new Menu("設定");
@@ -680,7 +671,7 @@ public class MainView {
     // ------------------------------------------------------------- bindings
 
     /**
-     * 表示中の右サイドパネル（検索/コメント一覧/校正一覧）だけを SplitPane へ配置する。
+     * 表示中の右サイドパネル（検索/コメント一覧）だけを SplitPane へ配置する。
      * 非表示パネルは SplitPane の項目から外れるため、残りのパネルが上下に広がって解放
      * された領域を使う。全パネル非表示時は右領域自体を畳む。
      */
@@ -688,7 +679,6 @@ public class MainView {
         rightPanel.getItems().clear();
         addIfVisible(searchPanelItem, searchPanel.getNode());
         addIfVisible(commentListItem, commentList.getNode());
-        addIfVisible(correctionListItem, correctionPanel.getNode());
         int count = rightPanel.getItems().size();
         if (count >= 2) {
             // 残りパネルで均等に配分する

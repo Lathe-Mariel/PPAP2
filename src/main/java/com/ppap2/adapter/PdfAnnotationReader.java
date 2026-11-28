@@ -262,7 +262,7 @@ public final class PdfAnnotationReader {
         return fallback;
     }
 
-    /** DA文字列 "/F1 12 Tf 1 0 0 rg" からフォントサイズを取り出す。 */
+    /** DA文字列 "/Helv 12 Tf 1 0 0 rg"（旧: "/F1 12 Tf ..."）からフォントサイズを取り出す。 */
     private static float fontSizeFromDa(PDAnnotation a) {
         String da = a.getCOSObject().getString(COSName.DA);
         if (da != null) {

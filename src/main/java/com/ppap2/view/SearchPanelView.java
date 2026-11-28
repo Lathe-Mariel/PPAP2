@@ -154,7 +154,7 @@ public final class SearchPanelView {
         lintCountLabel = new Label("");
         lintCountLabel.getStyleClass().add("linter-count-label");
 
-        VBox lintSection = section("リンタ（表記統一確認）",
+        VBox lintSection = section("リンタ検索対象",
                 wordList, colorRow, addRow, lintButton, lintCountLabel);
 
         node.getChildren().addAll(searchSection, lintSection);

@@ -6,8 +6,8 @@ import java.util.function.Consumer;
 
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.ArrowStyle;
-import com.ppap2.model.CorrectionType;
 import com.ppap2.model.HighlightAnnotation;
+import com.ppap2.model.ImageAnnotation;
 import com.ppap2.model.InkAnnotation;
 import com.ppap2.model.LineAnnotation;
 import com.ppap2.model.PdfAnnotationObject;
@@ -18,19 +18,18 @@ import com.ppap2.model.TextMemoAnnotation;
 import com.ppap2.service.PageCoordinateMapper;
 import com.ppap2.service.WebSearchService;
 import com.ppap2.viewmodel.AnnotationViewModel;
-import com.ppap2.viewmodel.CorrectionViewModel;
 import com.ppap2.viewmodel.ToolPanelViewModel;
 
 import javafx.geometry.Rectangle2D;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Menu;
 import javafx.scene.control.MenuItem;
-import javafx.scene.control.TextInputDialog;
 import javafx.scene.paint.Color;
 
 /**
- * Selectツールで選択した annotation のコンテキストメニュー、および
- * Text Select の選択範囲コンテキストメニュー（仕様10: 5項目）を構築する。
+ * Selectツールで選択した annotation のコンテキストメニュー、投げ縄の複数選択
+ * コンテキストメニュー、Text Select の選択範囲コンテキストメニュー（仕様10: 4項目）
+ * を構築する。
  */
 final class ContextMenuBuilder {
 
@@ -174,6 +173,175 @@ final class ContextMenuBuilder {
                 duplicateItem(image, vm), deleteItem(image, vm));
     }
 
+    // ------------------------------------------------- multi selection（投げ縄）
+
+    /**
+     * 複数選択（投げ縄）のコンテキストメニュー。
+     *
+     * <p>選択された全オブジェクトが共通して持つ操作だけを表示し、
+     * 各操作は選択全体へ適用する（1操作 = 1 Undo）。</p>
+     */
+    static ContextMenu buildForSelection(List<PdfAnnotationObject> targets,
+            AnnotationViewModel vm, Runnable openCommentPopup) {
+        if (targets == null || targets.isEmpty()) {
+            return null;
+        }
+        if (targets.size() == 1) {
+            return build(targets.get(0), vm, openCommentPopup);
+        }
+        ContextMenu menu = new ContextMenu();
+
+        // テキストメモ共通: フォント・フォントサイズ
+        if (all(targets, TextMemoAnnotation.class)) {
+            Menu fontMenu = new Menu("フォント");
+            MenuItem gothic = new MenuItem("ゴシック");
+            gothic.setOnAction(e ->
+                    vm.changeMemoFontFamilyAll(targets, TextMemoAnnotation.FONT_GOTHIC));
+            MenuItem mincho = new MenuItem("明朝");
+            mincho.setOnAction(e ->
+                    vm.changeMemoFontFamilyAll(targets, TextMemoAnnotation.FONT_MINCHO));
+            fontMenu.getItems().addAll(gothic, mincho);
+            Menu sizeMenu = new Menu("フォントサイズ");
+            for (float size : new float[]{8, 10, 12, 14, 18, 24}) {
+                MenuItem item = new MenuItem(size + "pt");
+                item.setOnAction(e -> vm.changeMemoFontSizeAll(targets, size));
+                sizeMenu.getItems().add(item);
+            }
+            menu.getItems().addAll(fontMenu, sizeMenu);
+        }
+
+        // 色（テキストメモ・ハイライト・図形・手書きで共通）
+        if (all(targets, ContextMenuBuilder::supportsColor)) {
+            menu.getItems().add(colorMenuForSelection(targets, vm));
+        }
+
+        // テキストメモ共通: 塗りつぶし・境界線
+        if (all(targets, TextMemoAnnotation.class)) {
+            menu.getItems().add(colorMenuWithNone("塗りつぶし色",
+                    color -> vm.changeMemoFillColorAll(targets, color)));
+            menu.getItems().add(colorMenuWithNone("境界線色",
+                    color -> vm.changeMemoBorderColorAll(targets, color)));
+            Menu borderStyleMenu = new Menu("境界線スタイル");
+            for (TextMemoAnnotation.BorderStyle style
+                    : TextMemoAnnotation.BorderStyle.values()) {
+                MenuItem item = new MenuItem(style.getLabel());
+                item.setOnAction(e -> vm.changeMemoBorderStyleAll(targets, style));
+                borderStyleMenu.getItems().add(item);
+            }
+            menu.getItems().add(borderStyleMenu);
+        }
+
+        // 線幅（図形・手書き）
+        if (all(targets, a -> a instanceof ShapeAnnotation || a instanceof InkAnnotation)) {
+            Menu widthMenu = new Menu("線幅");
+            for (float width : new float[]{1, 2, 3, 5}) {
+                MenuItem item = new MenuItem(width + "pt");
+                item.setOnAction(e -> vm.changeStrokeWidthAll(targets, width));
+                widthMenu.getItems().add(item);
+            }
+            menu.getItems().add(widthMenu);
+        }
+
+        // 不透明度（テキストメモ・手書き）
+        if (all(targets, a -> a instanceof TextMemoAnnotation || a instanceof InkAnnotation)) {
+            Menu opacityMenu = new Menu("不透明度");
+            for (double opacity : new double[]{1.0, 0.8, 0.5, 0.3}) {
+                MenuItem item = new MenuItem((int) (opacity * 100) + "%");
+                item.setOnAction(e -> vm.changeOpacityAll(targets, opacity));
+                opacityMenu.getItems().add(item);
+            }
+            menu.getItems().add(opacityMenu);
+        }
+
+        // 画像共通: 拡大・縮小
+        if (all(targets, ImageAnnotation.class)) {
+            MenuItem scaleUp = new MenuItem("拡大");
+            scaleUp.setOnAction(e -> vm.scaleImageAll(targets, 1.25));
+            MenuItem scaleDown = new MenuItem("縮小");
+            scaleDown.setOnAction(e -> vm.scaleImageAll(targets, 0.8));
+            menu.getItems().addAll(scaleUp, scaleDown);
+        }
+
+        // 直線共通: 回転・矢印
+        if (all(targets, LineAnnotation.class)) {
+            MenuItem rotate = new MenuItem("15°回転");
+            rotate.setOnAction(e -> vm.rotateLinesAll(targets, 15));
+            MenuItem addArrow = new MenuItem("片矢印");
+            addArrow.setOnAction(e -> vm.changeArrowStyleAll(targets, ArrowStyle.END_ARROW));
+            MenuItem bothArrow = new MenuItem("両矢印");
+            bothArrow.setOnAction(e -> vm.changeArrowStyleAll(targets, ArrowStyle.BOTH_ARROW));
+            menu.getItems().addAll(rotate, addArrow, bothArrow);
+        }
+
+        // 90度回転（テキストメモ・画像）
+        if (all(targets, a -> a instanceof TextMemoAnnotation || a instanceof ImageAnnotation)) {
+            MenuItem rotate = new MenuItem("90°回転");
+            rotate.setOnAction(e -> vm.rotate90All(targets));
+            menu.getItems().add(rotate);
+        }
+
+        // 全type共通: 複製・削除
+        MenuItem duplicate = new MenuItem("複製");
+        duplicate.setOnAction(e -> vm.duplicateAll(targets));
+        MenuItem delete = new MenuItem("削除");
+        delete.setOnAction(e -> vm.delete(targets));
+        menu.getItems().addAll(duplicate, delete);
+
+        return menu;
+    }
+
+    /** 全対象が指定型か。 */
+    private static boolean all(List<PdfAnnotationObject> targets, Class<?> type) {
+        for (PdfAnnotationObject target : targets) {
+            if (!type.isInstance(target)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 全対象が条件を満たすか。 */
+    private static boolean all(List<PdfAnnotationObject> targets,
+            java.util.function.Predicate<PdfAnnotationObject> test) {
+        for (PdfAnnotationObject target : targets) {
+            if (!test.test(target)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 色変更メニューを持てる型（テキストメモ・ハイライト・図形・手書き）。 */
+    private static boolean supportsColor(PdfAnnotationObject a) {
+        return a instanceof TextMemoAnnotation || a instanceof HighlightAnnotation
+                || a instanceof ShapeAnnotation || a instanceof InkAnnotation;
+    }
+
+    /** 複数選択用の色サブメニュー（全ハイライトならハイライト色、それ以外は共通色）。 */
+    private static Menu colorMenuForSelection(List<PdfAnnotationObject> targets,
+            AnnotationViewModel vm) {
+        Menu menu = new Menu("色");
+        if (all(targets, HighlightAnnotation.class)) {
+            addColorItem(menu, "黄", HighlightAnnotation.YELLOW, targets, vm);
+            addColorItem(menu, "緑", HighlightAnnotation.GREEN, targets, vm);
+            addColorItem(menu, "青", HighlightAnnotation.BLUE, targets, vm);
+            addColorItem(menu, "ピンク", HighlightAnnotation.PINK, targets, vm);
+        } else {
+            String[] names = {"赤", "青", "緑", "黒"};
+            for (int i = 0; i < names.length; i++) {
+                addColorItem(menu, names[i], INK_COLORS[i], targets, vm);
+            }
+        }
+        return menu;
+    }
+
+    private static void addColorItem(Menu menu, String label, Color color,
+            List<PdfAnnotationObject> targets, AnnotationViewModel vm) {
+        MenuItem item = new MenuItem(label);
+        item.setOnAction(e -> vm.changeColorAll(targets, color));
+        menu.getItems().add(item);
+    }
+
     private static Menu colorMenu(String label, java.util.function.Consumer<Color> action) {
         Menu menu = new Menu(label);
         String[] names = {"赤", "青", "緑", "黒"};
@@ -233,18 +401,15 @@ final class ContextMenuBuilder {
     // ------------------------------------------------- text selection (仕様10)
 
     /**
-     * Text Select の選択範囲のコンテキストメニュー（5項目）。
+     * Text Select の選択範囲のコンテキストメニュー（4項目）。
      *
-     * @param addLinterWord      リンタワード追加の処理
-     * @param afterCorrection 校正指示作成後の処理（ツール切替・グループ選択）
-     * @param ownerNode      ダイアログ表示時のオーナーを求めるノード
-     *                      （アプリケーションのフレーム内に表示する・改修）
+     * @param addLinterWord   リンタワード追加の処理
+     * @param afterToritsume トルツメ作成後の処理（ツール切替・グループ選択）
      */
     static ContextMenu buildSelection(PdfSelection selection, PdfPage page,
-            AnnotationViewModel annotations, CorrectionViewModel corrections,
-            ToolPanelViewModel tools,
+            AnnotationViewModel annotations, ToolPanelViewModel tools,
             Consumer<String> addLinterWord,
-            Consumer<List<PdfAnnotationObject>> afterCorrection, javafx.scene.Node ownerNode) {
+            Consumer<List<PdfAnnotationObject>> afterToritsume) {
         ContextMenu menu = new ContextMenu();
 
         // 1. リンタワード追加（仕様16）
@@ -252,46 +417,20 @@ final class ContextMenuBuilder {
         linter.setOnAction(e -> addLinterWord.accept(
                 selection.getText().replace("\n", " ").strip()));
 
-        // 2. 校正指示（9種、仕様17）
-        Menu correctionMenu = new Menu("校正指示");
-        // 改修: ダイアログはアプリケーションのフレーム内に表示する（オーナーはメニュー
-        // 表示時点のウィンドウ。メニュー項目のハンドラ実行時には消えている可能性がある）
-        javafx.stage.Window dialogOwner = ownerNode != null && ownerNode.getScene() != null
-                ? ownerNode.getScene().getWindow() : null;
-        for (CorrectionType type : CorrectionType.values()) {
-            MenuItem item = new MenuItem(type.getLabel());
-            item.setOnAction(e -> {
-                String note = null;
-                if (type == CorrectionType.INSERT || type == CorrectionType.REPLACE) {
-                    TextInputDialog dialog = new TextInputDialog();
-                    if (dialogOwner != null) {
-                        dialog.initOwner(dialogOwner);
-                    }
-                    dialog.setTitle("校正指示");
-                    dialog.setHeaderText(type.getLabel());
-                    dialog.setContentText(type == CorrectionType.INSERT
-                            ? "挿入する文字列（未入力なら記号のみ）:" : "修正後の文字列:");
-                    String input = dialog.showAndWait().map(String::strip).orElse(null);
-                    if (input == null || (input.isEmpty() && type == CorrectionType.REPLACE)) {
-                        return; // キャンセル、または修正で文字列未入力 → 中止
-                    }
-                    note = input.isEmpty() ? null : input;
-                }
-                createCorrection(corrections, page, selection, type, note, afterCorrection);
-            });
-            correctionMenu.getItems().add(item);
-        }
-
-        // 3. ウェブ検索（仕様15）
+        // 2. ウェブ検索（仕様15）
         MenuItem webSearch = new MenuItem("ウェブ検索");
         webSearch.setOnAction(e -> WebSearchService.search(selection.getText()));
 
-        // 4. トルツメ（仕様19: Text Select → トルツメ）
+        // 3. トルツメ（仕様19: Text Select → トルツメ）
         MenuItem toritsume = new MenuItem("トルツメ");
-        toritsume.setOnAction(e -> createCorrection(corrections, page, selection,
-                CorrectionType.TORITSUME, null, afterCorrection));
+        toritsume.setOnAction(e -> {
+            List<PdfAnnotationObject> members = annotations.addToritsume(page, selection);
+            if (!members.isEmpty() && afterToritsume != null) {
+                afterToritsume.accept(members);
+            }
+        });
 
-        // 5. ハイライト（選択行を QuadPoints 化）
+        // 4. ハイライト（選択行を QuadPoints 化）
         MenuItem highlight = new MenuItem("ハイライト");
         highlight.setOnAction(e -> {
             List<Rectangle2D> quads = new ArrayList<>();
@@ -302,16 +441,7 @@ final class ContextMenuBuilder {
                     new HighlightAnnotation(quads, tools.getHighlightColor()));
         });
 
-        menu.getItems().addAll(linter, correctionMenu, webSearch, toritsume, highlight);
+        menu.getItems().addAll(linter, webSearch, toritsume, highlight);
         return menu;
-    }
-
-    private static void createCorrection(CorrectionViewModel corrections, PdfPage page,
-            PdfSelection selection, CorrectionType type, String note,
-            Consumer<List<PdfAnnotationObject>> afterCorrection) {
-        List<PdfAnnotationObject> members = corrections.create(page, selection, type, note);
-        if (!members.isEmpty() && afterCorrection != null) {
-            afterCorrection.accept(members);
-        }
     }
 }

@@ -35,8 +35,6 @@ public enum ToolType {
     CIRCLE("円"),
     /** 矢印（Subtype=Line + 終点矢印） */
     ARROW("矢印"),
-    /** 消しゴム（Ink注釈の削除） */
-    ERASER("消しゴム"),
     /** 画像注釈の追加（Subtype=Stamp、仕様22） */
     IMAGE("画像");
 

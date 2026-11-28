@@ -6,9 +6,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * 校正指示を構成する annotation 群（FreeText + Shape群）。
+ * 複数の annotation を1つの操作単位として束ねる（トルツメ等）。
  * セッション内はグループ単位で選択・移動・Undoできる。
- * 保存時はメンバー個別の PDAnnotation へ分解される。
+ * グループIDは保存PDFには含まれない（再読込後は個別 annotation として扱う）。
  */
 public final class AnnotationGroup {
 

@@ -6,10 +6,8 @@ import java.io.File;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import com.ppap2.model.ArrowStyle;
 import com.ppap2.model.CircleAnnotation;
@@ -44,6 +42,7 @@ import javafx.geometry.Point2D;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Cursor;
 import javafx.scene.Group;
+import javafx.scene.Node;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.image.Image;
 import javafx.scene.input.ContextMenuEvent;
@@ -61,14 +60,11 @@ import javafx.stage.FileChooser;
  * 1ページ分の annotation オーバーレイを管理する。
  *
  * <p>表示ノードの生成・選択枠の更新に加え、Selectツール（選択・ドラッグ移動）と
- * 作成ツール（コメント・テキストメモ・ハイライト・ペン・図形・消しゴム・画像）の
+ * 作成ツール（コメント・テキストメモ・ハイライト・ペン・図形・画像）の
  * マウス操作を担当する。スロットの仮想化に合わせて生成・破棄される。</p>
  */
 final class AnnotationOverlayController implements AnnotationNode.InteractionHandler {
 
-
-    /** 消しゴムの判定半径（pt。ユーザー空間と表示空間で距離は等しい）。 */
-    private static final double ERASER_RADIUS = 4;
 
     /** リンタ検索ヒット矩形の高さの拡大率（改修: 高さを増やす）。 */
     private static final double LINTER_HIT_HEIGHT_SCALE = 1.5;
@@ -155,10 +151,6 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private InkStroke currentStroke;
     /** 描画中ストロークに適用するペン（ペン1〜3）の設定。 */
     private PenSettings currentPen;
-
-    // --- 消しゴム（仕様11） ---
-    private boolean erasing;
-    private final Set<PdfAnnotationObject> eraserTargets = new LinkedHashSet<>();
 
     // --- リサイズ（改修: 画像・四角・円・直線・テキストメモのハンドルドラッグで拡大縮小） ---
     /** リサイズ中の画像。 */
@@ -382,6 +374,12 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 && !tool.isHighlightTool() && !tool.isPenTool()) {
             return;
         }
+        // 投げ縄で複数選択している場合は、選択全体に共通するメニューを表示する
+        List<PdfAnnotationObject> selected = selectionOnPage();
+        if (tool == ToolType.LASSO && selected.size() > 1 && selected.contains(model)) {
+            showSelectionContextMenu(selected, node, e);
+            return;
+        }
         annotations.select(model, page);
         ContextMenu menu = ContextMenuBuilder.build(model, annotations,
                 () -> owner.showCommentPopup((CommentAnnotation) model, node));
@@ -389,6 +387,31 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             ContextMenuTracker.show(menu, node, e.getScreenX(), e.getScreenY());
         }
         e.consume();
+    }
+
+    /** 複数選択（投げ縄）の共通コンテキストメニューを表示する。 */
+    private void showSelectionContextMenu(List<PdfAnnotationObject> targets,
+            Node anchor, ContextMenuEvent e) {
+        ContextMenu menu = ContextMenuBuilder.buildForSelection(
+                targets, annotations, () -> { });
+        if (menu != null) {
+            ContextMenuTracker.show(menu, anchor, e.getScreenX(), e.getScreenY());
+        }
+        e.consume();
+    }
+
+    /**
+     * 現在の選択のうち、このページに実在するものだけを返す。
+     * Undo 後に選択へ残った削除済みオブジェクト等を除外する。
+     */
+    private List<PdfAnnotationObject> selectionOnPage() {
+        List<PdfAnnotationObject> result = new ArrayList<>();
+        for (PdfAnnotationObject selected : annotations.getSelection()) {
+            if (page.getAnnotations().contains(selected)) {
+                result.add(selected);
+            }
+        }
+        return result;
     }
 
     /** 点が矩形（4ptの余白を含む）内にあるか。当たり判定拡大（改修）。 */
@@ -421,6 +444,15 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private void handleContextMenuRequested(ContextMenuEvent e) {
         if (tools.getSelectedTool() != ToolType.TEXT_SELECT) {
             ToolType tool = tools.getSelectedTool();
+            // 投げ縄で複数選択している場合は、ページ上の右クリックでも
+            // 選択全体に共通するメニューを表示する
+            if (tool == ToolType.LASSO) {
+                List<PdfAnnotationObject> selected = selectionOnPage();
+                if (selected.size() > 1) {
+                    showSelectionContextMenu(selected, pageNode, e);
+                }
+                return;
+            }
             if (tool != ToolType.SELECT && !tool.isPenTool()) {
                 return;
             }
@@ -459,14 +491,14 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             return;
         }
         ContextMenu menu = ContextMenuBuilder.buildSelection(selection, page,
-                annotations, owner.getMainVm().getCorrections(), tools,
+                annotations, tools,
                 owner.getMainVm()::addLinterWord,
                 members -> {
                     // 作成後は選択ツールへ戻し、グループを選択して移動できるようにする
                     tools.setSelectedTool(ToolType.SELECT);
                     textSelection.clear();
                     annotations.select(members.get(0), page);
-                }, pageNode);
+                });
         if (menu != null) {
             ContextMenuTracker.show(menu, pageNode, screenX, screenY);
         }
@@ -511,11 +543,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         moveTargets = List.of();
         createStart = null;
         currentStroke = null;
-        erasing = false;
         textSelecting = false;
         lassoing = false;
         lassoPoints.clear();
-        eraserTargets.clear();
         // 右クリックはコンテキストメニュー用。ここでツール操作（特に Text Select の
         // beginDrag）を実行すると選択がクリアされ、CONTEXT_MENU_REQUESTED が
         // 発火した時点で選択が空になりメニューが出なくなるため、何もしない。
@@ -550,10 +580,6 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             case LASSO -> beginLasso(display);
             case COMMENT -> createComment(display);
             case PEN_1, PEN_2, PEN_3 -> beginPen(display);
-            case ERASER -> {
-                erasing = true;
-                eraseAt(display);
-            }
             case IMAGE -> placeImage(display);
             case TEXT_SELECT -> {
                 // ドラッグ選択 / ダブルクリック=単語 / トリプルクリック=行 / Shift選択（仕様10）
@@ -604,11 +630,6 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             e.consume();
             return;
         }
-        if (erasing) {
-            eraseAt(toDisplay(e));
-            e.consume();
-            return;
-        }
         if (textSelecting) {
             textSelection.dragTo(page, toDisplay(e));
             // 改修: 位置を変えたら「そのまま押さえ続けた時間」をリセットする
@@ -649,12 +670,6 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private void handlePageReleased(MouseEvent e) {
         if (currentStroke != null) {
             finishPen();
-            e.consume();
-            return;
-        }
-        if (erasing) {
-            erasing = false;
-            commitErase();
             e.consume();
             return;
         }
@@ -863,33 +878,6 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         annotations.addInk(page, ink);
     }
 
-    // ---------------------------------------------------------------- eraser
-
-    private void eraseAt(Point2D display) {
-        Point2D user = toUser(display);
-        for (InkAnnotation hit : hitTest.inkHits(page, user, ERASER_RADIUS)) {
-            if (eraserTargets.add(hit)) {
-                AnnotationNode node = nodes.get(hit);
-                if (node != null) {
-                    node.setOpacity(0.35);
-                }
-            }
-        }
-    }
-
-    /** ドラッグ中に消した annotation をまとめて1 undo で削除する。 */
-    private void commitErase() {
-        if (eraserTargets.isEmpty()) {
-            return;
-        }
-        for (AnnotationNode node : nodes.values()) {
-            node.setOpacity(1);
-        }
-        List<PdfAnnotationObject> targets = new ArrayList<>(eraserTargets);
-        eraserTargets.clear();
-        annotations.delete(targets);
-    }
-
     // ---------------------------------------------------------------- image
 
     /** 画像注釈の配置（仕様22: PNG/JPEG。ドラッグ移動で位置調整できる）。 */
@@ -964,7 +952,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     /** 作成ツール・Text Select 系のドラッグが進行中か（ノード上で始まってもページ操作として扱う）。 */
     private boolean pageLevelDragActive() {
-        return createStart != null || currentStroke != null || erasing
+        return createStart != null || currentStroke != null
                 || textSelecting || lassoing;
     }
 
@@ -1024,11 +1012,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         moveTargets = List.of();
         createStart = null;
         currentStroke = null;
-        erasing = false;
         textSelecting = false;
         lassoing = false;
         lassoPoints.clear();
-        eraserTargets.clear();
         if (tools.getSelectedTool() != ToolType.SELECT) {
             // テキストメモ本文も Text Select の対象（仕様10）
             if (tools.getSelectedTool() == ToolType.TEXT_SELECT
@@ -1134,8 +1120,10 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             List<PdfAnnotationObject> targets = moveTargets;
             moveTargets = List.of();
             annotations.commitMove(targets, totalUserDx, totalUserDy);
-            if (!dragMoved && model instanceof CommentAnnotation comment) {
-                // アイコンクリック → ミニウィンドウ（仕様12）
+            if (!dragMoved && e.getButton() == MouseButton.PRIMARY
+                    && model instanceof CommentAnnotation comment) {
+                // アイコン左クリック → ミニウィンドウ（仕様12）。
+                // 右クリックはコンテキストメニューのみ表示し、コメントは開かない。
                 owner.showCommentPopup(comment, node);
             }
             e.consume();

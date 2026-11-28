@@ -12,11 +12,7 @@ import javafx.geometry.BoundingBox;
 import javafx.geometry.Bounds;
 import javafx.geometry.Point2D;
 import javafx.geometry.Rectangle2D;
-import javafx.event.EventHandler;
 import javafx.scene.control.TextArea;
-import javafx.scene.input.InputMethodEvent;
-import javafx.scene.input.InputMethodRequests;
-import javafx.scene.input.InputMethodTextRun;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseEvent;
@@ -229,14 +225,10 @@ public final class TextMemoNode extends AnnotationNode {
         text.setVisible(false);
         // 編集中は選択用ハンドルを隠す（編集用ハンドルと重ならないように）
         updateResizeHandlesVisibility();
-        // 改修: 日本語IMEの未確定文字列（コンポジション）をインライン表示する。
-        // JavaFX の TextArea は入力メソッドイベントを自前処理しないため、標準では
-        // Windows のネイティブ変換窓（位置未指定 → 画面左上）に表示されてしまう。
-        // InputMethodRequests と onInputMethodTextChanged を設定すると Scene が
-        // enableInputMethodEvents(true) を呼び、未確定文字列が InputMethodEvent として
-        // このエディタへ届くので、インラインに描き込む。
-        editor.setInputMethodRequests(new InlineImeRequests());
-        editor.setOnInputMethodTextChanged(new InlineImeHandler());
+        // 改修: 日本語IMEの未確定文字列（コンポジション）をインライン表示する
+        // （TextArea は入力メソッドイベントを自前処理しないため、標準では
+        // Windows のネイティブ変換窓が画面左上に出てしまう）。
+        InlineImeSupport.install(editor);
         layoutEditingOverlay();
 
         editor.requestFocus();
@@ -361,81 +353,6 @@ public final class TextMemoNode extends AnnotationNode {
                 (int) Math.round(color.getRed() * 255),
                 (int) Math.round(color.getGreen() * 255),
                 (int) Math.round(color.getBlue() * 255));
-    }
-
-    /**
-     * 入力メソッド要求（変換候補窓の表示位置など）。
-     * エディタの画面位置を返す（候補窓が入力ボックス付近に表示される）。
-     */
-    private final class InlineImeRequests implements InputMethodRequests {
-
-        @Override
-        public Point2D getTextLocation(int offset) {
-            if (editor == null) {
-                return new Point2D(0, 0);
-            }
-            Bounds screen = editor.localToScreen(editor.getBoundsInLocal());
-            if (screen == null) {
-                return new Point2D(0, 0);
-            }
-            return new Point2D(screen.getMinX() + 4, screen.getMinY() + 4);
-        }
-
-        @Override
-        public int getLocationOffset(int x, int y) {
-            return 0;
-        }
-
-        @Override
-        public void cancelLatestCommittedText() {
-            // 確定取り消し要求には対応しない
-        }
-
-        @Override
-        public String getSelectedText() {
-            return editor == null ? "" : editor.getSelectedText();
-        }
-    }
-
-    /** IMEの未確定文字列（コンポジション）をエディタ本文へインライン描き込む。 */
-    private final class InlineImeHandler implements EventHandler<InputMethodEvent> {
-
-        /** 本文内の未確定範囲の開始位置（-1 = コンポジションなし）。 */
-        private int compStart = -1;
-        /** 未確定範囲の長さ。 */
-        private int compLength = 0;
-
-        @Override
-        public void handle(InputMethodEvent event) {
-            if (editor == null) {
-                return;
-            }
-            // 前回の未確定文字列を取り除く
-            int at = compStart >= 0 ? compStart : editor.getCaretPosition();
-            if (compStart >= 0) {
-                editor.deleteText(compStart, compStart + compLength);
-                compStart = -1;
-                compLength = 0;
-            }
-            String committed = event.getCommitted();
-            if (committed != null && !committed.isEmpty()) {
-                editor.insertText(at, committed);
-                at += committed.length();
-            }
-            StringBuilder composed = new StringBuilder();
-            for (InputMethodTextRun run : event.getComposed()) {
-                composed.append(run.getText());
-            }
-            if (composed.length() > 0) {
-                // 未確定文字列を本文に書き込み、選択表示で示す
-                editor.insertText(at, composed.toString());
-                compStart = at;
-                compLength = composed.length();
-                editor.selectRange(compStart, compStart + compLength);
-            } else {
-                editor.selectRange(at, at);
-            }
-        }
     }
 
     private void commitEdit(AnnotationViewModel vm) {

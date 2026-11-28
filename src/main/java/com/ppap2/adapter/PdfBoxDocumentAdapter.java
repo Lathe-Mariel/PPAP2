@@ -2,7 +2,9 @@ package com.ppap2.adapter;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -54,12 +56,31 @@ public final class PdfBoxDocumentAdapter {
         }
     }
 
-    /** ドキュメントを保存する。annotation 反映は PdfAnnotationWriter が事前に行う。 */
+    /**
+     * ドキュメントを保存する。annotation 反映は PdfAnnotationWriter が事前に行う。
+     *
+     * <p>改修: 上書き保存では、PDFBox が読み込み元ファイルを遅延読み込みしたまま
+     * 同じパスへ書き込むため、元PDFの埋め込みフォントやページ内容のストリームが
+     * 破壊され、Acrobat で「埋め込みフォントを抽出できません」等のエラーになる。
+     * 必ず同一ディレクトリの一時ファイルへ保存してから置換する。</p>
+     */
     public void save(PdfDocument doc, Path path) throws IOException {
         doc.getLock().writeLock().lock();
+        Path temp = null;
         try {
-            doc.getPdDocument().save(path.toFile());
+            Path target = path.toAbsolutePath();
+            temp = Files.createTempFile(target.getParent(), "ppap2-", ".pdf.tmp");
+            doc.getPdDocument().save(temp.toFile());
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+            temp = null;
         } finally {
+            if (temp != null) {
+                try {
+                    Files.deleteIfExists(temp);
+                } catch (IOException ignore) {
+                    // 一時ファイルの削除失敗は無視（保存自体の成否には影響しない）
+                }
+            }
             doc.getLock().writeLock().unlock();
         }
     }

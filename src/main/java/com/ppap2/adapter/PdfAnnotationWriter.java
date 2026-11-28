@@ -12,6 +12,7 @@ import org.apache.pdfbox.cos.COSFloat;
 import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDResources;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.graphics.color.PDColor;
 import org.apache.pdfbox.pdmodel.graphics.color.PDDeviceRGB;
@@ -26,6 +27,7 @@ import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationRubberStamp;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationSquare;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationText;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationTextMarkup;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDBorderStyleDictionary;
 
 import com.ppap2.model.ArrowStyle;
@@ -65,9 +67,6 @@ public final class PdfAnnotationWriter {
     /** 保存前に呼び、全ページのモデル変更を PDDocument へ反映する。 */
     public void apply(PdfDocument doc) throws IOException {
         try {
-            // 改修: フォントサブセットの対象文字を先に集める
-            // （テキストメモの appearance に使う埋め込みフォントのため）
-            appearanceGenerator.collectMemoText(doc);
             for (PdfPage page : doc.getPages()) {
                 applyPage(page);
             }
@@ -91,7 +90,7 @@ public final class PdfAnnotationWriter {
                 annots.add(target.getCOSObject());
                 model.setOriginal(target);
                 populate(target, model);
-            } else if (model.isDirty()) {
+            } else if (model.isDirty() || needsAppearanceRefresh(model)) {
                 populate(target, model);
             }
             keep.add(target.getCOSObject());
@@ -104,6 +103,36 @@ public final class PdfAnnotationWriter {
                 annots.remove(i);
             }
         }
+    }
+
+    /**
+     * PPAP2 製のテキストメモで、appearance に埋め込みフォントが残っているものは
+     * 未編集でも再生成する（旧バージョンが保存したメモをアウトライン方式へ修復する）。
+     * 既にアウトライン化済み（フォントリソース無し）のメモや他ツール製 FreeText は温存する。
+     */
+    private static boolean needsAppearanceRefresh(PdfAnnotationObject model) {
+        if (!(model instanceof TextMemoAnnotation)) {
+            return false;
+        }
+        return model.getOriginal().map(a -> {
+            if (a.getCOSObject().getString(PdfAnnotationReader.KEY_FONT) == null) {
+                return false;
+            }
+            return hasFontResources(a.getAppearance());
+        }).orElse(false);
+    }
+
+    /** appearance にフォントリソースがあるか（appearance 欠損時は再生成のため true）。 */
+    private static boolean hasFontResources(PDAppearanceDictionary appearance) {
+        if (appearance == null || appearance.getNormalAppearance() == null) {
+            return true;
+        }
+        if (!appearance.getNormalAppearance().isStream()) {
+            return true;
+        }
+        PDResources resources = appearance.getNormalAppearance()
+                .getAppearanceStream().getResources();
+        return resources != null && resources.getFontNames().iterator().hasNext();
     }
 
     private COSArray annotsArrayOf(PDPage pdPage) {
@@ -209,7 +238,7 @@ public final class PdfAnnotationWriter {
         }
         setOpacity(target, memo.getOpacity());
         Color color = memo.getColor();
-        String da = "/F1 " + memo.getFontSize() + " Tf "
+        String da = "/Helv " + memo.getFontSize() + " Tf "
                 + (float) color.getRed() + " " + (float) color.getGreen() + " "
                 + (float) color.getBlue() + " rg";
         ((PDAnnotationFreeText) target).setDefaultAppearance(da);

@@ -105,7 +105,7 @@ public abstract class PdfAnnotationObject {
         markDirty();
     }
 
-    /** 校正指示グループ（AnnotationGroup）のID。単体注釈では empty。 */
+    /** グループ（AnnotationGroup）のID。単体注釈では empty。 */
     public Optional<UUID> getGroupId() {
         return Optional.ofNullable(groupId);
     }
@@ -133,7 +133,7 @@ public abstract class PdfAnnotationObject {
      * 編集用の複製を作る（改修: コンテキストメニュー「複製」用）。
      *
      * <p>複製は original=null（新規 annotation として保存される）、groupId=null
-     * （校正指示グループには参加しない）、位置は元と同一。呼び出し側で translate
+     * （グループには参加しない）、位置は元と同一。呼び出し側で translate
      * して配置する。複製できない（編集不可の）annotation は null を返す。</p>
      */
     public PdfAnnotationObject copy() {

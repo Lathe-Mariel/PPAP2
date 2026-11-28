@@ -56,8 +56,6 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     private final ToolPanelViewModel toolPanel = new ToolPanelViewModel();
     private final AnnotationViewModel annotations =
             new AnnotationViewModel(undoManager, this, this::markModified);
-    private final CorrectionViewModel corrections =
-            new CorrectionViewModel(undoManager, this::markModified);
     private final PageEditorViewModel pageEditor = new PageEditorViewModel(undoManager, viewer);
     private final SearchViewModel search = new SearchViewModel(viewer, textExtractor);
     private final ObservableList<CommentEntry> comments = FXCollections.observableArrayList();
@@ -77,7 +75,7 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     private int textCheckToken;
 
     public MainViewModel() {
-        // コマンド実行（Undo/Redo 含む）後にコメント一覧・校正指示一覧を更新する
+        // コマンド実行（Undo/Redo 含む）後にコメント一覧を更新する
         undoManager.setAfterCommandListener(this::refreshAfterCommand);
     }
 
@@ -95,11 +93,6 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
 
     public AnnotationViewModel getAnnotations() {
         return annotations;
-    }
-
-    /** 校正指示の生成とセッション内一覧（仕様17〜19）。 */
-    public CorrectionViewModel getCorrections() {
-        return corrections;
     }
 
     /** ページ編集（仕様21）。 */
@@ -168,7 +161,6 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             structureVersion.set(structureVersion.get() + 1);
         }
         refreshComments();
-        corrections.refresh(viewer.getDocument());
     }
 
     /** コメント一覧（ページ番号付き、作成順）。 */
@@ -215,23 +207,6 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         }
         viewer.goToPage(entry.pageIndex() + 1);
         annotations.select(entry.comment(), doc.getPage(entry.pageIndex()));
-    }
-
-    /** 校正指示一覧の選択で対象ページへ移動し、グループ全体を選択する。 */
-    public void jumpToCorrection(CorrectionViewModel.CorrectionEntry entry) {
-        PdfDocument doc = viewer.getDocument();
-        if (doc == null || entry == null
-                || entry.pageIndex() < 0 || entry.pageIndex() >= doc.getPageCount()) {
-            return;
-        }
-        viewer.goToPage(entry.pageIndex() + 1);
-        PdfPage page = doc.getPage(entry.pageIndex());
-        for (PdfAnnotationObject member : entry.members()) {
-            if (page.getAnnotations().contains(member)) {
-                annotations.select(member, page);
-                return;
-            }
-        }
     }
 
     public PageRenderCache getRenderCache() {
@@ -324,7 +299,6 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
                     }
                     undoManager.clear();
                     annotations.select(null, null);
-                    corrections.clear();
                     search.clearAll();
                     viewer.setDocument(doc);
                     currentFile.set(path);
@@ -348,7 +322,7 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
 
     /**
      * 現在開いているPDFを閉じる（アプリ自体は終了しない）。
-     * PDDocument を解放し、Undo・選択・校正指示・検索・コメント一覧を初期化する。
+     * PDDocument を解放し、Undo・選択・検索・コメント一覧を初期化する。
      * View は documentProperty の変更 (null) で空状態へ遷移する。
      */
     public void closeDocument() {
@@ -364,7 +338,6 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         }
         undoManager.clear();
         annotations.select(null, null);
-        corrections.clear();
         search.clearAll();
         textExtractor.invalidate();
         viewer.setDocument(null);
