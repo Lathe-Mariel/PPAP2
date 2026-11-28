@@ -114,6 +114,31 @@ class LinterServiceTest {
     }
 
     @Test
+    void disabledWordsAreExcluded() throws IOException {
+        try (PdfDocument doc = loadTextPdf(1)) {
+            // OFFの "OpenAI" を除き、ONの "AI" だけが対象になる
+            List<SearchHit> hits = service.lint(doc,
+                    List.of(new LinterWord("OpenAI", Color.BLUE, false),
+                            new LinterWord("AI", Color.RED, true)),
+                    true, true);
+            assertTrue(hits.stream()
+                    .noneMatch(h -> "OpenAI".equals(h.getMatchedText())),
+                    "OFFのワードはリンタ対象外");
+        }
+    }
+
+    @Test
+    void setEnabledFalseExcludesWord() throws IOException {
+        LinterWord openAi = new LinterWord("OpenAI", Color.BLUE);
+        try (PdfDocument doc = loadTextPdf(1)) {
+            assertEquals(2, service.lint(doc, List.of(openAi), true, true).size());
+            openAi.setEnabled(false);
+            assertTrue(service.lint(doc, List.of(openAi), true, true).isEmpty(),
+                    "setEnabled(false) でリンタ対象外になる");
+        }
+    }
+
+    @Test
     void ignoresBlankWordsAndNulls() throws IOException {
         try (PdfDocument doc = loadTextPdf(1)) {
             assertTrue(service.lint(doc,

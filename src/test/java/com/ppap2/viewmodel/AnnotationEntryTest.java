@@ -1,0 +1,218 @@
+package com.ppap2.viewmodel;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+
+import com.ppap2.model.ArrowStyle;
+import com.ppap2.model.CircleAnnotation;
+import com.ppap2.model.CommentAnnotation;
+import com.ppap2.model.CommentStatus;
+import com.ppap2.model.HighlightAnnotation;
+import com.ppap2.model.InkAnnotation;
+import com.ppap2.model.InkPoint;
+import com.ppap2.model.InkStroke;
+import com.ppap2.model.LineAnnotation;
+import com.ppap2.model.PdfAnnotationObject;
+import com.ppap2.model.SquareAnnotation;
+import com.ppap2.model.TextMemoAnnotation;
+
+import javafx.geometry.Point2D;
+import javafx.geometry.Rectangle2D;
+import javafx.scene.paint.Color;
+
+/** 赤入れ一覧・作業一覧の行生成ロジックのテスト（改修）。 */
+class AnnotationEntryTest {
+
+    private static final Color RED = Color.rgb(220, 40, 40);
+    private static final Rectangle2D RECT = new Rectangle2D(10, 10, 20, 20);
+
+    @Test
+    void commentIsLabeledAndShowsText() {
+        PdfAnnotationObject a = new CommentAnnotation(RECT, "ここ要確認", "編集者",
+                LocalDateTime.now(), CommentStatus.OPEN, RED);
+        assertEquals("コメント", MainViewModel.entryTypeLabel(a));
+        assertEquals("ここ要確認", MainViewModel.entrySummary(a));
+    }
+
+    @Test
+    void emptyCommentShowsPlaceholder() {
+        PdfAnnotationObject a = new CommentAnnotation(RECT, "  ", "編集者",
+                LocalDateTime.now(), CommentStatus.OPEN, RED);
+        assertEquals("（本文なし）", MainViewModel.entrySummary(a));
+    }
+
+    @Test
+    void textMemoIsLabeledAndShowsText() {
+        PdfAnnotationObject a = new TextMemoAnnotation(RECT, "差し替え候補", RED,
+                TextMemoAnnotation.FONT_GOTHIC, 12);
+        assertEquals("テキスト", MainViewModel.entryTypeLabel(a));
+        assertEquals("差し替え候補", MainViewModel.entrySummary(a));
+    }
+
+    @Test
+    void highlightShowsLineCount() {
+        HighlightAnnotation a = new HighlightAnnotation(
+                List.of(new Rectangle2D(0, 0, 10, 10), new Rectangle2D(0, 20, 10, 10)),
+                HighlightAnnotation.YELLOW);
+        assertEquals("ハイライト", MainViewModel.entryTypeLabel(a));
+        assertEquals("2行", MainViewModel.entrySummary(a));
+    }
+
+    @Test
+    void inkShowsStrokeCount() {
+        InkAnnotation a = new InkAnnotation(RED, 2f, 1.0);
+        a.addStroke(stroke(0, 0));
+        a.addStroke(stroke(10, 10));
+        assertEquals("手書き", MainViewModel.entryTypeLabel(a));
+        assertEquals("2ストローク", MainViewModel.entrySummary(a));
+    }
+
+    @Test
+    void lineVariantsAreLabeledByArrowStyle() {
+        assertEquals("直線", MainViewModel.entryTypeLabel(line(ArrowStyle.NONE)));
+        assertEquals("矢印", MainViewModel.entryTypeLabel(line(ArrowStyle.END_ARROW)));
+        assertEquals("両矢印", MainViewModel.entryTypeLabel(line(ArrowStyle.BOTH_ARROW)));
+    }
+
+    @Test
+    void groupedLineIsLabeledAsToritsume() {
+        LineAnnotation a = line(ArrowStyle.NONE);
+        a.setGroupId(UUID.randomUUID());
+        assertEquals("取消線", MainViewModel.entryTypeLabel(a));
+    }
+
+    @Test
+    void shapesAreLabeled() {
+        assertEquals("四角", MainViewModel.entryTypeLabel(
+                new SquareAnnotation(RECT, RED, 2f)));
+        assertEquals("円", MainViewModel.entryTypeLabel(
+                new CircleAnnotation(RECT, RED, 2f)));
+    }
+
+    // ------------------------------------------------- selection sync
+
+    @Test
+    void findsEntryForSelectedAnnotation() {
+        CommentAnnotation a = comment("A");
+        CommentAnnotation b = comment("B");
+        List<MainViewModel.AnnotationEntry> entries = List.of(
+                new MainViewModel.AnnotationEntry(0, a, "コメント", "A"),
+                new MainViewModel.AnnotationEntry(0, b, "コメント", "B"));
+
+        MainViewModel.AnnotationEntry found =
+                MainViewModel.findEntryForSelection(entries, List.of(b), null);
+
+        assertSame(entries.get(1), found);
+    }
+
+    @Test
+    void keepsCurrentRowWhenStillSelectedByGroup() {
+        CommentAnnotation a = comment("A");
+        CommentAnnotation b = comment("B");
+        MainViewModel.AnnotationEntry current =
+                new MainViewModel.AnnotationEntry(0, b, "コメント", "B");
+        List<MainViewModel.AnnotationEntry> entries = List.of(
+                new MainViewModel.AnnotationEntry(0, a, "コメント", "A"), current);
+
+        // グループ選択で両方が選択対象になっても、現在の行（B）を維持する
+        MainViewModel.AnnotationEntry found = MainViewModel.findEntryForSelection(
+                entries, List.of(a, b), current);
+
+        assertSame(current, found);
+    }
+
+    @Test
+    void returnsNullWhenNothingMatches() {
+        CommentAnnotation a = comment("A");
+        List<MainViewModel.AnnotationEntry> entries = List.of(
+                new MainViewModel.AnnotationEntry(0, a, "コメント", "A"));
+
+        assertNull(MainViewModel.findEntryForSelection(entries, List.of(), null));
+        // 一覧に存在しない annotation（未対応annotation等）が選択された場合
+        assertNull(MainViewModel.findEntryForSelection(entries,
+                List.of(new SquareAnnotation(RECT, RED, 2f)), null));
+    }
+
+    // ------------------------------------------------- work list tracking
+
+    @Test
+    void editedTrackingAddsDirtyAnnotationsOnly() {
+        CommentAnnotation dirty = comment("D");
+        CommentAnnotation clean = comment("C");
+        clean.markClean();
+        Set<PdfAnnotationObject> edited = new LinkedHashSet<>();
+
+        MainViewModel.updateEditedAnnotations(edited, List.of(dirty, clean));
+
+        assertTrue(edited.contains(dirty));
+        assertFalse(edited.contains(clean));
+    }
+
+    @Test
+    void editedTrackingAddsAnnotationModifiedAfterBeingClean() {
+        CommentAnnotation a = comment("A");
+        a.markClean();
+        Set<PdfAnnotationObject> edited = new LinkedHashSet<>();
+
+        // 保存で clean になった後でも、再度編集すれば dirty になり追跡される
+        a.translate(1, 1);
+        MainViewModel.updateEditedAnnotations(edited, List.of(a));
+
+        assertTrue(edited.contains(a));
+    }
+
+    @Test
+    void editedTrackingRemovesAnnotationsNoLongerPresent() {
+        CommentAnnotation a = comment("A");
+        CommentAnnotation b = comment("B");
+        Set<PdfAnnotationObject> edited = new LinkedHashSet<>();
+        MainViewModel.updateEditedAnnotations(edited, List.of(a, b));
+
+        // B が削除された（ドキュメントから消えた）
+        MainViewModel.updateEditedAnnotations(edited, List.of(a));
+
+        assertTrue(edited.contains(a));
+        assertFalse(edited.contains(b));
+    }
+
+    @Test
+    void editedTrackingKeepsAnnotationAfterMarkCleanOnSave() {
+        CommentAnnotation a = comment("A");
+        Set<PdfAnnotationObject> edited = new LinkedHashSet<>();
+        MainViewModel.updateEditedAnnotations(edited, List.of(a));
+
+        // 保存で dirty が解消されても、セッション中の編集として追跡を維持する
+        a.markClean();
+        MainViewModel.updateEditedAnnotations(edited, List.of(a));
+
+        assertTrue(edited.contains(a));
+    }
+
+    // ------------------------------------------------- helpers
+
+    private static CommentAnnotation comment(String text) {
+        return new CommentAnnotation(RECT, text, "編集者", LocalDateTime.now(),
+                CommentStatus.OPEN, RED);
+    }
+
+    private static LineAnnotation line(ArrowStyle style) {
+        return new LineAnnotation(new Point2D(0, 0), new Point2D(50, 50), RED, 2f, style);
+    }
+
+    private static InkStroke stroke(double x, double y) {
+        InkStroke stroke = new InkStroke();
+        stroke.addPoint(new InkPoint(x, y, 0.5));
+        return stroke;
+    }
+}

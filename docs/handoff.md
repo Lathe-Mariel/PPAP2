@@ -15,7 +15,7 @@
 ## 2. 現在の状態
 
 - **計画フェーズ0〜7 すべて完了**。仕様25領域すべて実装済み。
-- 自動テスト **92件すべて合格** (`./mvnw verify` = BUILD SUCCESS)
+- 自動テスト **119件すべて合格** (`./mvnw verify` = BUILD SUCCESS)
 - スモークテスト (`timeout 40 ./mvnw javafx:run`、exit 143 はタイムアウトkillによる正常) エラーなし
 - 2026-11-09: ユーザー指摘のズーム不具合4件を修正済み
   1. `PageLayoutEngine.setZoom` が実体化済みページの画像・annotationオーバーレイを更新していなかった → `updateSize(zoom)` + 再ラスタ依頼を追加
@@ -24,6 +24,16 @@
   4. ピンチズームに中心補正がなかった → ZOOM_STARTED でアンカー記録、ZOOM で冪等補正
 - 2026-11-28: 「次ページ」で最終ページへ移動してもページ番号が最終ページ-1のままになる問題を修正。ScrollPane の外寸ではなく `getViewportBounds()` で可視領域を計算し、最下部スクロール時は最終ページを現在ページとして追跡する
 - 2026-11-28: コメントアイコンの右クリックでコメント編集カードが開かないよう修正（左クリック時のみ開く）。右クリックはコンテキストメニューのみ
+- 2026-11-29: 赤入れ一覧パネルを追加（改修）。PDFに追記した全項目を種別・ページ番号・本文/行数付きで一覧表示し、選択で対象ページへジャンプ・annotation選択する。`MainViewModel.refreshRedlines` がコマンド実行・読込・閉じるたびに一覧を再構築する（未対応annotationは対象外）。メニュー「表示」−「赤入れ一覧表示」で切替、**デフォルト非表示**。テストは `RedlineEntryTest`（11件）
+- 2026-11-29: 赤入れ一覧とPDF側の選択を連動。`AnnotationViewModel.getSelection()` の変化で一覧の該当行を選択（ハイライト）し、一覧再構築後は `Platform.runLater` で選択を復元する。プログラム選択時は `syncing` フラグでジャンプの再入を抑止
+- 2026-11-29: ハイライトのコンテキストメニューから「複製」を削除（改修）。単体・複数選択（投げ縄）とも、選択にハイライトが含まれる場合は「複製」を表示しない
+- 2026-11-29: リンタワードの色設定を変更。リストボックス下の ColorPicker を廃止し、一覧アイテムのダブルクリックで ColorPicker のパレットを直接表示する（ダイアログは挟まない）。色見本の位置に透明・マウス透過の ColorPicker を重ね、`show()` のアンカーにする。値変更時にワード色を更新してリンタON中は再検索する。チェックボックス上のダブルクリックは ON/OFF 操作を優先して除外
+- 2026-11-29: リンタ検索対象リストを改修。各ワードにON/OFFチェックボックスを追加し、チェックボックスの左横に目のアイコン（SVGPath＋Circleで描画）を表示する。`LinterWord.enabled` を追加し、`LinterService.lint` はOFFのワードを対象外にする。リンタON中にON/OFFを切り替えると即座に再検索し、OFFの行はアイコン・色見本・ラベルを薄く表示する
+- 2026-11-29: 「テキスト」ボタン右クリックでテキスト設定ダイアログを表示（改修）。フォント（ゴシック/明朝）・フォントサイズ・行間を設定し、新規テキストメモの既定値として使う。`AppPreferences.saveMemoSettings` で永続化。行間は `TextMemoAnnotation.lineSpacing`（行の高さ＝フォントサイズ×倍率・既定1.25）としてモデルに追加し、PDFカスタムキー `/PPAP2Line` で保存、`AppearanceStreamGenerator`（lineH）と `TextMemoNode`（JavaFX Text.lineSpacing）で反映する
+- 2026-11-29: 設定ダイアログに編集者名のテキストボックスを追加（改修）。`AppPreferences.loadAuthorName/saveAuthorName` で永続化し、`ToolPanelViewModel` のコメント作成者へ反映する。空欄は既定名「編集者」に正規化。設定は OK 時のみ保存
+- 2026-11-29: 「選択」ツールの長押しを右クリック相当にした（改修）。annotation を約0.8秒押し続けて離すと右クリックと同じ編集メニューを表示する。`AnnotationOverlayController.beginSelectHold/markSelectHoldMoved/finishSelectHold` で判定し、5pxを超えて移動した場合は移動操作として扱いメニューを出さない。表示位置は Press 時の画面座標
+- 2026-11-29: 赤入れ一覧のアイテムをクリックしたときに、一覧がスクロールしないよう修正。一覧クリック起点のジャンプ中は `suppressScroll` フラグで `scrollTo` を抑止する（PDF側の選択による該当行へのスクロールは維持）
+- 2026-11-29: コメント一覧パネルを削除し、代わりに「作業一覧」パネルを追加（改修）。ファイルを開いてから編集した項目をセッション内だけで一覧表示する（永続化しない）。`MainViewModel.refreshWorkItems` が `isDirty` の立った annotation を `editedAnnotations`（LinkedHashSet）へ記録し、保存で clean になっても追跡を維持、ドキュメントから消えたものは除外する。赤入れ一覧と表示部品 `AnnotationListView` を共用し、選択ジャンプ・選択ハイライトも共通。メニュー「表示」−「作業一覧表示」で切替、**デフォルト表示**。`CommentListView` は削除
 - **残作業**: `docs/manual-test.md` の手動確認の実施（特に ペンタブ実機、保存PDFをAcrobat/Chromeで開く確認）
 
 ## 3. 新PCでの環境構築
@@ -49,7 +59,7 @@ https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jdk/hotspot/normal/e
 ```bash
 # コマンドプロンプト
 set JAVA_HOME=C:\tools\jdk-21
-mvnw.cmd verify          # コンパイル + JUnit 92件
+mvnw.cmd verify          # コンパイル + JUnit 119件
 mvnw.cmd javafx:run      # アプリ起動 (com.ppap2.view.App)
 
 # Git Bash
@@ -87,10 +97,10 @@ src/main/java/com/ppap2/
   view/       App, MainView, PdfViewerView, PageLayoutEngine(単一/連続/見開き
               仮想化), PageNode, AnnotationNodeFactory, 各annotation Node,
               CommentPopupView, ThumbnailPanelView, ToolPanelView, SearchPanelView,
-              CommentListView, StatusBarView,
+              AnnotationListView（赤入れ一覧・作業一覧で共用）, StatusBarView,
               ContextMenuBuilder, AnnotationOverlayController ほか
 src/main/resources/css/app.css
-src/test/java/com/ppap2/...  (JUnit 92件 + TestPdfGenerator)
+src/test/java/com/ppap2/...  (JUnit 119件 + TestPdfGenerator)
 ```
 
 ## 6. 主要アーキテクチャ決定

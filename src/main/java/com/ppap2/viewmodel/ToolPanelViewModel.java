@@ -23,11 +23,28 @@ public final class ToolPanelViewModel {
     /** コメント・テキストメモの色。 */
     private final ObjectProperty<Color> color =
             new SimpleObjectProperty<>(CommentAnnotation.DEFAULT_COLOR);
-    /** コメント作成者。 */
-    private final StringProperty author = new SimpleStringProperty("編集者");
+    /** 編集者名（コメント作成者）の既定値。 */
+    public static final String DEFAULT_AUTHOR = "編集者";
+    /** コメント作成者（設定ダイアログで変更・永続化。改修）。 */
+    private final StringProperty author =
+            new SimpleStringProperty(AppPreferences.loadAuthorName(DEFAULT_AUTHOR));
+    /** テキストメモの既定フォントサイズ（pt）。 */
+    public static final float DEFAULT_MEMO_FONT_SIZE = 12f;
+    /** テキストメモの既定行間（行の高さ＝フォントサイズ×倍率）。 */
+    public static final double DEFAULT_MEMO_LINE_SPACING =
+            TextMemoAnnotation.DEFAULT_LINE_SPACING;
     /** テキストメモのフォント。 */
     private final ObjectProperty<String> memoFontFamily =
-            new SimpleObjectProperty<>(TextMemoAnnotation.FONT_GOTHIC);
+            new SimpleObjectProperty<>(AppPreferences.loadMemoFontFamily(
+                    TextMemoAnnotation.FONT_GOTHIC));
+    /** テキストメモのフォントサイズ（pt・改修）。 */
+    private final ObjectProperty<Double> memoFontSize =
+            new SimpleObjectProperty<>(AppPreferences.loadMemoFontSize(
+                    DEFAULT_MEMO_FONT_SIZE));
+    /** テキストメモの行間（倍率・改修）。 */
+    private final ObjectProperty<Double> memoLineSpacing =
+            new SimpleObjectProperty<>(TextMemoAnnotation.clampLineSpacing(
+                    AppPreferences.loadMemoLineSpacing(DEFAULT_MEMO_LINE_SPACING)));
     /** ペン1〜3の独自プロパティ（色と線幅）。前回終了時の設定を読み込む。 */
     private final List<PenSettings> pens;
     /** ハイライト1〜3の独自プロパティ（色と透明度）。前回終了時の設定を読み込む。 */
@@ -131,12 +148,46 @@ public final class ToolPanelViewModel {
         return author.get();
     }
 
+    /** 編集者名を設定する（設定ダイアログから。改修）。空なら既定名にする。 */
+    public void setAuthor(String name) {
+        author.set(name == null || name.isBlank() ? DEFAULT_AUTHOR : name.strip());
+    }
+
     public ObjectProperty<String> memoFontFamilyProperty() {
         return memoFontFamily;
     }
 
     public String getMemoFontFamily() {
         return memoFontFamily.get();
+    }
+
+    /** テキストメモのフォントを設定する（改修）。 */
+    public void setMemoFontFamily(String family) {
+        memoFontFamily.set(family == null ? TextMemoAnnotation.FONT_GOTHIC : family);
+    }
+
+    /** テキストメモのフォントサイズ（pt・改修）。 */
+    public double getMemoFontSize() {
+        return memoFontSize.get();
+    }
+
+    public void setMemoFontSize(double size) {
+        memoFontSize.set(Math.max(6, Math.min(96, size)));
+    }
+
+    /** テキストメモの行間（倍率・改修）。 */
+    public double getMemoLineSpacing() {
+        return memoLineSpacing.get();
+    }
+
+    public void setMemoLineSpacing(double lineSpacing) {
+        memoLineSpacing.set(TextMemoAnnotation.clampLineSpacing(lineSpacing));
+    }
+
+    /** テキストメモの既定設定（フォント・サイズ・行間）を永続化する（改修）。 */
+    public void persistMemoSettings() {
+        AppPreferences.saveMemoSettings(getMemoFontFamily(), getMemoFontSize(),
+                getMemoLineSpacing());
     }
 
     /** 図形（直線=0, 四角=1, 円=2, 矢印=3）の独自プロパティ（index は 0 起動）。 */

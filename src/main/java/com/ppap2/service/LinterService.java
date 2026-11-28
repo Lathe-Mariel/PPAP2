@@ -33,7 +33,7 @@ public final class LinterService {
     /**
      * 全ページを対象にリンタワードの一致を検出する。
      *
-     * @param words          リンタワード一覧（空欄は無視）
+     * @param words          リンタワード一覧（空欄・OFFのワードは無視・改修）
      * @param caseSensitive  大文字小文字を区別するか
      * @param widthSensitive 全角半角を区別するか
      */
@@ -43,10 +43,10 @@ public final class LinterService {
         if (doc == null || words == null || words.isEmpty()) {
             return hits;
         }
-        // 最長一致優先: 長いワードから先に試す
+        // 最長一致優先: 長いワードから先に試す（OFFのワードは対象外・改修）
         List<LinterWord> sorted = new ArrayList<>();
         for (LinterWord w : words) {
-            if (w != null && w.isValid()) {
+            if (w != null && w.isValid() && w.isEnabled()) {
                 sorted.add(w);
             }
         }

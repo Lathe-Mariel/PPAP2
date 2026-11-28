@@ -207,6 +207,8 @@ public final class PdfAnnotationWriter {
         COSDictionary dict = target.getCOSObject();
         dict.setString(PdfAnnotationReader.KEY_FONT, memo.getFontFamily());
         dict.setInt(PdfAnnotationReader.KEY_ROT, memo.getRotation());
+        // 改修: 行間（行の高さ＝フォントサイズ×倍率）
+        dict.setFloat(PdfAnnotationReader.KEY_LINE_SPACING, (float) memo.getLineSpacing());
         // 改修: 境界線の色は /C、塗りつぶしの色は /IC、不透明度は /CA へ保存する。
         // null（カラーなし）は何も書かない。既定（境界線=カラーなし・塗りつぶし=カラーなし）
         // で保存すると、Acrobatのプロパティで両方「カラーなし」と表示される。

@@ -335,13 +335,7 @@
     -fx-padding: 0 2 0 2;
 }
 
-/* ------------------------------------------------ comment list */
-
-.comment-list-panel {
-    -fx-background-color: #46494c;
-    -fx-padding: 6;
-    -fx-pref-width: 250;
-}
+/* ------------------------------------------------ panel title */
 
 .panel-title {
     -fx-text-fill: #dddddd;
@@ -349,24 +343,61 @@
     -fx-padding: 2 0 6 0;
 }
 
-.comment-list {
+/* ------------------------------------------------ annotation lists (改修)
+   赤入れ一覧・作業一覧で共用する。 */
+
+.annotation-list-panel {
+    -fx-background-color: #46494c;
+    -fx-padding: 6;
+    -fx-pref-width: 250;
+}
+
+.annotation-list {
     -fx-background-color: #3c3f41;
     -fx-border-color: #5c5f62;
     -fx-border-radius: 3;
 }
 
-.comment-cell {
+/* PDF側で選択した項目を一覧でも明確にハイライトする（改修）。
+   一覧がフォーカスを持たない場合も同じ色で表示する。 */
+.annotation-list .list-cell:filled:selected,
+.annotation-list:focused .list-cell:filled:selected {
+    -fx-background-color: #365880;
+}
+
+.annotation-cell {
     -fx-padding: 2;
 }
 
-.comment-cell-meta {
+.annotation-cell-row {
+    -fx-padding: 2;
+}
+
+.annotation-cell-meta {
     -fx-text-fill: #9fd0ff;
     -fx-font-size: 11px;
 }
 
-.comment-cell-text {
+.annotation-cell-text {
     -fx-text-fill: #dddddd;
     -fx-font-size: 12px;
+}
+
+.annotation-list-empty {
+    -fx-text-fill: #999999;
+    -fx-font-size: 11px;
+}
+
+.annotation-color-swatch {
+    -fx-min-width: 10;
+    -fx-min-height: 10;
+    -fx-pref-width: 10;
+    -fx-pref-height: 10;
+    -fx-max-width: 10;
+    -fx-max-height: 10;
+    -fx-background-radius: 2;
+    -fx-border-color: #222222;
+    -fx-border-radius: 2;
 }
 
 /* ------------------------------------------------ right side panel + text select */
@@ -523,6 +554,11 @@
 .linter-word-label {
     -fx-text-fill: #000000;
     -fx-font-size: 12px;
+}
+
+/* ON/OFFチェックボックス（改修。白地の一覧に合わせる） */
+.linter-word-check {
+    -fx-padding: 0 2 0 0;
 }
 
 /* 検索・リンタのハイライト（PDFには保存しない、仕様3・16） */

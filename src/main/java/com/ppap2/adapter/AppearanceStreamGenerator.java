@@ -133,7 +133,8 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
 
         float fontSize = model.getFontSize();
         float ascent = fontSize * 0.88f;
-        float lineH = fontSize * 1.25f;
+        // 行の高さ＝フォントサイズ×行間倍率（改修）
+        float lineH = fontSize * (float) model.getLineSpacing();
         Color color = model.getColor();
         String[] lines = model.getText().split("\n", -1);
 

@@ -70,11 +70,15 @@ public class MainView {
     private final ThumbnailPanelView thumbnailPanel;
     private final ToolPanelView toolPanel;
     private final SearchPanelView searchPanel;
-    private final CommentListView commentList;
-    /** 右サイドの2パネルを束ねる SplitPane（表示切替で項目を増減）。 */
+    /** 作業一覧パネル（改修。開いてから編集した項目。デフォルト表示）。 */
+    private final AnnotationListView workList;
+    /** 赤入れ一覧パネル（改修。デフォルト非表示）。 */
+    private final AnnotationListView redlineList;
+    /** 右サイドのパネルを束ねる SplitPane（表示切替で項目を増減）。 */
     private final SplitPane rightPanel;
     private CheckMenuItem searchPanelItem;
-    private CheckMenuItem commentListItem;
+    private CheckMenuItem workListItem;
+    private CheckMenuItem redlineListItem;
     private final Menu recentMenu;
     private final ComboBox<Double> zoomCombo;
     private final TextField pageField;
@@ -142,15 +146,20 @@ public class MainView {
         toolPanel = new ToolPanelView(vm.getToolPanel(), vm.getUndoRedo());
         // 「×」閉じボタン → メニュー項目を非選択に（updateRightPanel 経由で非表示）
         searchPanel = new SearchPanelView(vm, () -> searchPanelItem.setSelected(false));
-        commentList = new CommentListView(vm, () -> commentListItem.setSelected(false));
+        // コメント一覧に代えて作業一覧を常時表示する（改修）
+        workList = new AnnotationListView(vm, vm.getWorkItems(), "作業一覧",
+                "（まだ編集した項目はありません）", () -> workListItem.setSelected(false));
+        redlineList = new AnnotationListView(vm, vm.getRedlines(), "赤入れ一覧",
+                "（追記された項目はありません）", () -> redlineListItem.setSelected(false));
         // 右サイドパネルは境界線（ディバイダー）をドラッグして
-        // 検索パネル・コメント一覧の大きさを調整できるよう SplitPane にする。
+        // 検索パネル・作業一覧・赤入れ一覧の大きさを調整できるよう SplitPane にする。
         // パネルの表示/非表示は updateRightPanel() で SplitPane の項目を増減して反映する。
         rightPanel = new SplitPane();
         rightPanel.getStyleClass().add("right-side-panel");
         rightPanel.setOrientation(javafx.geometry.Orientation.VERTICAL);
         ((javafx.scene.layout.Region) searchPanel.getNode()).setMinHeight(120);
-        ((javafx.scene.layout.Region) commentList.getNode()).setMinHeight(100);
+        ((javafx.scene.layout.Region) workList.getNode()).setMinHeight(100);
+        ((javafx.scene.layout.Region) redlineList.getNode()).setMinHeight(100);
         HBox centerHolder = new HBox(toolPanel.getNode(), centerBox);
         centerHolder.getStyleClass().add("center-holder");
         HBox.setHgrow(centerBox, Priority.ALWAYS);
@@ -329,15 +338,23 @@ public class MainView {
         searchPanelItem.selectedProperty().addListener((o, ov, nv) -> updateRightPanel());
         viewMenu.getItems().add(searchPanelItem);
 
-        commentListItem = new CheckMenuItem("コメント一覧表示");
-        commentListItem.setSelected(true);
-        commentListItem.selectedProperty().addListener((o, ov, nv) -> updateRightPanel());
-        viewMenu.getItems().add(commentListItem);
+        // コメント一覧を削除し、作業一覧をデフォルト表示する（改修）
+        workListItem = new CheckMenuItem("作業一覧表示");
+        workListItem.setSelected(true);
+        workListItem.selectedProperty().addListener((o, ov, nv) -> updateRightPanel());
+        viewMenu.getItems().add(workListItem);
+
+        // 赤入れ一覧（改修）: PDFに追記した全項目の一覧。デフォルトは非表示。
+        redlineListItem = new CheckMenuItem("赤入れ一覧表示");
+        redlineListItem.setSelected(false);
+        redlineListItem.selectedProperty().addListener((o, ov, nv) -> updateRightPanel());
+        viewMenu.getItems().add(redlineListItem);
 
         // 設定メニュー（改修: 設定ダイアログを開く）
         Menu settingsMenu = new Menu("設定");
         MenuItem settingsItem = new MenuItem("設定...");
-        settingsItem.setOnAction(e -> new SettingsDialog(stage).showAndApply());
+        settingsItem.setOnAction(e ->
+                new SettingsDialog(stage, vm.getToolPanel()).showAndApply());
         settingsMenu.getItems().add(settingsItem);
 
         Menu helpMenu = new Menu("ヘルプ");
@@ -671,14 +688,15 @@ public class MainView {
     // ------------------------------------------------------------- bindings
 
     /**
-     * 表示中の右サイドパネル（検索/コメント一覧）だけを SplitPane へ配置する。
+     * 表示中の右サイドパネル（検索/作業一覧/赤入れ一覧）だけを SplitPane へ配置する。
      * 非表示パネルは SplitPane の項目から外れるため、残りのパネルが上下に広がって解放
      * された領域を使う。全パネル非表示時は右領域自体を畳む。
      */
     private void updateRightPanel() {
         rightPanel.getItems().clear();
         addIfVisible(searchPanelItem, searchPanel.getNode());
-        addIfVisible(commentListItem, commentList.getNode());
+        addIfVisible(workListItem, workList.getNode());
+        addIfVisible(redlineListItem, redlineList.getNode());
         int count = rightPanel.getItems().size();
         if (count >= 2) {
             // 残りパネルで均等に配分する

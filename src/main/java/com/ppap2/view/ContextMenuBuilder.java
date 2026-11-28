@@ -122,9 +122,9 @@ final class ContextMenuBuilder {
         MenuItem pink = new MenuItem("ピンク");
         pink.setOnAction(e -> vm.changeHighlightColor(highlight, HighlightAnnotation.PINK));
         colorMenu.getItems().addAll(yellow, green, blue, pink);
-        MenuItem duplicate = duplicateItem(highlight, vm);
+        // 改修: ハイライトは「複製」を表示しない
         MenuItem delete = deleteItem(highlight, vm);
-        menu.getItems().addAll(colorMenu, duplicate, delete);
+        menu.getItems().addAll(colorMenu, delete);
     }
 
     private static void buildShape(ContextMenu menu, PdfAnnotationObject shape,
@@ -280,12 +280,23 @@ final class ContextMenuBuilder {
             menu.getItems().add(rotate);
         }
 
-        // 全type共通: 複製・削除
-        MenuItem duplicate = new MenuItem("複製");
-        duplicate.setOnAction(e -> vm.duplicateAll(targets));
+        // 削除は全type共通
         MenuItem delete = new MenuItem("削除");
         delete.setOnAction(e -> vm.delete(targets));
-        menu.getItems().addAll(duplicate, delete);
+        // 改修: ハイライトは「複製」を持たないため、選択に含まれる場合は表示しない
+        boolean hasHighlight = false;
+        for (PdfAnnotationObject target : targets) {
+            if (target instanceof HighlightAnnotation) {
+                hasHighlight = true;
+                break;
+            }
+        }
+        if (!hasHighlight) {
+            MenuItem duplicate = new MenuItem("複製");
+            duplicate.setOnAction(e -> vm.duplicateAll(targets));
+            menu.getItems().add(duplicate);
+        }
+        menu.getItems().add(delete);
 
         return menu;
     }

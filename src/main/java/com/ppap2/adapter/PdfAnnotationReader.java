@@ -62,6 +62,8 @@ public final class PdfAnnotationReader {
     static final COSName KEY_ROT = COSName.getPDFName("PPAP2Rot");
     static final COSName KEY_OPACITY = COSName.getPDFName("PPAP2Opacity");
     static final COSName KEY_BORDER_STYLE = COSName.getPDFName("PPAP2Border");
+    /** テキストメモの行間（行の高さ＝フォントサイズ×倍率。改修）。 */
+    static final COSName KEY_LINE_SPACING = COSName.getPDFName("PPAP2Line");
     /** 塗りつぶしの不透明度（PDF標準キー /ca）。Acrobatは「塗りつぶし無し」を ≒0 で書く。 */
     static final COSName KEY_FILL_OPACITY = COSName.getPDFName("ca");
 
@@ -164,6 +166,8 @@ public final class PdfAnnotationReader {
                 && borderColor != null) {
             borderStyle = TextMemoAnnotation.BorderStyle.SOLID;
         }
+        float lineSpacing = a.getCOSObject().getFloat(KEY_LINE_SPACING,
+                (float) TextMemoAnnotation.DEFAULT_LINE_SPACING);
         return new TextMemoAnnotation(a, toBounds(a.getRectangle()),
                 textColorFromDa(a, colorOf(a, TextMemoAnnotation.DEFAULT_COLOR)),
                 orEmpty(a.getContents()),
@@ -173,7 +177,8 @@ public final class PdfAnnotationReader {
                 opacity <= 0 ? 1.0 : Math.min(1, opacity),
                 fillColorOf(a),
                 borderColor,
-                borderStyle);
+                borderStyle,
+                lineSpacing);
     }
 
     /** /BS（境界線スタイル辞書）の /W が 0（境界線を描かない）か。/BS 無き場合は false。 */

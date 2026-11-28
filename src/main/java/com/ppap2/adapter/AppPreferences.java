@@ -9,7 +9,8 @@ import java.util.prefs.Preferences;
 import javafx.scene.paint.Color;
 
 /**
- * アプリケーション設定（最近のファイル・ペン設定）の永続化。
+ * アプリケーション設定（最近のファイル・ペン/ハイライト/図形設定・編集者名・
+ * スプラッシュ表示）の永続化。
  * java.util.prefs.Preferences（Windowsレジストリ）を利用する。
  *
  * <p>リンタワードは仕様上セッション内のみで扱い、永続化しない。</p>
@@ -27,6 +28,10 @@ public final class AppPreferences {
     private static final String KEY_SHAPE_COLOR = "shape.color.";
     private static final String KEY_SHAPE_WIDTH = "shape.width.";
     private static final String KEY_SHOW_SPLASH = "splash.show";
+    private static final String KEY_AUTHOR = "author.name";
+    private static final String KEY_MEMO_FONT = "memo.font";
+    private static final String KEY_MEMO_FONT_SIZE = "memo.fontSize";
+    private static final String KEY_MEMO_LINE_SPACING = "memo.lineSpacing";
     private static final int MAX_RECENT = 10;
 
     private AppPreferences() {
@@ -164,6 +169,52 @@ public final class AppPreferences {
     /** 保存された図形の線幅。未設定なら fallback。 */
     public static double loadShapeWidth(int index, double fallback) {
         return PREFS.getDouble(KEY_SHAPE_WIDTH + index, fallback);
+    }
+
+    // -------------------------------------------------------- テキストメモ設定
+
+    /** テキストメモの既定フォント（外観名）。未設定・空なら fallback。 */
+    public static String loadMemoFontFamily(String fallback) {
+        String family = PREFS.get(KEY_MEMO_FONT, null);
+        return family == null || family.isBlank() ? fallback : family;
+    }
+
+    /** テキストメモの既定フォントサイズ（pt）。未設定なら fallback。 */
+    public static double loadMemoFontSize(double fallback) {
+        return PREFS.getDouble(KEY_MEMO_FONT_SIZE, fallback);
+    }
+
+    /** テキストメモの既定行間（倍率）。未設定なら fallback。 */
+    public static double loadMemoLineSpacing(double fallback) {
+        return PREFS.getDouble(KEY_MEMO_LINE_SPACING, fallback);
+    }
+
+    /** テキストメモの既定設定（フォント・サイズ・行間）を永続化する。 */
+    public static void saveMemoSettings(String fontFamily, double fontSize,
+            double lineSpacing) {
+        if (fontFamily != null && !fontFamily.isBlank()) {
+            PREFS.put(KEY_MEMO_FONT, fontFamily);
+        }
+        PREFS.putDouble(KEY_MEMO_FONT_SIZE, fontSize);
+        PREFS.putDouble(KEY_MEMO_LINE_SPACING, lineSpacing);
+    }
+
+    // ------------------------------------------------------------ 編集者名
+
+    /** 保存された編集者名（改修）。未設定・空なら fallback を返す。 */
+    public static String loadAuthorName(String fallback) {
+        String name = PREFS.get(KEY_AUTHOR, null);
+        return name == null || name.isBlank() ? fallback : name;
+    }
+
+    /** 編集者名を永続化する（改修）。空文字なら未設定に戻す（次回は既定名）。 */
+    public static void saveAuthorName(String name) {
+        String trimmed = name == null ? "" : name.strip();
+        if (trimmed.isEmpty()) {
+            PREFS.remove(KEY_AUTHOR);
+        } else {
+            PREFS.put(KEY_AUTHOR, trimmed);
+        }
     }
 
     // ------------------------------------------------------ スプラッシュ表示

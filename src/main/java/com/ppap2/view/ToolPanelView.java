@@ -13,7 +13,7 @@ import javafx.scene.paint.Color;
 
 /**
  * 左側のツールパネル。ツール選択（選択/コメント/テキストメモ/ハイライト1〜3/ペン/
- * 図形/画像）。ハイライト・ペン・図形はボタン右クリックで設定ダイアログを開き、
+ * 図形/画像）。ハイライト・ペン・図形・テキストメモはボタン右クリックで設定ダイアログを開き、
  * ハイライトボタンは設定色に着色したマーカーアイコン、ペンボタンは設定色に着色した
  * ペンアイコンを表示する。
  * 末尾に Undo/Redo ボタンを置く
@@ -108,6 +108,13 @@ public final class ToolPanelView {
                     // 取消の場合は値が変わらないため、そのまま保存しても無害
                     vm.persistShape(tool.shapeIndex());
                     e.consume();
+                } else if (tool == ToolType.TEXT_MEMO) {
+                    // 改修: 「テキスト」ボタン右クリック → テキスト設定（フォント・サイズ・行間）
+                    new TextSettingsDialog("テキスト", vm,
+                            button.getScene().getWindow()).showAndApply();
+                    // 取消の場合は値が変わらないため、そのまま保存しても無害
+                    vm.persistMemoSettings();
+                    e.consume();
                 }
             });
             // ハイライト1〜3はテキストと ■ の代わりに、設定色に着色したマーカーアイコンを表示する
@@ -169,9 +176,9 @@ public final class ToolPanelView {
 
         root.getChildren().addAll(separator(), undoButton, redoButton);
 
-        // メモのフォントはツールパネルには表示しない (改修.txt)。
-        // 新規メモの既定フォントは ToolPanelViewModel.memoFontFamily の初期値、
-        // 個々のメモのフォントはメモの右クリックメニューで変更する。
+        // メモのフォント・サイズ・行間はツールパネルには表示しない（改修）。
+        // 新規メモの既定値は「テキスト」ボタン右クリックの設定ダイアログで変更・
+        // 永続化でき、個々のメモの属性はメモの右クリックメニューで変更する。
     }
 
     /** ボタンをテキストの代わりにアイコン画像のみで表示する（パディングなしで最大化）。 */

@@ -132,6 +132,9 @@ public final class TextMemoNode extends AnnotationNode {
 
         text.setText(memo.getText().isEmpty() ? "" : memo.getText());
         text.setFont(Font.font(displayFontFamily(memo.getFontFamily()), memo.getFontSize()));
+        // 改修: 行間。JavaFX の既定行高（≒フォントサイズ×1.2）に不足分を加える
+        double extraLineSpacing = memo.getFontSize() * (memo.getLineSpacing() - 1.2);
+        text.setLineSpacing(Math.max(0, extraLineSpacing));
         text.setWrappingWidth(Math.max(8, sideways ? d.getHeight() : d.getWidth()));
         text.setFill(memo.getColor());
         text.setRotate(memo.getRotation());

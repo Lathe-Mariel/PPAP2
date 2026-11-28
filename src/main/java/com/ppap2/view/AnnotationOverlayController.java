@@ -141,6 +141,20 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     /** そのまま押さえ続けた場合に右クリック相当とみなす時間（ミリ秒・改修）。 */
     private static final long TEXT_SELECT_HOLD_MENU_MS = 1500;
 
+    // --- Selectツールの長押し（改修: 右クリック相当） ---
+    /** そのまま押さえ続けた場合に右クリック相当とみなす時間（ミリ秒）。 */
+    private static final long SELECT_HOLD_MENU_MS = 800;
+    /** 長押しとみなす移動許容（画面ピクセル）。これを超えて動いたら長押し解除。 */
+    private static final double SELECT_HOLD_MOVE_TOLERANCE = 5;
+    /** 長押し対象の annotation（Press時に確定。null なら長押し判定しない）。 */
+    private PdfAnnotationObject selectHoldModel;
+    private AnnotationNode selectHoldNode;
+    private double selectHoldScreenX;
+    private double selectHoldScreenY;
+    private long selectHoldStartNanos;
+    /** 長押し中に許容を超えて移動したか（移動したら右クリック相当にしない）。 */
+    private boolean selectHoldMoved;
+
     /** 直近の MOUSE_PRESSED での Ctrl 押下状態。ContextMenuEvent は修飾キーを
      *  持たないため、右クリック判定（バウンディングボックス選択の Ctrl 規則・改修）
      *  にこの記録を使う。 */
@@ -366,6 +380,13 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
      */
     private void showContextMenu(PdfAnnotationObject model, AnnotationNode node,
             ContextMenuEvent e) {
+        showContextMenu(model, node, e.getScreenX(), e.getScreenY());
+        e.consume();
+    }
+
+    /** annotation の編集メニューを画面座標指定で表示する（長押し・改修でも使う）。 */
+    private void showContextMenu(PdfAnnotationObject model, AnnotationNode node,
+            double screenX, double screenY) {
         ToolType tool = tools.getSelectedTool();
         if (tool != ToolType.SELECT && tool != ToolType.LASSO
                 && tool != ToolType.COMMENT && tool != ToolType.TEXT_MEMO
@@ -377,27 +398,31 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         // 投げ縄で複数選択している場合は、選択全体に共通するメニューを表示する
         List<PdfAnnotationObject> selected = selectionOnPage();
         if (tool == ToolType.LASSO && selected.size() > 1 && selected.contains(model)) {
-            showSelectionContextMenu(selected, node, e);
+            showSelectionContextMenu(selected, node, screenX, screenY);
             return;
         }
         annotations.select(model, page);
         ContextMenu menu = ContextMenuBuilder.build(model, annotations,
                 () -> owner.showCommentPopup((CommentAnnotation) model, node));
         if (menu != null) {
-            ContextMenuTracker.show(menu, node, e.getScreenX(), e.getScreenY());
+            ContextMenuTracker.show(menu, node, screenX, screenY);
         }
-        e.consume();
     }
 
     /** 複数選択（投げ縄）の共通コンテキストメニューを表示する。 */
     private void showSelectionContextMenu(List<PdfAnnotationObject> targets,
             Node anchor, ContextMenuEvent e) {
+        showSelectionContextMenu(targets, anchor, e.getScreenX(), e.getScreenY());
+        e.consume();
+    }
+
+    private void showSelectionContextMenu(List<PdfAnnotationObject> targets,
+            Node anchor, double screenX, double screenY) {
         ContextMenu menu = ContextMenuBuilder.buildForSelection(
                 targets, annotations, () -> { });
         if (menu != null) {
-            ContextMenuTracker.show(menu, anchor, e.getScreenX(), e.getScreenY());
+            ContextMenuTracker.show(menu, anchor, screenX, screenY);
         }
-        e.consume();
     }
 
     /**
@@ -524,11 +549,80 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         return PageCoordinateMapper.toUser(display.getX(), display.getY(), page);
     }
 
+    // ------------------------------------------------ select tool long press
+
+    /**
+     * Selectツールの長押し開始（改修: 長押しを右クリック相当にする）。
+     * 押した位置の annotation を対象として記録する。対象外なら何もしない。
+     */
+    private void beginSelectHold(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
+        selectHoldModel = null;
+        if (node == null
+                || tools.getSelectedTool() != ToolType.SELECT
+                || e.getButton() != MouseButton.PRIMARY
+                || e.isControlDown()) {
+            return;
+        }
+        selectHoldModel = model;
+        selectHoldNode = node;
+        selectHoldScreenX = e.getScreenX();
+        selectHoldScreenY = e.getScreenY();
+        selectHoldStartNanos = System.nanoTime();
+        selectHoldMoved = false;
+    }
+
+    /** 長押し判定を破棄する。 */
+    private void cancelSelectHold() {
+        selectHoldModel = null;
+        selectHoldNode = null;
+        selectHoldMoved = false;
+    }
+
+    /** 長押し中に移動した場合、右クリック相当にしない。 */
+    private void markSelectHoldMoved(MouseEvent e) {
+        if (selectHoldModel == null || selectHoldMoved) {
+            return;
+        }
+        double dx = e.getScreenX() - selectHoldScreenX;
+        double dy = e.getScreenY() - selectHoldScreenY;
+        if (Math.hypot(dx, dy) > SELECT_HOLD_MOVE_TOLERANCE) {
+            selectHoldMoved = true;
+        }
+    }
+
+    /**
+     * マウスを離した時点で長押しが成立していれば、右クリックと同じ編集メニューを
+     * 表示する（改修）。表示した場合は true を返す。
+     */
+    private boolean finishSelectHold() {
+        PdfAnnotationObject model = selectHoldModel;
+        AnnotationNode node = selectHoldNode;
+        boolean moved = selectHoldMoved;
+        long elapsedNanos = System.nanoTime() - selectHoldStartNanos;
+        double screenX = selectHoldScreenX;
+        double screenY = selectHoldScreenY;
+        cancelSelectHold();
+        if (model == null || node == null || moved
+                || elapsedNanos < SELECT_HOLD_MENU_MS * 1_000_000
+                || tools.getSelectedTool() != ToolType.SELECT
+                || !page.getAnnotations().contains(model)) {
+            return false;
+        }
+        // 許容内の微小な移動がライブ適用されている場合は、Undo整合のため確定しておく
+        if (!moveTargets.isEmpty()) {
+            annotations.commitMove(moveTargets, totalUserDx, totalUserDy);
+            moveTargets = List.of();
+        }
+        showContextMenu(model, node, screenX, screenY);
+        return true;
+    }
+
     // ---------------------------------------------------------- page mouse
 
     private void handlePagePressed(MouseEvent e) {
         // 右クリックの Ctrl 規則判定用に記録（ContextMenuEvent は修飾キーを持たない）
         lastMouseCtrlDown = e.isControlDown();
+        cancelSelectHold();
         owner.hideCommentPopup();
         // 改修: テキストメモ入力中に入力範囲外をクリックした場合は、そのクリックで
         // 入力を確定してオブジェクト選択も解除する（新規作成・選択には使わない）。
@@ -575,6 +669,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                         totalUserDy = 0;
                         dragMoved = false;
                     }
+                    // 改修: 長押しは右クリック相当（この位置の annotation のメニュー）
+                    beginSelectHold(hit, nodes.get(hit), e);
                 }
             }
             case LASSO -> beginLasso(display);
@@ -625,6 +721,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     }
 
     private void handlePageDragged(MouseEvent e) {
+        markSelectHoldMoved(e);
         if (currentStroke != null) {
             addPenPoint(toDisplay(e));
             e.consume();
@@ -668,6 +765,12 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     }
 
     private void handlePageReleased(MouseEvent e) {
+        // 改修: 長押しなら右クリック相当のメニューを表示し、通常の確定処理は行わない
+        if (finishSelectHold()) {
+            moveTargets = List.of();
+            e.consume();
+            return;
+        }
         if (currentStroke != null) {
             finishPen();
             e.consume();
@@ -939,8 +1042,10 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     private void createTextMemo(Rectangle2D displayRect) {
         Rectangle2D userRect = PageCoordinateMapper.rectToUser(displayRect, page);
+        // 改修: テキスト設定ダイアログで指定したフォント・サイズ・行間を使う
         TextMemoAnnotation memo = new TextMemoAnnotation(userRect, "", tools.getColor(),
-                tools.getMemoFontFamily(), 12);
+                tools.getMemoFontFamily(), (float) tools.getMemoFontSize(),
+                tools.getMemoLineSpacing());
         annotations.addTextMemo(page, memo);
         AnnotationNode node = nodes.get(memo);
         if (node instanceof TextMemoNode memoNode) {
@@ -999,6 +1104,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     @Override
     public void pressed(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
+        cancelSelectHold();
         owner.hideCommentPopup();
         // 改修: テキストメモ入力中のクリック（入力範囲外）は、確定＋選択解除として
         // 処理し、選択・作成には使わない
@@ -1059,11 +1165,14 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             totalUserDy = 0;
             dragMoved = false;
         }
+        // 改修: 長押しは右クリック相当（この annotation のメニュー）
+        beginSelectHold(model, node, e);
         e.consume();
     }
 
     @Override
     public void dragged(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
+        markSelectHoldMoved(e);
         if (resizingImage != null) {
             updateImageResize(e);
             e.consume();
@@ -1102,6 +1211,12 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     @Override
     public void released(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
+        // 改修: 長押しなら右クリック相当のメニューを表示し、通常の確定処理は行わない
+        if (finishSelectHold()) {
+            moveTargets = List.of();
+            e.consume();
+            return;
+        }
         if (resizingImage != null) {
             finishImageResize();
             e.consume();
@@ -1148,6 +1263,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     @Override
     public boolean resizeStarted(PdfAnnotationObject model, AnnotationNode node,
             ResizeHandle handle, MouseEvent e) {
+        // リサイズ操作は長押し判定の対象外
+        cancelSelectHold();
         ToolType tool = tools.getSelectedTool();
         // 改修: 投げ縄ツール選択時、テキストメモのハンドルだけは
         // リサイズを開始する（他の操作・オブジェクトは投げ縄のまま）

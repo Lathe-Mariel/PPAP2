@@ -266,6 +266,43 @@ class AnnotationRoundTripTest {
     }
 
     @Test
+    void textMemoLineSpacingRoundTrip() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("ls-source.pdf"), 1);
+        Path saved = tempDir.resolve("ls-saved.pdf");
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            new PdfAnnotationReader().read(doc);
+            doc.getPage(0).getAnnotations().add(new TextMemoAnnotation(
+                    new Rectangle2D(80, 600, 160, 30), "行間テスト",
+                    Color.rgb(30, 90, 220), TextMemoAnnotation.FONT_GOTHIC, 12f, 1.6));
+            save(doc, saved);
+        }
+
+        // PDF上のカスタムキー PPAP2Line に倍率が保存される
+        try (PDDocument pd = Loader.loadPDF(saved.toFile())) {
+            PDAnnotationFreeText freeText = null;
+            for (PDAnnotation ann : pd.getPage(0).getAnnotations()) {
+                if (ann instanceof PDAnnotationFreeText ft) {
+                    freeText = ft;
+                }
+            }
+            assertNotNull(freeText, "FreeText annotation が保存されている");
+            assertEquals(1.6f,
+                    freeText.getCOSObject().getFloat(
+                            COSName.getPDFName("PPAP2Line"), 0f),
+                    0.001f, "行間（倍率）が保存される");
+        }
+
+        // 再読込で行間が復元される
+        try (PdfDocument reloaded = new PdfBoxDocumentAdapter().load(saved)) {
+            new PdfAnnotationReader().read(reloaded);
+            TextMemoAnnotation memo = find(reloaded.getPage(0).getAnnotations(),
+                    TextMemoAnnotation.class);
+            assertEquals(1.6, memo.getLineSpacing(), 0.001, "行間が復元される");
+        }
+    }
+
+    @Test
     void oldMemoWithBorderColorLoadsAsSolidBorder() throws IOException {
         Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("old-source.pdf"), 1);
 
@@ -287,6 +324,8 @@ class AnnotationRoundTripTest {
                     "旧ファイル（境界線色あり・スタイルキーなし）は実線として読み込まれる");
             assertEquals(Color.rgb(0, 0, 0).toString(), memo.getBorderColor().toString(),
                     "境界線色 /C はそのまま復元される");
+            assertEquals(TextMemoAnnotation.DEFAULT_LINE_SPACING, memo.getLineSpacing(),
+                    0.001, "行間キーが無い旧ファイルは既定の行間になる");
         }
     }
 

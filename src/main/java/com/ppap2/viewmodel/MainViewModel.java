@@ -1,6 +1,13 @@
 package com.ppap2.viewmodel;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -13,11 +20,19 @@ import com.ppap2.adapter.TextRectangleExtractor;
 import com.ppap2.command.PageEditCommand;
 import com.ppap2.command.UndoManager;
 import com.ppap2.command.UndoableCommand;
+import com.ppap2.model.CircleAnnotation;
 import com.ppap2.model.CommentAnnotation;
+import com.ppap2.model.HighlightAnnotation;
+import com.ppap2.model.ImageAnnotation;
+import com.ppap2.model.InkAnnotation;
+import com.ppap2.model.LineAnnotation;
 import com.ppap2.model.LinterWord;
 import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.model.PdfDocument;
 import com.ppap2.model.PdfPage;
+import com.ppap2.model.SquareAnnotation;
+import com.ppap2.model.TextMemoAnnotation;
+import com.ppap2.model.UnsupportedAnnotation;
 
 import javafx.application.Platform;
 import javafx.beans.property.BooleanProperty;
@@ -37,8 +52,16 @@ import javafx.collections.ObservableList;
  */
 public final class MainViewModel implements AutoCloseable, AnnotationViewModel.PageLookup {
 
-    /** コメント一覧の1行分。 */
-    public record CommentEntry(int pageIndex, CommentAnnotation comment) {
+    /**
+     * 一覧（赤入れ一覧・作業一覧）の1行分（改修）。
+     *
+     * @param pageIndex  0始まりのページ番号
+     * @param annotation 対象の注釈オブジェクト
+     * @param typeLabel  種別の表示名（コメント・テキスト・ハイライト等）
+     * @param summary    一覧に表示する補足（本文・行数など。無い場合は空文字列）
+     */
+    public record AnnotationEntry(int pageIndex, PdfAnnotationObject annotation,
+            String typeLabel, String summary) {
     }
 
     private final PdfBoxDocumentAdapter adapter = new PdfBoxDocumentAdapter();
@@ -58,7 +81,12 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             new AnnotationViewModel(undoManager, this, this::markModified);
     private final PageEditorViewModel pageEditor = new PageEditorViewModel(undoManager, viewer);
     private final SearchViewModel search = new SearchViewModel(viewer, textExtractor);
-    private final ObservableList<CommentEntry> comments = FXCollections.observableArrayList();
+    /** 赤入れ一覧（全ページの追記項目。改修）。 */
+    private final ObservableList<AnnotationEntry> redlines = FXCollections.observableArrayList();
+    /** 作業一覧（ファイルを開いてから編集した項目。改修。永続化しない）。 */
+    private final ObservableList<AnnotationEntry> workItems = FXCollections.observableArrayList();
+    /** セッション内で編集した annotation（ドキュメントから消えたものは除外）。 */
+    private final Set<PdfAnnotationObject> editedAnnotations = new LinkedHashSet<>();
     /** リンタワード一覧（仕様16: 最大20件。永続化せずセッション内のみで管理）。 */
     private final ObservableList<LinterWord> linterWords = FXCollections.observableArrayList();
     private static final int MAX_LINTER_WORDS = 20;
@@ -75,7 +103,7 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     private int textCheckToken;
 
     public MainViewModel() {
-        // コマンド実行（Undo/Redo 含む）後にコメント一覧を更新する
+        // コマンド実行（Undo/Redo 含む）後に赤入れ一覧・作業一覧を更新する
         undoManager.setAfterCommandListener(this::refreshAfterCommand);
     }
 
@@ -139,10 +167,24 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             return;
         }
         for (int i = 0; i < linterWords.size(); i++) {
-            if (linterWords.get(i).getWord().equals(word)) {
-                // LinterWord は不変なので同位置に置き換える
-                linterWords.set(i, new LinterWord(word, color));
+            LinterWord current = linterWords.get(i);
+            if (current.getWord().equals(word)) {
+                // LinterWord の色は不変なので同位置に置き換える（ON/OFF は引き継ぐ）
+                linterWords.set(i, new LinterWord(word, color, current.isEnabled()));
                 break;
+            }
+        }
+    }
+
+    /** リンタワードのON/OFFを切り替える（改修）。 */
+    public void setLinterWordEnabled(String word, boolean enabled) {
+        if (word == null) {
+            return;
+        }
+        for (LinterWord w : linterWords) {
+            if (w.getWord().equals(word)) {
+                w.setEnabled(enabled);
+                return;
             }
         }
     }
@@ -160,12 +202,8 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             search.clearAll();
             structureVersion.set(structureVersion.get() + 1);
         }
-        refreshComments();
-    }
-
-    /** コメント一覧（ページ番号付き、作成順）。 */
-    public ObservableList<CommentEntry> getComments() {
-        return comments;
+        refreshWorkItems();
+        refreshRedlines();
     }
 
     @Override
@@ -182,31 +220,179 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         return null;
     }
 
-    /** ページ毎のコメントを一覧へ反映する（読込後・コマンド実行後に呼ぶ）。 */
-    public void refreshComments() {
-        comments.clear();
+    /** 赤入れ一覧（全ページの追記項目、ページ順・作成順）。 */
+    public ObservableList<AnnotationEntry> getRedlines() {
+        return redlines;
+    }
+
+    /**
+     * 作業一覧（ファイルを開いてから編集した項目、ページ順）。
+     * セッション内のみで管理し、永続化しない。
+     */
+    public ObservableList<AnnotationEntry> getWorkItems() {
+        return workItems;
+    }
+
+    /**
+     * 全ページの追記項目を赤入れ一覧へ反映する（読込後・コマンド実行後に呼ぶ）。
+     *
+     * <p>PDF に元からある未対応 annotation（Link・Widget 等）は「追記された項目」
+     * ではないため対象外とする。</p>
+     */
+    public void refreshRedlines() {
+        redlines.clear();
         PdfDocument doc = viewer.getDocument();
         if (doc == null) {
             return;
         }
         for (int i = 0; i < doc.getPageCount(); i++) {
             for (PdfAnnotationObject a : doc.getPage(i).getAnnotations()) {
-                if (a instanceof CommentAnnotation comment) {
-                    comments.add(new CommentEntry(i, comment));
+                if (a instanceof UnsupportedAnnotation) {
+                    continue;
+                }
+                redlines.add(new AnnotationEntry(i, a, entryTypeLabel(a), entrySummary(a)));
+            }
+        }
+    }
+
+    /**
+     * ファイルを開いてから現在までに編集した項目を作業一覧へ反映する
+     * （読込後・コマンド実行後に呼ぶ。改修）。
+     *
+     * <p>{@link PdfAnnotationObject#isDirty()} が立った annotation（新規追加・
+     * 属性変更・移動など）をセッション内の追跡セットへ記録する。保存で dirty が
+     * 解消されても追跡は維持し、ドキュメントから消えたものは一覧から除外する。</p>
+     */
+    public void refreshWorkItems() {
+        PdfDocument doc = viewer.getDocument();
+        if (doc == null) {
+            editedAnnotations.clear();
+            workItems.clear();
+            return;
+        }
+        List<PdfAnnotationObject> present = new ArrayList<>();
+        for (PdfPage page : doc.getPages()) {
+            present.addAll(page.getAnnotations());
+        }
+        updateEditedAnnotations(editedAnnotations, present);
+
+        workItems.clear();
+        for (int i = 0; i < doc.getPageCount(); i++) {
+            for (PdfAnnotationObject a : doc.getPage(i).getAnnotations()) {
+                if (editedAnnotations.contains(a) && !(a instanceof UnsupportedAnnotation)) {
+                    workItems.add(new AnnotationEntry(i, a, entryTypeLabel(a), entrySummary(a)));
                 }
             }
         }
     }
 
-    /** コメント一覧の選択で対象ページへ移動し、該当コメントを選択する（仕様12 ジャンプ）。 */
-    public void jumpToComment(CommentEntry entry) {
+    /**
+     * セッション内の「編集済み」追跡セットを現在の annotation 集合に合わせて更新する。
+     * 消えた annotation を除外し、dirty になった annotation を追加する。
+     */
+    static void updateEditedAnnotations(Set<PdfAnnotationObject> edited,
+            Collection<PdfAnnotationObject> present) {
+        Set<PdfAnnotationObject> presentSet = Collections.newSetFromMap(new IdentityHashMap<>());
+        presentSet.addAll(present);
+        edited.retainAll(presentSet);
+        for (PdfAnnotationObject a : present) {
+            if (!(a instanceof UnsupportedAnnotation) && a.isDirty()) {
+                edited.add(a);
+            }
+        }
+    }
+
+    /** 一覧の選択で対象ページへ移動し、該当 annotation を選択する（改修）。 */
+    public void jumpToEntry(AnnotationEntry entry) {
         PdfDocument doc = viewer.getDocument();
         if (doc == null || entry == null
                 || entry.pageIndex() < 0 || entry.pageIndex() >= doc.getPageCount()) {
             return;
         }
         viewer.goToPage(entry.pageIndex() + 1);
-        annotations.select(entry.comment(), doc.getPage(entry.pageIndex()));
+        annotations.select(entry.annotation(), doc.getPage(entry.pageIndex()));
+    }
+
+    /** 一覧（赤入れ一覧・作業一覧）の種別表示名。 */
+    static String entryTypeLabel(PdfAnnotationObject a) {
+        if (a instanceof CommentAnnotation) {
+            return "コメント";
+        }
+        if (a instanceof TextMemoAnnotation) {
+            return "テキスト";
+        }
+        if (a instanceof HighlightAnnotation) {
+            return "ハイライト";
+        }
+        if (a instanceof InkAnnotation) {
+            return "手書き";
+        }
+        if (a instanceof LineAnnotation line) {
+            // トルツメ（取消線）はグループ化された LineAnnotation として保持される
+            if (line.getGroupId().isPresent()) {
+                return "取消線";
+            }
+            return switch (line.getArrowStyle()) {
+                case END_ARROW, START_ARROW -> "矢印";
+                case BOTH_ARROW -> "両矢印";
+                case NONE -> "直線";
+            };
+        }
+        if (a instanceof SquareAnnotation) {
+            return "四角";
+        }
+        if (a instanceof CircleAnnotation) {
+            return "円";
+        }
+        if (a instanceof ImageAnnotation) {
+            return "画像";
+        }
+        return a.getSubtype();
+    }
+
+    /**
+     * 選択中の annotation に対応する一覧の行を返す（改修）。
+     *
+     * @param entries   一覧（赤入れ一覧・作業一覧）
+     * @param selection PDF上で選択中の annotation
+     * @param current   現在一覧で選択中の行（選択対象に含まれるなら維持する）
+     * @return 対応する行。選択が空、または対応する行が無い場合は null
+     */
+    public static AnnotationEntry findEntryForSelection(List<AnnotationEntry> entries,
+            List<PdfAnnotationObject> selection, AnnotationEntry current) {
+        if (selection == null || selection.isEmpty()) {
+            return null;
+        }
+        // グループ選択では複数行が該当するため、既に選ばれている行を優先して維持する
+        if (current != null && selection.contains(current.annotation())) {
+            return current;
+        }
+        for (AnnotationEntry entry : entries) {
+            if (selection.contains(entry.annotation())) {
+                return entry;
+            }
+        }
+        return null;
+    }
+
+    /** 一覧に表示する補足（本文・行数など。無い場合は空文字列）。 */
+    static String entrySummary(PdfAnnotationObject a) {
+        if (a instanceof CommentAnnotation comment) {
+            return comment.getText().isBlank() ? "（本文なし）" : comment.getText();
+        }
+        if (a instanceof TextMemoAnnotation memo) {
+            return memo.getText().isBlank() ? "（本文なし）" : memo.getText();
+        }
+        if (a instanceof HighlightAnnotation highlight) {
+            return highlight.getQuads().size() + "行";
+        }
+        if (a instanceof InkAnnotation ink) {
+            return ink.getStrokes().size() + "ストローク";
+        }
+        if (a instanceof ImageAnnotation image && image.getFormat() != null) {
+            return image.getFormat().toUpperCase(java.util.Locale.ROOT);
+        }
+        return "";
     }
 
     public PageRenderCache getRenderCache() {
@@ -303,7 +489,10 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
                     viewer.setDocument(doc);
                     currentFile.set(path);
                     modified.set(false);
-                    refreshComments();
+                    // 作業一覧はセッション内の情報なので、新しいファイルを開いたら破棄する
+                    editedAnnotations.clear();
+                    refreshWorkItems();
+                    refreshRedlines();
                     AppPreferences.addRecentFile(path);
                     recentFiles.setAll(AppPreferences.loadRecentFiles());
                     statusMessage.set("読み込み完了: " + path.getFileName());
@@ -322,7 +511,7 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
 
     /**
      * 現在開いているPDFを閉じる（アプリ自体は終了しない）。
-     * PDDocument を解放し、Undo・選択・検索・コメント一覧を初期化する。
+     * PDDocument を解放し、Undo・選択・検索・作業一覧を初期化する。
      * View は documentProperty の変更 (null) で空状態へ遷移する。
      */
     public void closeDocument() {
@@ -343,7 +532,8 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         viewer.setDocument(null);
         currentFile.set(null);
         modified.set(false);
-        refreshComments();
+        refreshWorkItems();
+        refreshRedlines();
         statusMessage.set("PDFを閉じました");
     }
 

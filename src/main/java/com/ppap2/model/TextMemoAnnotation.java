@@ -14,6 +14,12 @@ public final class TextMemoAnnotation extends PdfAnnotationObject {
     public static final String FONT_MINCHO = "mincho";
     /** 新規作成時・色情報が無い場合の既定色（赤字）。 */
     public static final Color DEFAULT_COLOR = Color.rgb(220, 40, 40);
+    /** 既定の行間（行の高さ＝フォントサイズ×この倍率）。 */
+    public static final double DEFAULT_LINE_SPACING = 1.25;
+    /** 行間（倍率）の下限。 */
+    public static final double MIN_LINE_SPACING = 0.5;
+    /** 行間（倍率）の上限。 */
+    public static final double MAX_LINE_SPACING = 5.0;
 
     /**
      * 境界線スタイル（改修）。ダッシュパターンは PDF・JavaFX 共通
@@ -73,18 +79,29 @@ public final class TextMemoAnnotation extends PdfAnnotationObject {
     private Color fillColor;
     /** 不透明度（0.05〜1.0）。 */
     private double opacity;
+    /** 行間（行の高さ＝フォントサイズ×この倍率。改修）。 */
+    private double lineSpacing;
 
     public TextMemoAnnotation(PDAnnotation original, Rectangle2D bounds, Color color,
             String text, String fontFamily, float fontSize, int rotation) {
         // 改修: 新規作成時の境界線色はカラーなし（null）で境界線スタイルも「境界線なし」。
         this(original, bounds, color, text, fontFamily, fontSize, rotation,
-                1.0, null, null, BorderStyle.NONE);
+                1.0, null, null, BorderStyle.NONE, DEFAULT_LINE_SPACING);
     }
 
     /** 全属性を指定するコンストラクタ（読み込み用。改修: 境界線スタイル）。 */
     public TextMemoAnnotation(PDAnnotation original, Rectangle2D bounds, Color color,
             String text, String fontFamily, float fontSize, int rotation,
             double opacity, Color fillColor, Color borderColor, BorderStyle borderStyle) {
+        this(original, bounds, color, text, fontFamily, fontSize, rotation,
+                opacity, fillColor, borderColor, borderStyle, DEFAULT_LINE_SPACING);
+    }
+
+    /** 全属性＋行間を指定するコンストラクタ（読み込み用・改修）。 */
+    public TextMemoAnnotation(PDAnnotation original, Rectangle2D bounds, Color color,
+            String text, String fontFamily, float fontSize, int rotation,
+            double opacity, Color fillColor, Color borderColor, BorderStyle borderStyle,
+            double lineSpacing) {
         super(original, bounds, color);
         this.text = text == null ? "" : text;
         this.fontFamily = fontFamily == null ? FONT_GOTHIC : fontFamily;
@@ -94,11 +111,27 @@ public final class TextMemoAnnotation extends PdfAnnotationObject {
         this.fillColor = fillColor;
         this.borderColor = borderColor;
         this.borderStyle = borderStyle == null ? BorderStyle.NONE : borderStyle;
+        this.lineSpacing = clampLineSpacing(lineSpacing);
     }
 
     public TextMemoAnnotation(Rectangle2D bounds, String text, Color color,
             String fontFamily, float fontSize) {
-        this(null, bounds, color, text, fontFamily, fontSize, 0);
+        this(bounds, text, color, fontFamily, fontSize, DEFAULT_LINE_SPACING);
+    }
+
+    /** 行間を指定して新規メモを作る（改修）。 */
+    public TextMemoAnnotation(Rectangle2D bounds, String text, Color color,
+            String fontFamily, float fontSize, double lineSpacing) {
+        this(null, bounds, color, text, fontFamily, fontSize, 0, 1.0, null, null,
+                BorderStyle.NONE, lineSpacing);
+    }
+
+    /** 行間（倍率）を許容範囲へ丸める。不正値は既定値。 */
+    public static double clampLineSpacing(double lineSpacing) {
+        if (Double.isNaN(lineSpacing) || lineSpacing <= 0) {
+            return DEFAULT_LINE_SPACING;
+        }
+        return Math.max(MIN_LINE_SPACING, Math.min(MAX_LINE_SPACING, lineSpacing));
     }
 
     @Override
@@ -130,6 +163,16 @@ public final class TextMemoAnnotation extends PdfAnnotationObject {
 
     public void setFontSize(float fontSize) {
         this.fontSize = Math.max(6, fontSize);
+        markDirty();
+    }
+
+    /** 行間（行の高さ＝フォントサイズ×倍率。改修）。 */
+    public double getLineSpacing() {
+        return lineSpacing;
+    }
+
+    public void setLineSpacing(double lineSpacing) {
+        this.lineSpacing = clampLineSpacing(lineSpacing);
         markDirty();
     }
 
@@ -207,6 +250,7 @@ public final class TextMemoAnnotation extends PdfAnnotationObject {
     @Override
     public PdfAnnotationObject copy() {
         return new TextMemoAnnotation(null, getBounds(), getColor(), text, fontFamily,
-                fontSize, rotation, opacity, fillColor, borderColor, borderStyle);
+                fontSize, rotation, opacity, fillColor, borderColor, borderStyle,
+                lineSpacing);
     }
 }
