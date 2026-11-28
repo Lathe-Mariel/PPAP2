@@ -34,6 +34,7 @@
 - 2026-11-29: 「選択」ツールの長押しを右クリック相当にした（改修）。annotation を約0.8秒押し続けて離すと右クリックと同じ編集メニューを表示する。`AnnotationOverlayController.beginSelectHold/markSelectHoldMoved/finishSelectHold` で判定し、5pxを超えて移動した場合は移動操作として扱いメニューを出さない。表示位置は Press 時の画面座標
 - 2026-11-29: 赤入れ一覧のアイテムをクリックしたときに、一覧がスクロールしないよう修正。一覧クリック起点のジャンプ中は `suppressScroll` フラグで `scrollTo` を抑止する（PDF側の選択による該当行へのスクロールは維持）
 - 2026-11-29: コメント一覧パネルを削除し、代わりに「作業一覧」パネルを追加（改修）。ファイルを開いてから編集した項目をセッション内だけで一覧表示する（永続化しない）。`MainViewModel.refreshWorkItems` が `isDirty` の立った annotation を `editedAnnotations`（LinkedHashSet）へ記録し、保存で clean になっても追跡を維持、ドキュメントから消えたものは除外する。赤入れ一覧と表示部品 `AnnotationListView` を共用し、選択ジャンプ・選択ハイライトも共通。メニュー「表示」−「作業一覧表示」で切替、**デフォルト表示**。`CommentListView` は削除
+- 2026-11-29: 「コメント」ツールの挙動を改修。コメント生成直後は選択状態になり、コメントアイコンをドラッグすると位置を移動できる（従来は新規コメントが生成されていた）。選択中に何もない場所をクリックすると、新規生成せず選択解除のみを行う。解除後のクリックで新規コメントを生成できる。`AnnotationOverlayController.pressed` のコメント分岐（選択＋ドラッグ開始）と `handlePagePressed` の `COMMENT` 分岐（`deselectSelectedComment`）で判定
 - **残作業**: `docs/manual-test.md` の手動確認の実施（特に ペンタブ実機、保存PDFをAcrobat/Chromeで開く確認）
 
 ## 3. 新PCでの環境構築

@@ -674,7 +674,14 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 }
             }
             case LASSO -> beginLasso(display);
-            case COMMENT -> createComment(display);
+            case COMMENT -> {
+                // 改修: 生成済みコメントが選択されている状態で何もない場所を
+                // クリックした場合は、新たなコメントを生成せず選択解除だけを行う。
+                // 解除後（非選択時）は通常どおり新規コメントを生成できる。
+                if (!deselectSelectedComment()) {
+                    createComment(display);
+                }
+            }
             case PEN_1, PEN_2, PEN_3 -> beginPen(display);
             case IMAGE -> placeImage(display);
             case TEXT_SELECT -> {
@@ -1040,6 +1047,22 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
     }
 
+    /**
+     * コメントツール: コメント生成直後の「何もない場所のクリック」で選択だけを
+     * 解除する（改修）。選択にコメントが含まれていれば解除して true を返す
+     * （呼び出し元は新規コメントを生成しない）。コメント未選択時は false を返す
+     * （呼び出し元は新規コメントを生成してよい）。
+     */
+    private boolean deselectSelectedComment() {
+        for (PdfAnnotationObject selected : annotations.getSelection()) {
+            if (selected instanceof CommentAnnotation) {
+                annotations.select(null, null);
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void createTextMemo(Rectangle2D displayRect) {
         Rectangle2D userRect = PageCoordinateMapper.rectToUser(displayRect, page);
         // 改修: テキスト設定ダイアログで指定したフォント・サイズ・行間を使う
@@ -1127,6 +1150,24 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                     && model instanceof TextMemoAnnotation memo
                     && !memo.getText().isBlank()) {
                 textSelection.selectMemo(page, memo);
+                e.consume();
+                return;
+            }
+            // 改修: コメントツールでコメントアイコンを押した場合は、新規コメントを
+            // 生成せず、そのコメントを選択してドラッグ移動できるようにする
+            // （生成直後のコメントをそのまま掴んで位置調整できる）。
+            if (tools.getSelectedTool() == ToolType.COMMENT
+                    && model instanceof CommentAnnotation
+                    && e.getButton() == MouseButton.PRIMARY) {
+                annotations.select(model, page);
+                if (isMoveable(model)) {
+                    // グループメンバーは全メンバーを一緒に移動する（仕様17）
+                    moveTargets = List.copyOf(annotations.getSelection());
+                    lastDisplay = toDisplay(e);
+                    totalUserDx = 0;
+                    totalUserDy = 0;
+                    dragMoved = false;
+                }
                 e.consume();
                 return;
             }
