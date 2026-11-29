@@ -162,6 +162,13 @@ public final class PdfAnnotationWriter {
 
     /** annotation へモデルの内容を反映し、appearance を再生成する。 */
     private void populate(PDAnnotation target, PdfAnnotationObject model) throws IOException {
+        if (model instanceof TextMemoAnnotation memo) {
+            // 改修: 折り返した本文が枠に収まるよう高さ（回転90/270度は幅）を広げる。
+            // 枠が足りないまま保存すると appearance の BBox で末尾の行が切り落とされ、
+            // Acrobat で本文の一部しか表示されない。参照 PDF の Acrobat 製テキスト
+            // ボックスと同じく、上（回転180度は下）を固定して内容に合わせる。
+            growToFitText(memo);
+        }
         Rectangle2D b = model.getBounds();
         target.setRectangle(new PDRectangle((float) b.getMinX(), (float) b.getMinY(),
                 (float) b.getWidth(), (float) b.getHeight()));
@@ -186,6 +193,37 @@ public final class PdfAnnotationWriter {
             default -> throw new IOException("保存未対応のannotation: " + model.getSubtype());
         }
         appearanceGenerator.generate(model, target);
+    }
+
+    /**
+     * 折り返した本文が収まるようにテキストメモの枠を広げる（改修）。
+     * 通常は上端を固定して下へ、回転90/270度は右端を固定して左へ広げる。
+     */
+    private void growToFitText(TextMemoAnnotation memo) throws IOException {
+        double required = appearanceGenerator.requiredLineExtent(memo);
+        if (required <= 0) {
+            return;
+        }
+        Rectangle2D b = memo.getBounds();
+        int rotation = memo.getRotation();
+        boolean sideways = rotation == 90 || rotation == 270;
+        double available = sideways ? b.getWidth() : b.getHeight();
+        if (required <= available + 0.01) {
+            return;
+        }
+        double extra = required - available;
+        Rectangle2D grown = switch (rotation) {
+            // 下端（minY）を固定して上へ広げる（180度は行が上へ積まれる）
+            case 180 -> new Rectangle2D(b.getMinX(), b.getMinY(),
+                    b.getWidth(), required);
+            // 右端（maxX）を固定して左へ広げる（90/270度は行が左へ積まれる）
+            case 90, 270 -> new Rectangle2D(b.getMinX() - extra, b.getMinY(),
+                    required, b.getHeight());
+            // 0度（および不明値）は上端（maxY）を固定して下へ広げる
+            default -> new Rectangle2D(b.getMinX(), b.getMinY() - extra,
+                    b.getWidth(), required);
+        };
+        memo.setBounds(grown);
     }
 
     private void populateComment(PDAnnotation target, CommentAnnotation c) throws IOException {

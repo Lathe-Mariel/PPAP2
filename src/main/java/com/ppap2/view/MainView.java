@@ -17,6 +17,7 @@ import javafx.beans.binding.Bindings;
 import javafx.collections.ListChangeListener;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckMenuItem;
 import javafx.scene.control.ComboBox;
@@ -192,7 +193,14 @@ public class MainView {
                     : "PPAP2 - " + file.getFileName() + mod;
         }, vm.currentFileProperty(), vm.modifiedProperty()));
 
-        stage.setOnCloseRequest(e -> vm.close());
+        // 改修: 未保存の変更がある状態で終了しようとしたら確認する
+        stage.setOnCloseRequest(e -> {
+            if (!confirmCloseOrSave("終了")) {
+                e.consume();
+                return;
+            }
+            vm.close();
+        });
     }
 
     public BorderPane getRoot() {
@@ -215,7 +223,12 @@ public class MainView {
         MenuItem saveItem = new MenuItem("上書き保存");
         saveItem.setAccelerator(KeyCombination.keyCombination("Ctrl+S"));
         saveItem.disableProperty().bind(vm.currentFileProperty().isNull());
-        saveItem.setOnAction(e -> vm.save());
+        // 改修: 保存に失敗したら（他のアプリがファイルを開いている等）エラーダイアログを出す
+        saveItem.setOnAction(e -> {
+            if (!vm.save()) {
+                showSaveErrorAlert(null);
+            }
+        });
 
         MenuItem saveAsItem = new MenuItem("名前を付けて保存...");
         saveAsItem.disableProperty().bind(vm.getViewer().documentProperty().isNull());
@@ -225,12 +238,19 @@ public class MainView {
         MenuItem closePdfItem = new MenuItem("PDFを閉じる");
         closePdfItem.setAccelerator(KeyCombination.keyCombination("Ctrl+W"));
         closePdfItem.disableProperty().bind(vm.getViewer().documentProperty().isNull());
-        closePdfItem.setOnAction(e -> vm.closeDocument());
+        // 改修: 未保存の変更がある状態で閉じようとしたら確認する
+        closePdfItem.setOnAction(e -> {
+            if (confirmCloseOrSave("閉じる")) {
+                vm.closeDocument();
+            }
+        });
 
         MenuItem exitItem = new MenuItem("終了");
         exitItem.setOnAction(e -> {
-            vm.close();
-            stage.close();
+            if (confirmCloseOrSave("終了")) {
+                vm.close();
+                stage.close();
+            }
         });
 
         fileMenu.getItems().addAll(openItem, recentMenu, new SeparatorMenuItem(),
@@ -476,6 +496,58 @@ public class MainView {
         alert.showAndWait();
     }
 
+    /**
+     * 未保存の変更がある場合、操作を続行してよいか確認する（改修）。
+     *
+     * <p>アプリの終了・PDFを閉じる・別のPDFを開く直前に呼ぶ。変更が無ければ
+     * 何も表示せず true。変更がある場合は「保存して続行 / 保存せずに続行 /
+     * キャンセル」を選ばせ、保存に失敗した場合は操作を中止する。</p>
+     *
+     * @param action 操作名（「終了」「閉じる」「開く」）
+     * @return true = 操作を続行してよい / false = 中止
+     */
+    private boolean confirmCloseOrSave(String action) {
+        if (!vm.isModified()) {
+            return true;
+        }
+        Path file = vm.getCurrentFile();
+        String name = file == null ? "このPDF" : file.getFileName().toString();
+        ButtonType saveButton = new ButtonType("保存して" + action, ButtonBar.ButtonData.YES);
+        ButtonType discardButton = new ButtonType("保存せずに" + action, ButtonBar.ButtonData.NO);
+        ButtonType cancelButton = new ButtonType("キャンセル", ButtonBar.ButtonData.CANCEL_CLOSE);
+        Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
+        alert.initOwner(stage);
+        alert.setTitle("変更が保存されていません");
+        alert.setHeaderText("変更が保存されていません");
+        alert.setContentText("「" + name + "」に保存されていない変更があります。"
+                + action + "前に保存しますか？");
+        alert.getButtonTypes().setAll(saveButton, discardButton, cancelButton);
+        alert.showAndWait();
+        ButtonType result = alert.getResult();
+        if (result == saveButton) {
+            if (vm.save()) {
+                return true;
+            }
+            showSaveErrorAlert("操作を中止しました。");
+            return false;
+        }
+        return result == discardButton;
+    }
+
+    /** 保存失敗のエラーダイアログ（改修）。suffix は操作中止の補足（無ければ null）。 */
+    private void showSaveErrorAlert(String suffix) {
+        Alert alert = new Alert(Alert.AlertType.ERROR);
+        alert.initOwner(stage);
+        alert.setTitle("保存エラー");
+        alert.setHeaderText("PDFを保存できませんでした");
+        String message = vm.getLastSaveError();
+        if (suffix != null && !suffix.isBlank()) {
+            message = message + "\n\n" + suffix;
+        }
+        alert.setContentText(message);
+        alert.showAndWait();
+    }
+
     /** 選択中の annotation を全て削除する。 */
     private void deleteSelection() {
         vm.getAnnotations().delete(List.copyOf(vm.getAnnotations().getSelection()));
@@ -540,7 +612,12 @@ public class MainView {
         }
         for (Path file : files) {
             MenuItem item = new MenuItem(file.toString());
-            item.setOnAction(e -> vm.loadFile(file));
+            // 改修: 別のPDFを開く前に未保存の変更を確認する
+            item.setOnAction(e -> {
+                if (confirmCloseOrSave("開く")) {
+                    vm.loadFile(file);
+                }
+            });
             recentMenu.getItems().add(item);
         }
     }
@@ -807,7 +884,8 @@ public class MainView {
             }
         }
         File file = chooser.showOpenDialog(stage);
-        if (file != null) {
+        // 改修: 別のPDFを開く前に未保存の変更を確認する
+        if (file != null && confirmCloseOrSave("開く")) {
             vm.loadFile(file.toPath());
         }
     }
@@ -823,8 +901,9 @@ public class MainView {
             chooser.setInitialFileName(current.getFileName().toString());
         }
         File file = chooser.showSaveDialog(stage);
-        if (file != null) {
-            vm.saveAs(file.toPath());
+        // 改修: 保存に失敗したらエラーダイアログを出す
+        if (file != null && !vm.saveAs(file.toPath())) {
+            showSaveErrorAlert(null);
         }
     }
 
@@ -847,7 +926,10 @@ public class MainView {
                         .filter(f -> f.getName().toLowerCase().endsWith(".pdf"))
                         .toList();
                 if (!pdfs.isEmpty()) {
-                    vm.loadFile(pdfs.get(0).toPath());
+                    // 改修: 別のPDFを開く前に未保存の変更を確認する
+                    if (confirmCloseOrSave("開く")) {
+                        vm.loadFile(pdfs.get(0).toPath());
+                    }
                     done = true;
                 }
             }

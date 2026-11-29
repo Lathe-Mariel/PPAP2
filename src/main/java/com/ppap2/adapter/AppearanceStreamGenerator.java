@@ -5,6 +5,8 @@ import java.awt.geom.GeneralPath;
 import java.awt.geom.Path2D;
 import java.awt.geom.PathIterator;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.apache.fontbox.ttf.CmapLookup;
 import org.apache.fontbox.ttf.GlyphData;
@@ -136,7 +138,13 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
         // 行の高さ＝フォントサイズ×行間倍率（改修）
         float lineH = fontSize * (float) model.getLineSpacing();
         Color color = model.getColor();
-        String[] lines = model.getText().split("\n", -1);
+        // 改修: 本文を注釈の幅で折り返す。画面上（TextMemoNode の wrappingWidth）と
+        // 同じく枠内へ収める。従来は改行文字だけで行を分けていたため、長い本文が
+        // 1行のまま枠外まで描かれ、appearance の BBox で切り落とされて
+        // Acrobat では先頭の一部しか表示されなかった。
+        boolean sideways = model.getRotation() == 90 || model.getRotation() == 270;
+        List<String> lines = wrapText(font, model.getText(), fontSize,
+                Math.max(1, sideways ? h : w));
 
         try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
             // 改修: 不透明度（ExtGState）
@@ -167,14 +175,197 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
             }
             cs.setNonStrokingColor((float) color.getRed(), (float) color.getGreen(),
                     (float) color.getBlue());
-            for (int i = 0; i < lines.length; i++) {
-                if (font == null || lines[i].isEmpty()) {
+            for (int i = 0; i < lines.size(); i++) {
+                if (font == null || lines.get(i).isEmpty()) {
                     continue;
                 }
                 Matrix tm = textMatrix(model.getRotation(), i, ascent, lineH, (float) w, (float) h);
-                drawOutlineText(cs, font, lines[i], fontSize, tm);
+                drawOutlineText(cs, font, lines.get(i), fontSize, tm);
             }
         }
+    }
+
+    /**
+     * テキストメモを枠幅で折り返したときに、行を積む方向（通常は高さ）へ
+     * 必要な長さを返す（改修）。空メモは0。保存時に枠が足りなければ拡張する。
+     */
+    public double requiredLineExtent(TextMemoAnnotation model) throws IOException {
+        if (model.getText().isBlank()) {
+            return 0;
+        }
+        TrueTypeFont font = fontResolver.resolve(model.getFontFamily());
+        if (font == null) {
+            return 0;
+        }
+        double w = model.getBounds().getWidth();
+        double h = model.getBounds().getHeight();
+        boolean sideways = model.getRotation() == 90 || model.getRotation() == 270;
+        List<String> lines = wrapText(font, model.getText(), model.getFontSize(),
+                Math.max(1, sideways ? h : w));
+        if (lines.isEmpty()) {
+            return 0;
+        }
+        float fontSize = model.getFontSize();
+        double lineH = fontSize * model.getLineSpacing();
+        // 先頭行のアセント＋行間＋最終行のディセント
+        return fontSize * 0.88 + (lines.size() - 1) * lineH + fontSize * 0.22;
+    }
+
+    /**
+     * 本文を注釈の幅（maxWidth）で折り返した行リストを返す（改修）。
+     *
+     * <p>画面上の JavaFX Text（{@code setWrappingWidth}）と同じく、明示的な改行
+     * （CR/LF）を尊重しつつ、幅を超える文字を次行へ送る。日本語などの文字単位で
+     * 折り返し、欧文は空白区切りの語をなるべく分割しない。フォントが解決できない
+     * 場合・幅が不正な場合は改行のみで分割する。</p>
+     */
+    private static List<String> wrapText(TrueTypeFont font, String text, float fontSize,
+            double maxWidth) throws IOException {
+        List<String> result = new ArrayList<>();
+        if (text == null || text.isEmpty()) {
+            return result;
+        }
+        // PDF の本文は CR/CRLF を含むことがある（Acrobat 製テキストボックス等）
+        String normalized = text.replace("\r\n", "\n").replace('\r', '\n');
+        CmapLookup cmap = font == null ? null : font.getUnicodeCmapLookup(false);
+        for (String paragraph : normalized.split("\n", -1)) {
+            if (paragraph.isEmpty()) {
+                result.add("");
+            } else {
+                wrapParagraph(paragraph, font, cmap, fontSize, maxWidth, result);
+            }
+        }
+        return result;
+    }
+
+    /** 1段落を幅で折り返して out へ追加する。 */
+    private static void wrapParagraph(String paragraph, TrueTypeFont font, CmapLookup cmap,
+            float fontSize, double maxWidth, List<String> out) throws IOException {
+        if (font == null || cmap == null) {
+            out.add(paragraph);
+            return;
+        }
+        double scale = fontSize / (double) font.getUnitsPerEm();
+        int lineCountBefore = out.size();
+        StringBuilder line = new StringBuilder();
+        double lineWidth = 0;
+        for (String token : tokenize(paragraph)) {
+            double tokenWidth = measure(token, font, cmap, scale);
+            if (" ".equals(token)) {
+                // 行頭の空白は捨てる。行末に余った空白も flush 時に除去する
+                if (!line.isEmpty() && lineWidth + tokenWidth <= maxWidth) {
+                    line.append(' ');
+                    lineWidth += tokenWidth;
+                }
+                continue;
+            }
+            if (lineWidth + tokenWidth <= maxWidth) {
+                line.append(token);
+                lineWidth += tokenWidth;
+                continue;
+            }
+            if (!line.isEmpty()) {
+                flushLine(line, out);
+            }
+            if (tokenWidth <= maxWidth) {
+                line.append(token);
+                lineWidth = tokenWidth;
+            } else {
+                // 語が1行に収まらない場合は文字単位で分割する
+                lineWidth = splitLongToken(token, font, cmap, scale, maxWidth, out, line);
+            }
+        }
+        if (!line.isEmpty()) {
+            flushLine(line, out);
+        } else if (out.size() == lineCountBefore) {
+            // 空白だけの段落も1行（空行）として残す
+            out.add("");
+        }
+    }
+
+    /** 幅を超える長い語を文字単位で分割する。戻り値は line に残った部分の幅。 */
+    private static double splitLongToken(String token, TrueTypeFont font, CmapLookup cmap,
+            double scale, double maxWidth, List<String> out, StringBuilder line)
+            throws IOException {
+        double lineWidth = 0;
+        for (int i = 0; i < token.length(); ) {
+            int cp = token.codePointAt(i);
+            i += Character.charCount(cp);
+            String ch = new String(Character.toChars(cp));
+            double w = measure(ch, font, cmap, scale);
+            if (!line.isEmpty() && lineWidth + w > maxWidth) {
+                flushLine(line, out);
+                lineWidth = 0;
+            }
+            line.append(ch);
+            lineWidth += w;
+        }
+        return lineWidth;
+    }
+
+    /** 行末の空白を除去して1行として確定する。 */
+    private static void flushLine(StringBuilder line, List<String> out) {
+        int end = line.length();
+        while (end > 0 && line.charAt(end - 1) == ' ') {
+            end--;
+        }
+        out.add(line.substring(0, end));
+        line.setLength(0);
+    }
+
+    /**
+     * 段落を折り返し単位へ分割する。空白は1つずつ、日本語などは1文字ずつ、
+     * それ以外（欧文）は空白までの連続した語として扱う。
+     */
+    private static List<String> tokenize(String paragraph) {
+        List<String> tokens = new ArrayList<>();
+        StringBuilder word = new StringBuilder();
+        for (int i = 0; i < paragraph.length(); ) {
+            int cp = paragraph.codePointAt(i);
+            i += Character.charCount(cp);
+            if (cp == ' ') {
+                if (!word.isEmpty()) {
+                    tokens.add(word.toString());
+                    word.setLength(0);
+                }
+                tokens.add(" ");
+            } else if (isCjk(cp)) {
+                if (!word.isEmpty()) {
+                    tokens.add(word.toString());
+                    word.setLength(0);
+                }
+                tokens.add(new String(Character.toChars(cp)));
+            } else {
+                word.appendCodePoint(cp);
+            }
+        }
+        if (!word.isEmpty()) {
+            tokens.add(word.toString());
+        }
+        return tokens;
+    }
+
+    /** 日本語（漢字・かな・CJK記号・全角形）か。 */
+    private static boolean isCjk(int cp) {
+        Character.UnicodeScript script = Character.UnicodeScript.of(cp);
+        return Character.isIdeographic(cp)
+                || script == Character.UnicodeScript.HAN
+                || script == Character.UnicodeScript.HIRAGANA
+                || script == Character.UnicodeScript.KATAKANA
+                || script == Character.UnicodeScript.BOPOMOFO
+                || (cp >= 0x3000 && cp <= 0x303F)   // CJK の記号・句読点
+                || (cp >= 0x3040 && cp <= 0x30FF)   // かな
+                || (cp >= 0xFF01 && cp <= 0xFF60);  // 全角英数字・記号
+    }
+
+    /** 文字列の描画幅（テキスト空間）をグリフの送り幅から求める。 */
+    private static double measure(String text, TrueTypeFont font, CmapLookup cmap,
+            double scale) throws IOException {
+        double width = 0;
+        for (int cp : text.codePoints().toArray()) {
+            width += font.getAdvanceWidth(cmap.getGlyphId(cp)) * scale;
+        }
+        return width;
     }
 
     /** 1行分の文字をグリフアウトラインで描画する。 */

@@ -1,5 +1,6 @@
 package com.ppap2.viewmodel;
 
+import java.nio.file.FileSystemException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -96,6 +97,8 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     private final BooleanProperty modified = new SimpleBooleanProperty(false);
     private final BooleanProperty loading = new SimpleBooleanProperty(false);
     private final StringProperty statusMessage = new SimpleStringProperty("PDFを開いてください（ドラッグ＆ドロップ可）");
+    /** 直近の保存失敗のユーザー向け説明（エラーダイアログ用・改修）。 */
+    private String lastSaveError = "";
     private final StringProperty textInfoStatus = new SimpleStringProperty("");
     /** ページ構造の変更回数（挿入・削除・回転・複製・並べ替え・結合・分割で増加）。 */
     private final IntegerProperty structureVersion = new SimpleIntegerProperty(0);
@@ -191,6 +194,8 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
 
     private void refreshAfterCommand(UndoableCommand command) {
         if (command instanceof PageEditCommand) {
+            // 改修: ページ編集も未保存変更として扱う（終了・閉じる時の警告対象）
+            markModified();
             // ページ構造が変わった操作: ページ数・表示・サムネイル・各種キャッシュを更新
             PdfDocument doc = viewer.getDocument();
             annotations.select(null, null);
@@ -537,24 +542,70 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         statusMessage.set("PDFを閉じました");
     }
 
-    /** 上書き保存。 */
-    public void save() {
+    /**
+     * 上書き保存。
+     *
+     * @return 保存できたら true。文書が無い・保存に失敗した場合は false
+     */
+    public boolean save() {
         Path file = currentFile.get();
-        if (file != null) {
-            saveDocument(file);
+        return file != null && saveDocument(file);
+    }
+
+    /**
+     * 名前を付けて保存。保存に成功したときだけ保存先を現在のファイルにする。
+     *
+     * @return 保存できたら true
+     */
+    public boolean saveAs(Path file) {
+        if (saveDocument(file)) {
+            currentFile.set(file);
+            return true;
         }
+        return false;
     }
 
-    /** 名前を付けて保存。 */
-    public void saveAs(Path file) {
-        saveDocument(file);
-        currentFile.set(file);
+    /** 直近の保存失敗の説明（失敗していなければ空文字列・改修）。 */
+    public String getLastSaveError() {
+        return lastSaveError;
     }
 
-    private void saveDocument(Path file) {
+    /**
+     * 保存失敗の原因をユーザー向けの文面にする（改修）。
+     * 他のアプリがファイルを開いている場合（Windows の共有違反・アクセス拒否）を
+     * 特に案内する。
+     */
+    static String saveErrorMessage(Path file, Exception error) {
+        String name = file == null ? "PDF" : file.getFileName().toString();
+        String reason;
+        if (error instanceof FileSystemException fsError) {
+            // AccessDeniedException も FileSystemException の一種。
+            // Windows で他アプリがファイルを開いていると FileSystemException
+            // （reason: 別のプロセスが使用中）になる。
+            reason = "他のアプリ（Acrobat など）がこのファイルを開いているか、"
+                    + "書き込み権限がない可能性があります。"
+                    + "ファイルを閉じてから、もう一度保存してください。"
+                    + "別の名前で保存することもできます。";
+            String osReason = fsError.getReason();
+            if (osReason != null && !osReason.isBlank()) {
+                reason += "\n（" + osReason + "）";
+            }
+        } else {
+            reason = "保存中にエラーが発生しました。空き容量やファイルの状態を確認してください。"
+                    + "別の名前で保存することもできます。";
+            String detail = error.getMessage();
+            if (detail != null && !detail.isBlank() && !reason.contains(detail)) {
+                reason += "\n\n詳細: " + detail;
+            }
+        }
+        return "「" + name + "」を保存できませんでした。\n\n" + reason;
+    }
+
+    private boolean saveDocument(Path file) {
         PdfDocument doc = viewer.getDocument();
         if (doc == null) {
-            return;
+            lastSaveError = "保存するPDFが開かれていません。";
+            return false;
         }
         try {
             // annotation の変更を PDDocument へ反映してから保存する
@@ -564,12 +615,21 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             } finally {
                 doc.getLock().writeLock().unlock();
             }
-            adapter.save(doc, file);
+            int repairedFonts = adapter.save(doc, file);
             PdfAnnotationWriter.markAllClean(doc);
             modified.set(false);
-            statusMessage.set("保存しました: " + file.getFileName());
+            lastSaveError = "";
+            // 改修: 旧バージョンが破損させた埋め込みフォントを取り除いた場合はその旨を表示
+            statusMessage.set(repairedFonts > 0
+                    ? "保存しました（破損した埋め込みフォント " + repairedFonts
+                            + " 件を代替フォント表示に変更）: " + file.getFileName()
+                    : "保存しました: " + file.getFileName());
+            return true;
         } catch (Exception e) {
+            // 改修: 終了・閉じる前に保存する場合も含め、原因をエラーダイアログで示す
+            lastSaveError = saveErrorMessage(file, e);
             statusMessage.set("保存に失敗しました: " + file.getFileName());
+            return false;
         }
     }
 

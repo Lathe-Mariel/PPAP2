@@ -1,5 +1,6 @@
 package com.ppap2.adapter;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -9,6 +10,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.cos.COSBase;
@@ -19,6 +22,7 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationFreeText;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -151,6 +155,191 @@ class TextMemoOutlineAppearanceTest {
             assertTrue(content.contains("m\n"), "アウトラインが生成される");
             assertTrue(content.contains("f\n"), "アウトラインを塗りつぶしている");
         }
+    }
+
+    /**
+     * 長い本文は注釈の幅で折り返され、glyph が appearance の BBox 内に収まる
+     * （Acrobat で先頭部分しか表示されない不具合の回帰テスト）。
+     */
+    @Test
+    void longTextIsWrappedInsideAppearanceWidth() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("wrap-source.pdf"), 1);
+        Path saved = tempDir.resolve("wrap-saved.pdf");
+        String longText = "SPDXは2021年にISO/IEC 5962として国際標準となりました。"
+                + "2026年12月に改訂が行われ、SPDX 3.0に対応する ISO/IEC 5962:2026が"
+                + "発行される予定です。";
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            new PdfAnnotationReader().read(doc);
+            doc.getPage(0).getAnnotations().add(new TextMemoAnnotation(
+                    new Rectangle2D(80, 600, 80, 200), longText,
+                    Color.rgb(220, 40, 40), TextMemoAnnotation.FONT_GOTHIC, 10f));
+            doc.getLock().writeLock().lock();
+            try {
+                new PdfAnnotationWriter(doc.getPdDocument()).apply(doc);
+            } finally {
+                doc.getLock().writeLock().unlock();
+            }
+            new PdfBoxDocumentAdapter().save(doc, saved);
+            PdfAnnotationWriter.markAllClean(doc);
+        }
+
+        try (PDDocument pd = Loader.loadPDF(saved.toFile())) {
+            PDAnnotationFreeText memo = findFreeText(pd);
+            assertNotNull(memo);
+            String content = appearanceContent(memo);
+            assertNotNull(content);
+            assertTrue(lineTransformCount(content) > 1,
+                    "長い本文は複数行に折り返される: " + lineTransformCount(content));
+            PDAppearanceStream form = new PDAppearanceStream(normalStream(memo));
+            assertEquals(80, form.getBBox().getWidth(), 0.5, "BBox の幅は注釈の幅");
+            double bboxWidth = form.getBBox().getWidth();
+            double maxX = maxPathX(content);
+            assertTrue(maxX <= bboxWidth + 1.5,
+                    "glyph が BBox の幅からはみ出さない（maxX=" + maxX
+                            + ", width=" + bboxWidth + "）");
+        }
+    }
+
+    /**
+     * 枠が折り返した本文に足りない場合は、保存時に枠を広げて全行を表示する
+     * （Acrobat のテキストボックスと同じく内容に合わせて高さが決まる）。
+     */
+    @Test
+    void textIsFittedByGrowingBoxOnSave() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("grow-source.pdf"), 1);
+        Path saved = tempDir.resolve("grow-saved.pdf");
+        String longText = "このテキストメモは枠より長い本文を持つため、保存時に枠が"
+                + "広がらないと Acrobat で末尾の行が切り落とされてしまう。";
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            new PdfAnnotationReader().read(doc);
+            TextMemoAnnotation memo = new TextMemoAnnotation(
+                    new Rectangle2D(80, 600, 80, 30), longText,
+                    Color.rgb(220, 40, 40), TextMemoAnnotation.FONT_GOTHIC, 10f);
+            doc.getPage(0).getAnnotations().add(memo);
+            doc.getLock().writeLock().lock();
+            try {
+                new PdfAnnotationWriter(doc.getPdDocument()).apply(doc);
+            } finally {
+                doc.getLock().writeLock().unlock();
+            }
+            assertTrue(memo.getBounds().getHeight() > 30,
+                    "本文が収まるよう枠の高さが広がる: " + memo.getBounds());
+            new PdfBoxDocumentAdapter().save(doc, saved);
+            PdfAnnotationWriter.markAllClean(doc);
+        }
+
+        try (PDDocument pd = Loader.loadPDF(saved.toFile())) {
+            PDAnnotationFreeText memo = findFreeText(pd);
+            assertNotNull(memo);
+            assertTrue(memo.getRectangle().getHeight() > 30,
+                    "保存PDFの /Rect も広がっている");
+            String content = appearanceContent(memo);
+            assertNotNull(content);
+            assertTrue(minPathY(content) >= -1,
+                    "末尾の行が BBox の下にはみ出さない（minY=" + minPathY(content) + "）");
+        }
+    }
+
+    /** CR / CRLF も改行として扱い、行数へ反映する。 */
+    @Test
+    void carriageReturnStartsNewLine() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("cr-source.pdf"), 1);
+        Path saved = tempDir.resolve("cr-saved.pdf");
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            new PdfAnnotationReader().read(doc);
+            doc.getPage(0).getAnnotations().add(new TextMemoAnnotation(
+                    new Rectangle2D(80, 600, 200, 100), "一行目\r二行目\r\n三行目",
+                    Color.rgb(30, 90, 220), TextMemoAnnotation.FONT_GOTHIC, 12f));
+            doc.getLock().writeLock().lock();
+            try {
+                new PdfAnnotationWriter(doc.getPdDocument()).apply(doc);
+            } finally {
+                doc.getLock().writeLock().unlock();
+            }
+            new PdfBoxDocumentAdapter().save(doc, saved);
+            PdfAnnotationWriter.markAllClean(doc);
+        }
+
+        try (PDDocument pd = Loader.loadPDF(saved.toFile())) {
+            PDAnnotationFreeText memo = findFreeText(pd);
+            assertNotNull(memo);
+            String content = appearanceContent(memo);
+            assertNotNull(content);
+            assertEquals(3, lineTransformCount(content),
+                    "CR・CRLF がそれぞれ改行として扱われる");
+        }
+    }
+
+    /** パス描画命令（m/l/c）の Y 座標の最小値。 */
+    private static double minPathY(String content) {
+        List<Double> ys = new ArrayList<>();
+        for (String line : content.split("\n")) {
+            String[] p = line.trim().split("\\s+");
+            if (p.length < 2) {
+                continue;
+            }
+            String op = p[p.length - 1];
+            try {
+                if ("m".equals(op) || "l".equals(op)) {
+                    ys.add(Double.parseDouble(p[1]));
+                } else if ("c".equals(op) && p.length >= 7) {
+                    ys.add(Double.parseDouble(p[1]));
+                    ys.add(Double.parseDouble(p[3]));
+                    ys.add(Double.parseDouble(p[5]));
+                }
+            } catch (NumberFormatException ignore) {
+                // 数値でない行はパス命令ではない
+            }
+        }
+        return ys.stream().mapToDouble(Double::doubleValue).min().orElse(0);
+    }
+
+    /** appearance 内容中のテキスト行列（1行ごとの cm）の数。 */
+    private static int lineTransformCount(String content) {
+        int count = 0;
+        for (String line : content.split("\n")) {
+            if (line.endsWith(" cm")) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** パス描画命令（m/l/c）の X 座標の最大値。 */
+    private static double maxPathX(String content) {
+        List<Double> xs = new ArrayList<>();
+        for (String line : content.split("\n")) {
+            String[] p = line.trim().split("\\s+");
+            if (p.length < 2) {
+                continue;
+            }
+            String op = p[p.length - 1];
+            try {
+                if ("m".equals(op) || "l".equals(op)) {
+                    xs.add(Double.parseDouble(p[0]));
+                } else if ("c".equals(op) && p.length >= 7) {
+                    xs.add(Double.parseDouble(p[0]));
+                    xs.add(Double.parseDouble(p[2]));
+                    xs.add(Double.parseDouble(p[4]));
+                }
+            } catch (NumberFormatException ignore) {
+                // 数値でない行はパス命令ではない
+            }
+        }
+        return xs.stream().mapToDouble(Double::doubleValue).max().orElse(0);
+    }
+
+    /** annotation の normal appearance ストリーム。 */
+    private static COSStream normalStream(PDAnnotation annotation) {
+        COSBase apBase = annotation.getCOSObject().getDictionaryObject(COSName.AP);
+        if (apBase instanceof COSDictionary ap
+                && ap.getDictionaryObject(COSName.N) instanceof COSStream stream) {
+            return stream;
+        }
+        throw new AssertionError("normal appearance stream が無い");
     }
 
     private static PDAnnotationFreeText findFreeText(PDDocument pd) throws IOException {
