@@ -12,6 +12,8 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
+
 import com.ppap2.adapter.AppPreferences;
 import com.ppap2.adapter.PageRenderCache;
 import com.ppap2.adapter.PdfAnnotationReader;
@@ -405,6 +407,23 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             return image.getFormat().toUpperCase(java.util.Locale.ROOT);
         }
         return "";
+    }
+
+    /**
+     * 一覧に表示するポップアップノート（他ツールが付けた /Contents・改修）。
+     * テキストメモ（FreeText）の本文は常時表示されるため対象外とし、
+     * コメント（Text）は一覧の本文欄に既に表示されるため対象外とする。
+     */
+    public static String entryPopupNote(PdfAnnotationObject annotation) {
+        if (annotation == null || annotation instanceof TextMemoAnnotation
+                || annotation instanceof CommentAnnotation) {
+            return "";
+        }
+        return annotation.getOriginal()
+                .map(PDAnnotation::getContents)
+                .map(String::strip)
+                .filter(text -> !text.isEmpty())
+                .orElse("");
     }
 
     public PageRenderCache getRenderCache() {

@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationHighlight;
 import org.junit.jupiter.api.Test;
 
 import com.ppap2.model.LineEnding;
@@ -202,6 +203,27 @@ class AnnotationEntryTest {
         MainViewModel.updateEditedAnnotations(edited, List.of(a));
 
         assertTrue(edited.contains(a));
+    }
+
+    @Test
+    void popupNoteIsReadFromOriginalContents() {
+        PDAnnotationHighlight original = new PDAnnotationHighlight();
+        original.setContents("  ハイライトへの注記  ");
+        HighlightAnnotation highlight = new HighlightAnnotation(
+                original, HighlightAnnotation.YELLOW, List.of(RECT));
+        assertEquals("ハイライトへの注記", MainViewModel.entryPopupNote(highlight));
+
+        // FreeText の本文・コメント本文はポップアップノート扱いしない
+        TextMemoAnnotation memo = new TextMemoAnnotation(RECT, "本文", RED,
+                TextMemoAnnotation.FONT_GOTHIC, 12);
+        assertEquals("", MainViewModel.entryPopupNote(memo));
+        CommentAnnotation comment = comment("コメント本文");
+        assertEquals("", MainViewModel.entryPopupNote(comment));
+
+        // 元 annotation の無い新規オブジェクトはノートなし
+        HighlightAnnotation created = new HighlightAnnotation(
+                List.of(RECT), HighlightAnnotation.YELLOW);
+        assertEquals("", MainViewModel.entryPopupNote(created));
     }
 
     // ------------------------------------------------- helpers

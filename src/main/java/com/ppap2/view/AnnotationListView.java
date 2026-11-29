@@ -5,13 +5,23 @@ import com.ppap2.viewmodel.MainViewModel;
 
 import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.SimpleBooleanProperty;
 import javafx.collections.ListChangeListener;
 import javafx.collections.ObservableList;
+import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
+import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.Tooltip;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -25,7 +35,9 @@ import javafx.scene.paint.Color;
  * 逆に、PDF上で annotation を選択すると、一覧の該当アイテムも選択
  * （ハイライト）される。</p>
  *
- * <p>パネルの表示/非表示は呼び出し側のメニュー項目で切り替える。</p>
+ * <p>赤入れ一覧では右上のコメント表示アイコンでポップアップノート
+ * （他ツールが付けた /Contents）の表示を切り替えられる。ポップアップノートを
+ * 持つ行を選択すると、内容をクリップボードへコピーするアイコンを表示する。</p>
  */
 public final class AnnotationListView {
 
@@ -33,6 +45,8 @@ public final class AnnotationListView {
     private final ObservableList<MainViewModel.AnnotationEntry> entries;
     private final VBox root = new VBox();
     private final ListView<MainViewModel.AnnotationEntry> list;
+    /** ポップアップノートを一覧に表示するか（赤入れ一覧の右上トグル）。 */
+    private final BooleanProperty showNotes = new SimpleBooleanProperty(false);
     /** 一覧側から選択 → ジャンプの再入を防ぐフラグ。 */
     private boolean syncing;
     /** 一覧再構築後の選択復元を1回にまとめるフラグ。 */
@@ -40,31 +54,34 @@ public final class AnnotationListView {
     /** 一覧のクリック起点のジャンプ中は、この一覧をスクロールしない（改修）。 */
     private boolean suppressScroll;
 
+    public AnnotationListView(MainViewModel vm,
+            ObservableList<MainViewModel.AnnotationEntry> entries,
+            String title, String emptyHint, Runnable onClose) {
+        this(vm, entries, title, emptyHint, onClose, false);
+    }
+
     /**
      * @param vm        MainViewModel
      * @param entries   表示する一覧（赤入れ一覧または作業一覧）
      * @param title     パネルタイトル（件数を自動付加する）
      * @param emptyHint 一覧が空のときに表示する文言
      * @param onClose   右上の「×」で呼ぶ処理
+     * @param withCommentToggle 右上にコメント表示トグルを置くか（赤入れ一覧のみ true）
      */
     public AnnotationListView(MainViewModel vm,
             ObservableList<MainViewModel.AnnotationEntry> entries,
-            String title, String emptyHint, Runnable onClose) {
+            String title, String emptyHint, Runnable onClose,
+            boolean withCommentToggle) {
         this.vm = vm;
         this.entries = entries;
         root.getStyleClass().add("annotation-list-panel");
 
-        // タイトル行（件数表示 + 右上の「×」閉じボタン）
-        HBox header = PanelHeader.closeRow(onClose);
-        Label titleLabel = new Label();
-        titleLabel.getStyleClass().add("panel-title");
-        titleLabel.textProperty().bind(Bindings.createStringBinding(
-                () -> title + " (" + entries.size() + ")", entries));
-        header.getChildren().add(0, titleLabel);
-        root.getChildren().add(header);
-
         list = new ListView<>(entries);
         list.getStyleClass().add("annotation-list");
+        if (withCommentToggle) {
+            // 赤入れ一覧は横スクロールバーを出さず、長い文字列を折り返して表示する
+            list.getStyleClass().add("annotation-list-redline");
+        }
         list.setCellFactory(lv -> new EntryCell());
         Label empty = new Label(emptyHint);
         empty.getStyleClass().add("annotation-list-empty");
@@ -84,7 +101,18 @@ public final class AnnotationListView {
             }
         });
 
-        root.getChildren().add(list);
+        // タイトル行（件数表示 + コメント表示トグル + 右上の「×」閉じボタン）
+        HBox header = PanelHeader.closeRow(onClose);
+        Label titleLabel = new Label();
+        titleLabel.getStyleClass().add("panel-title");
+        titleLabel.textProperty().bind(Bindings.createStringBinding(
+                () -> title + " (" + entries.size() + ")", entries));
+        header.getChildren().add(0, titleLabel);
+        if (withCommentToggle) {
+            header.getChildren().add(header.getChildren().size() - 1,
+                    buildCommentToggle());
+        }
+        root.getChildren().addAll(header, list);
 
         // PDF上で annotation を選択したら、一覧の該当アイテムをハイライトする
         vm.getAnnotations().getSelection().addListener(
@@ -93,6 +121,53 @@ public final class AnnotationListView {
         entries.addListener(
                 (ListChangeListener<MainViewModel.AnnotationEntry>) c -> scheduleSyncSelection());
         syncSelectionToList();
+    }
+
+    /** 右上のコメント表示トグル（ポップアップノートの表示 On/Off）。 */
+    private ToggleButton buildCommentToggle() {
+        ImageView icon = new ImageView(new Image(
+                AnnotationListView.class.getResourceAsStream("/image/comment_icon.png")));
+        icon.setFitWidth(16);
+        icon.setFitHeight(16);
+        icon.setPreserveRatio(true);
+        ToggleButton toggle = new ToggleButton();
+        toggle.setGraphic(icon);
+        toggle.getStyleClass().add("panel-icon-button");
+        toggle.setTooltip(new Tooltip("ポップアップノートを表示"));
+        toggle.selectedProperty().addListener((o, ov, nv) -> {
+            showNotes.set(nv);
+            list.refresh();
+            // ノート表示でセルの高さが変わると、ListView が未実体化セルの高さを
+            // 過小評価して最下部までスクロールできなくなることがある。レイアウト後
+            // に末尾まで一度スクロールして高さを確定させ、元の位置へ戻す。
+            Platform.runLater(() -> Platform.runLater(this::primeCellHeights));
+        });
+        return toggle;
+    }
+
+    /** 可変高さセルの再計算のため、末尾までスクロールして先頭（元の位置）へ戻す。 */
+    private void primeCellHeights() {
+        int count = entries.size();
+        if (count <= 1) {
+            return;
+        }
+        int anchor = firstVisibleCellIndex();
+        list.scrollTo(count - 1);
+        list.scrollTo(anchor);
+    }
+
+    /** 表示中のセルのうち最も小さいインデックス（無ければ 0）。 */
+    private int firstVisibleCellIndex() {
+        int first = -1;
+        for (Node node : list.lookupAll(".list-cell")) {
+            if (node instanceof ListCell<?> cell && cell.isVisible()
+                    && cell.getItem() != null && cell.getIndex() >= 0) {
+                if (first < 0 || cell.getIndex() < first) {
+                    first = cell.getIndex();
+                }
+            }
+        }
+        return Math.max(0, first);
     }
 
     /**
@@ -157,45 +232,108 @@ public final class AnnotationListView {
         return root;
     }
 
-    private static class EntryCell extends ListCell<MainViewModel.AnnotationEntry> {
+    private final class EntryCell extends ListCell<MainViewModel.AnnotationEntry> {
+
+        private final Region swatch = new Region();
+        private final Label meta = new Label();
+        private final Label summary = new Label();
+        private final Label note = new Label();
+        private final Button copy = new Button();
+        private final VBox box = new VBox(2);
+        private final HBox row = new HBox(6);
+        private String currentNote = "";
+
+        EntryCell() {
+            swatch.getStyleClass().add("annotation-color-swatch");
+            meta.getStyleClass().add("annotation-cell-meta");
+            summary.getStyleClass().add("annotation-cell-text");
+            summary.setWrapText(true);
+            summary.setMaxWidth(Double.MAX_VALUE);
+            note.getStyleClass().add("annotation-note");
+            note.setWrapText(true);
+            note.setMaxWidth(Double.MAX_VALUE);
+            copy.getStyleClass().add("annotation-copy-button");
+            // コピーアイコンはフォント依存の文字ではなくベクターで描く（環境による
+            // 文字化け・欠けを防ぐ）。20x22 のパスを約12x14へ縮小する。
+            javafx.scene.shape.SVGPath copyIcon = new javafx.scene.shape.SVGPath();
+            copyIcon.setContent("M16 1H4C2.9 1 2 1.9 2 3V17H4V3H16V1Z"
+                    + "M19 5H8C6.9 5 6 5.9 6 7V21C6 22.1 6.9 23 8 23H19"
+                    + "C20.1 23 21 22.1 21 21V7C21 5.9 20.1 5 19 5ZM19 21H8V7H19V21Z");
+            copyIcon.getStyleClass().add("annotation-copy-icon");
+            copyIcon.setScaleX(0.62);
+            copyIcon.setScaleY(0.62);
+            copy.setGraphic(copyIcon);
+            copy.setFocusTraversable(false);
+            copy.setMinSize(18, 18);
+            copy.setPrefSize(18, 18);
+            copy.setMaxSize(18, 18);
+            copy.setPadding(Insets.EMPTY);
+            copy.setTooltip(new Tooltip("ポップアップノートをコピー"));
+            copy.setOnAction(e -> copyCurrentNote());
+            box.getChildren().addAll(meta, summary, note);
+            HBox.setHgrow(box, Priority.ALWAYS);
+            box.setMaxWidth(Double.MAX_VALUE);
+            meta.setMaxWidth(Double.MAX_VALUE);
+            // セルの幅に合わせて行を折り返す（長い文字列で横スクロールバーを出さない）
+            row.prefWidthProperty().bind(Bindings.createDoubleBinding(
+                    () -> Math.max(0, getWidth() - 12), widthProperty()));
+            row.setAlignment(Pos.TOP_LEFT);
+            row.getStyleClass().add("annotation-cell-row");
+            row.getChildren().addAll(swatch, box, copy);
+            // コピーアイコンは一覧の右端に寄りすぎないよう、少し内側に置く（改修）
+            HBox.setMargin(copy, new Insets(0, 10, 0, 4));
+            selectedProperty().addListener((o, ov, nv) -> updateCopyVisibility());
+        }
 
         @Override
         protected void updateItem(MainViewModel.AnnotationEntry entry, boolean empty) {
             super.updateItem(entry, empty);
             if (empty || entry == null) {
+                currentNote = "";
                 setGraphic(null);
                 setText(null);
                 return;
             }
-            Label meta = new Label("p." + (entry.pageIndex() + 1) + "  •  "
-                    + entry.typeLabel());
-            meta.getStyleClass().add("annotation-cell-meta");
+            meta.setText("p." + (entry.pageIndex() + 1) + "  •  " + entry.typeLabel());
+            String summaryText = entry.summary();
+            summary.setText(summaryText);
+            summary.setVisible(!summaryText.isEmpty());
+            summary.setManaged(!summaryText.isEmpty());
 
-            VBox box = new VBox(2, meta);
-            box.getStyleClass().add("annotation-cell");
-            if (!entry.summary().isEmpty()) {
-                Label text = new Label(entry.summary());
-                text.getStyleClass().add("annotation-cell-text");
-                text.setWrapText(true);
-                text.setMaxHeight(56);
-                box.getChildren().add(text);
-            }
-            HBox.setHgrow(box, Priority.ALWAYS);
+            currentNote = MainViewModel.entryPopupNote(entry.annotation());
+            note.setText(currentNote);
+            boolean showNote = showNotes.get() && !currentNote.isEmpty();
+            note.setVisible(showNote);
+            note.setManaged(showNote);
 
             PdfAnnotationObject annotation = entry.annotation();
             Color color = annotation.getColor();
-            if (color == null) {
-                setGraphic(box);
-            } else {
-                Region swatch = new Region();
-                swatch.getStyleClass().add("annotation-color-swatch");
+            boolean hasColor = color != null;
+            swatch.setVisible(hasColor);
+            swatch.setManaged(hasColor);
+            if (hasColor) {
                 swatch.setStyle("-fx-background-color: " + toCssColor(color) + ";");
-                HBox row = new HBox(6, swatch, box);
-                row.setAlignment(Pos.TOP_LEFT);
-                row.getStyleClass().add("annotation-cell-row");
-                setGraphic(row);
             }
+            updateCopyVisibility();
+            setGraphic(row);
             setText(null);
+        }
+
+        /** コメント表示On・選択中・ポップアップノートありの行だけコピーアイコンを表示する。 */
+        private void updateCopyVisibility() {
+            boolean show = showNotes.get() && !currentNote.isEmpty() && isSelected();
+            copy.setVisible(show);
+            copy.setManaged(show);
+        }
+
+        /** ポップアップノートの内容をクリップボードへコピーする。 */
+        private void copyCurrentNote() {
+            if (currentNote.isEmpty()) {
+                return;
+            }
+            ClipboardContent content = new ClipboardContent();
+            content.putString(currentNote);
+            Clipboard.getSystemClipboard().setContent(content);
         }
 
         /** JavaFX Color（透明度含む）を CSS の #RRGGBB 表記へ変換する。 */

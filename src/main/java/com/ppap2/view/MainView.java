@@ -110,7 +110,8 @@ public class MainView {
         workList = new AnnotationListView(vm, vm.getWorkItems(), "作業一覧",
                 "（まだ編集した項目はありません）", () -> workListItem.setSelected(false));
         redlineList = new AnnotationListView(vm, vm.getRedlines(), "赤入れ一覧",
-                "（追記された項目はありません）", () -> redlineListItem.setSelected(false));
+                "（追記された項目はありません）", () -> redlineListItem.setSelected(false),
+                true);
         // 右サイドパネルは境界線（ディバイダー）をドラッグして
         // 検索パネル・作業一覧・赤入れ一覧の大きさを調整できるよう SplitPane にする。
         // パネルの表示/非表示は updateRightPanel() で SplitPane の項目を増減して反映する。

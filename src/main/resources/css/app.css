@@ -384,9 +384,56 @@
     -fx-font-size: 12px;
 }
 
+/* ポップアップノート（赤入れ一覧・改修） */
+.annotation-note {
+    -fx-text-fill: #d7c68b;
+    -fx-font-size: 11px;
+    -fx-padding: 1 0 0 0;
+}
+
+/* 選択中のポップアップノートをクリップボードへコピーするアイコン */
+.annotation-copy-button {
+    -fx-background-color: transparent;
+    -fx-text-fill: #dddddd;
+    -fx-font-size: 13px;
+    -fx-padding: 0 3 0 3;
+    -fx-cursor: hand;
+}
+
+.annotation-copy-button:hover {
+    -fx-background-color: #5c5f62;
+}
+
+.annotation-copy-icon {
+    -fx-fill: #dddddd;
+}
+
+/* パネル右上のアイコントグル（コメント表示） */
+.panel-icon-button {
+    -fx-background-color: transparent;
+    -fx-padding: 1 4 1 4;
+    -fx-cursor: hand;
+}
+
+.panel-icon-button:hover {
+    -fx-background-color: #9a9a9a;
+}
+
+.panel-icon-button:selected {
+    -fx-background-color: #365880;
+}
+
 .annotation-list-empty {
     -fx-text-fill: #999999;
     -fx-font-size: 11px;
+}
+
+/* 赤入れ一覧は横スクロールバーを表示しない（長い文字列は折り返す・改修） */
+.annotation-list-redline .scroll-bar:horizontal {
+    -fx-opacity: 0;
+    -fx-pref-height: 0;
+    -fx-max-height: 0;
+    -fx-min-height: 0;
 }
 
 .annotation-color-swatch {
