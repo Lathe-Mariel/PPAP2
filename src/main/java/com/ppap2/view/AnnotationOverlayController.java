@@ -9,7 +9,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
-import com.ppap2.model.ArrowStyle;
+import com.ppap2.model.LineEnding;
 import com.ppap2.model.CircleAnnotation;
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.CommentStatus;
@@ -44,6 +44,7 @@ import javafx.scene.Cursor;
 import javafx.scene.Group;
 import javafx.scene.Node;
 import javafx.scene.control.ContextMenu;
+import javafx.scene.effect.BlendMode;
 import javafx.scene.image.Image;
 import javafx.scene.input.ContextMenuEvent;
 import javafx.scene.input.MouseButton;
@@ -171,6 +172,12 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private ImageAnnotation resizingImage;
     /** リサイズ中のオブジェクト（四角・円・直線・テキストメモ）。 */
     private PdfAnnotationObject resizingShape;
+    /** リサイズ中のハイライト（改修: 長さ変更）。 */
+    private HighlightAnnotation resizingHighlight;
+    /** ハイライトのドラッグ開始時の行矩形（ユーザー空間・Undo 用）。 */
+    private List<Rectangle2D> highlightOriginalQuads;
+    /** ハイライトのドラッグ開始時の行矩形（表示空間・長さ計算用）。 */
+    private List<Rectangle2D> highlightStartDisplayQuads;
     private ResizeHandle resizeHandle;
     /** ドラッグ開始時の表示空間矩形。 */
     private Rectangle2D resizeStartDisplay;
@@ -179,6 +186,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     /** 直線のドラッグ開始時の端点（Undo 用）。 */
     private Point2D lineOriginalStart;
     private Point2D lineOriginalEnd;
+    /** 直線の端点ハンドルと実際の端点の表示座標オフセット（改修）。 */
+    private Point2D lineResizeOffset = new Point2D(0, 0);
 
     /** リサイズで縮められる最小サイズ（表示空間pt）。 */
     private static final double MIN_RESIZE_SIZE = 8;
@@ -201,6 +210,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
         highlightPreview.setMouseTransparent(true);
         highlightPreview.setVisible(false);
+        // 改修: 確定後のハイライトと同じ Multiply 合成でプレビューする
+        highlightPreview.setBlendMode(BlendMode.MULTIPLY);
 
         linePreview.getStyleClass().add("create-preview-line");
         linePreview.setMouseTransparent(true);
@@ -633,6 +644,10 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             e.consume();
             return;
         }
+        // 改修: テキストメモ選択中に他のツールを使ったら、テキストメモの選択を解除する
+        if (tools.getSelectedTool() != ToolType.SELECT) {
+            annotations.deselectTextMemos();
+        }
         owner.requestFocusForViewer();
         moveTargets = List.of();
         createStart = null;
@@ -841,14 +856,17 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             // マーカー型: ドラッグがなぞったテキスト行を行矩形群でプレビュー
             List<Rectangle2D> quads = markerQuads(createStart, current);
             if (!quads.isEmpty()) {
+                Color color = tools.getHighlightColor();
+                Color fill = Color.color(color.getRed(), color.getGreen(), color.getBlue());
                 highlightPreview.getChildren().clear();
                 for (Rectangle2D q : quads) {
                     Rectangle rect = new Rectangle(q.getMinX(), q.getMinY(),
                             q.getWidth(), q.getHeight());
                     rect.getStyleClass().add("create-preview-highlight");
-                    rect.setFill(tools.getHighlightColor());
+                    rect.setFill(fill);
                     highlightPreview.getChildren().add(rect);
                 }
+                highlightPreview.setOpacity(color.getOpacity());
                 highlightPreview.setVisible(true);
                 return;
             }
@@ -864,6 +882,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             case HIGHLIGHT_1, HIGHLIGHT_2, HIGHLIGHT_3 -> "create-preview-highlight";
             default -> "create-preview-shape";
         });
+        // 改修: ハイライトのプレビューは確定後と同じ Multiply 合成にする
+        createPreview.setBlendMode(tool.isHighlightTool()
+                ? BlendMode.MULTIPLY : BlendMode.SRC_OVER);
         createPreview.setVisible(true);
     }
 
@@ -922,20 +943,25 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 annotations.addShape(page, new CircleAnnotation(
                         userRect, shape.getColor(), (float) shape.getStrokeWidth()));
             }
-            case LINE -> createLine(start, end, ArrowStyle.NONE);
-            case ARROW -> createLine(start, end, ArrowStyle.END_ARROW);
+            case LINE -> createLine(start, end, LineEnding.NONE, LineEnding.NONE);
+            case ARROW -> {
+                PenSettings arrow = tools.getShape(tools.getSelectedTool().shapeIndex());
+                createLine(start, end, arrow.getStartEnding(), arrow.getEndEnding());
+            }
             default -> {
             }
         }
     }
 
-    private void createLine(Point2D start, Point2D end, ArrowStyle arrowStyle) {
+    private void createLine(Point2D start, Point2D end,
+            LineEnding startEnding, LineEnding endEnding) {
         if (start.distance(end) < 3) {
             return;
         }
         PenSettings shape = tools.getShape(tools.getSelectedTool().shapeIndex());
         LineAnnotation line = new LineAnnotation(toUser(start), toUser(end),
-                shape.getColor(), (float) shape.getStrokeWidth(), arrowStyle);
+                shape.getColor(), (float) shape.getStrokeWidth(),
+                startEnding, endEnding);
         annotations.addShape(page, line);
     }
 
@@ -1137,6 +1163,10 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             e.consume();
             return;
         }
+        // 改修: テキストメモ選択中に他のツールを使ったら、テキストメモの選択を解除する
+        if (tools.getSelectedTool() != ToolType.SELECT) {
+            annotations.deselectTextMemos();
+        }
         owner.requestFocusForViewer();
         moveTargets = List.of();
         createStart = null;
@@ -1214,6 +1244,11 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     @Override
     public void dragged(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
         markSelectHoldMoved(e);
+        if (resizingHighlight != null) {
+            updateHighlightResize(e);
+            e.consume();
+            return;
+        }
         if (resizingImage != null) {
             updateImageResize(e);
             e.consume();
@@ -1258,6 +1293,11 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             e.consume();
             return;
         }
+        if (resizingHighlight != null) {
+            finishHighlightResize();
+            e.consume();
+            return;
+        }
         if (resizingImage != null) {
             finishImageResize();
             e.consume();
@@ -1298,7 +1338,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     /** リサイズハンドルを押した（改修）。Selectツールと図形ツール（直線・四角・円）
      * 選択時はリサイズを開始し、それ以外のツールでは通常のページ操作へ委譲する。
-     * 対象は画像・図形（直線・四角・円）・テキストメモ。
+     * 対象は画像・図形（直線・四角・円）・テキストメモ・ハイライト（長さのみ）。
      * 改修: 投げ縄ツール選択時も、テキストメモのハンドルドラッグで
      * 表示領域（バウンディングボックス）を変更できるようにする。 */
     @Override
@@ -1320,12 +1360,24 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
         if (!(model instanceof ImageAnnotation)
                 && !(model instanceof com.ppap2.model.ShapeAnnotation)
-                && !(model instanceof TextMemoAnnotation)) {
+                && !(model instanceof TextMemoAnnotation)
+                && !(model instanceof HighlightAnnotation)) {
             return false;
         }
         moveTargets = List.of();
         resizeHandle = handle;
-        if (model instanceof ImageAnnotation image) {
+        if (model instanceof HighlightAnnotation highlight) {
+            // 改修: ハイライトは左右端ハンドルで長さ（横方向）のみ変更する
+            resizingHighlight = highlight;
+            highlightOriginalQuads = highlight.copyQuads();
+            resizeStartDisplay = PageCoordinateMapper.rectToDisplay(
+                    model.getBounds(), page);
+            highlightStartDisplayQuads = new ArrayList<>(highlightOriginalQuads.size());
+            for (Rectangle2D q : highlightOriginalQuads) {
+                highlightStartDisplayQuads.add(
+                        PageCoordinateMapper.rectToDisplay(q, page));
+            }
+        } else if (model instanceof ImageAnnotation image) {
             resizingImage = image;
             resizeStartDisplay = PageCoordinateMapper.rectToDisplay(
                     model.getBounds(), page);
@@ -1335,6 +1387,13 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             resizingShape = line;
             lineOriginalStart = line.getStart();
             lineOriginalEnd = line.getEnd();
+            // 四角・円・突き合わせ・ひし形のハンドルは線端より外側に表示されるため、
+            // 押下位置と実際の端点の差を保持し、ドラッグ中も同じ差で追従させる
+            boolean grabStart = handle == ResizeHandle.TOP_LEFT;
+            Point2D endpoint = grabStart ? line.getStart() : line.getEnd();
+            Point2D endpointDisplay = PageCoordinateMapper.toDisplay(
+                    endpoint.getX(), endpoint.getY(), page);
+            lineResizeOffset = toDisplay(e).subtract(endpointDisplay);
         } else {
             // 四角・円・テキストメモは bounds のリサイズ（対角アンカー固定）
             resizingShape = model;
@@ -1383,6 +1442,59 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 PageCoordinateMapper.rectToUser(resized, page));
     }
 
+    /** ハイライトの長さ変更ドラッグ中（改修）。反対側の端を固定し、行矩形群を
+     * 横方向に比例拡縮する。縦方向（行の高さ・位置）は変更しない。 */
+    private void updateHighlightResize(MouseEvent e) {
+        if (resizingHighlight == null || resizeStartDisplay == null
+                || highlightStartDisplayQuads == null) {
+            return;
+        }
+        Rectangle2D start = resizeStartDisplay;
+        double oldWidth = Math.max(1, start.getWidth());
+        boolean leftSide = resizeHandle == ResizeHandle.TOP_LEFT;
+        double anchorX = leftSide ? start.getMaxX() : start.getMinX();
+        double mouseX = toDisplay(e).getX();
+        // 反対側の端を固定し、ドラッグした端までの長さを最小値以上に保つ
+        double newWidth = leftSide
+                ? Math.max(MIN_RESIZE_SIZE, anchorX - mouseX)
+                : Math.max(MIN_RESIZE_SIZE, mouseX - anchorX);
+        double scale = newWidth / oldWidth;
+        List<Rectangle2D> displayQuads = scaleQuadsHorizontally(
+                highlightStartDisplayQuads, anchorX, scale);
+        List<Rectangle2D> userQuads = new ArrayList<>(displayQuads.size());
+        for (Rectangle2D q : displayQuads) {
+            userQuads.add(PageCoordinateMapper.rectToUser(q, page));
+        }
+        annotations.resizeHighlightDirect(resizingHighlight, userQuads);
+    }
+
+    /** 表示空間の行矩形群を anchorX を固定して横方向に拡縮する（改修）。 */
+    static List<Rectangle2D> scaleQuadsHorizontally(List<Rectangle2D> displayQuads,
+            double anchorX, double scale) {
+        List<Rectangle2D> result = new ArrayList<>(displayQuads.size());
+        for (Rectangle2D q : displayQuads) {
+            double x0 = anchorX + (q.getMinX() - anchorX) * scale;
+            double x1 = anchorX + (q.getMaxX() - anchorX) * scale;
+            result.add(new Rectangle2D(Math.min(x0, x1), q.getMinY(),
+                    Math.abs(x1 - x0), q.getHeight()));
+        }
+        return result;
+    }
+
+    /** ハイライトの長さ変更のドラッグ確定（1 Undo として登録。改修）。 */
+    private void finishHighlightResize() {
+        HighlightAnnotation highlight = resizingHighlight;
+        List<Rectangle2D> original = highlightOriginalQuads;
+        resizingHighlight = null;
+        highlightOriginalQuads = null;
+        highlightStartDisplayQuads = null;
+        resizeHandle = null;
+        resizeStartDisplay = null;
+        if (highlight != null && original != null) {
+            annotations.commitHighlightResize(highlight, original);
+        }
+    }
+
     /** 図形（四角・円）リサイズのドラッグ中: 対角（アンカー）を固定して矩形を
      * マウスへ追従させる（縦横比は自由）。最小サイズ以下には縮めない。 */
     private void updateShapeResize(MouseEvent e) {
@@ -1420,6 +1532,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         resizeOriginalUser = null;
         lineOriginalStart = null;
         lineOriginalEnd = null;
+        lineResizeOffset = new Point2D(0, 0);
         if (shape instanceof LineAnnotation line) {
             if (originalStart != null && originalEnd != null) {
                 annotations.commitLineResize(line, originalStart, originalEnd);
@@ -1440,7 +1553,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         Point2D anchorUser = grabStart ? line.getEnd() : line.getStart();
         Point2D anchorDisplay = PageCoordinateMapper.toDisplay(
                 anchorUser.getX(), anchorUser.getY(), page);
-        Point2D mouse = toDisplay(e);
+        Point2D mouse = toDisplay(e).subtract(lineResizeOffset);
         if (mouse.distance(anchorDisplay) < MIN_LINE_LENGTH) {
             return;
         }

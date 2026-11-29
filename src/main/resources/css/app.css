@@ -289,9 +289,10 @@
     -fx-fill: rgba(74, 144, 217, 0.13);
 }
 
+/* 改修: ハイライトは外枠なし（作成中のプレビューも塗りのみ） */
 .create-preview-highlight {
     -fx-fill: rgba(255, 224, 102, 0.35);
-    -fx-stroke: #e8b931;
+    -fx-stroke-width: 0;
 }
 
 .create-preview-shape {

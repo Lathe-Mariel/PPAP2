@@ -16,6 +16,8 @@ import com.ppap2.model.HighlightAnnotation;
 import com.ppap2.model.InkAnnotation;
 import com.ppap2.model.InkPoint;
 import com.ppap2.model.InkStroke;
+import com.ppap2.model.LineAnnotation;
+import com.ppap2.model.LineEnding;
 import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.model.PdfDocument;
 import com.ppap2.model.PdfPage;
@@ -23,6 +25,7 @@ import com.ppap2.model.SquareAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
 import com.ppap2.testutil.TestPdfGenerator;
 
+import javafx.geometry.Point2D;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.paint.Color;
 
@@ -138,6 +141,62 @@ class AnnotationViewModelMultiTest {
             assertEquals(2, page.getAnnotations().size());
             assertTrue(page.getAnnotations().contains(first));
             assertTrue(page.getAnnotations().contains(second));
+        }
+    }
+
+    @Test
+    void lineEndingsCanBeClearedToNoneAsOneUndo() throws IOException {
+        Path pdf = TestPdfGenerator.generateTextPdf(tempDir.resolve("line-none.pdf"), 1);
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(pdf)) {
+            PdfPage page = doc.getPage(0);
+            UndoManager undoManager = new UndoManager();
+            AnnotationViewModel vm = vm(undoManager, page);
+
+            LineAnnotation line = new LineAnnotation(
+                    new Point2D(100, 500), new Point2D(250, 550), RED, 2f,
+                    LineEnding.CLOSED_ARROW, LineEnding.CLOSED_ARROW);
+            vm.addShape(page, line);
+
+            // コンテキストメニュー「矢なし」
+            vm.changeLineEndings(line, LineEnding.NONE, LineEnding.NONE);
+            assertEquals(LineEnding.NONE, line.getStartEnding());
+            assertEquals(LineEnding.NONE, line.getEndEnding());
+
+            undoManager.undo();
+            assertEquals(LineEnding.CLOSED_ARROW, line.getStartEnding());
+            assertEquals(LineEnding.CLOSED_ARROW, line.getEndEnding());
+
+            undoManager.redo();
+            assertEquals(LineEnding.NONE, line.getStartEnding());
+            assertEquals(LineEnding.NONE, line.getEndEnding());
+        }
+    }
+
+    @Test
+    void deselectTextMemosKeepsOtherSelections() throws IOException {
+        Path pdf = TestPdfGenerator.generateTextPdf(tempDir.resolve("deselect-memo.pdf"), 1);
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(pdf)) {
+            PdfPage page = doc.getPage(0);
+            AnnotationViewModel vm = vm(new UndoManager(), page);
+            TextMemoAnnotation memo = memo();
+            HighlightAnnotation highlight = new HighlightAnnotation(
+                    List.of(new Rectangle2D(72, 650, 100, 12)),
+                    HighlightAnnotation.YELLOW);
+
+            vm.selectMultiple(List.of(memo, highlight), page);
+            assertEquals(2, vm.getSelection().size());
+
+            vm.deselectTextMemos();
+            assertEquals(1, vm.getSelection().size(), "テキストメモだけ選択解除される");
+            assertTrue(vm.getSelection().contains(highlight));
+
+            // テキストメモが選択されていなければ何もしない
+            vm.deselectTextMemos();
+            assertEquals(1, vm.getSelection().size());
+
+            vm.select(memo, page);
+            vm.deselectTextMemos();
+            assertTrue(vm.getSelection().isEmpty());
         }
     }
 

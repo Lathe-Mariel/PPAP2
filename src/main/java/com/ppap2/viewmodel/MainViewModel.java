@@ -108,6 +108,12 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     public MainViewModel() {
         // コマンド実行（Undo/Redo 含む）後に赤入れ一覧・作業一覧を更新する
         undoManager.setAfterCommandListener(this::refreshAfterCommand);
+        // 改修: テキストメモ選択中に他のツールへ切り替えたら、テキストメモの選択を解除する
+        toolPanel.selectedToolProperty().addListener((o, oldTool, newTool) -> {
+            if (newTool != null && newTool != ToolType.SELECT) {
+                annotations.deselectTextMemos();
+            }
+        });
     }
 
     public PdfViewerViewModel getViewer() {
@@ -337,11 +343,12 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             if (line.getGroupId().isPresent()) {
                 return "取消線";
             }
-            return switch (line.getArrowStyle()) {
-                case END_ARROW, START_ARROW -> "矢印";
-                case BOTH_ARROW -> "両矢印";
-                case NONE -> "直線";
-            };
+            boolean startEnding = !line.getStartEnding().isNone();
+            boolean endEnding = !line.getEndEnding().isNone();
+            if (startEnding && endEnding) {
+                return "両矢印";
+            }
+            return startEnding || endEnding ? "矢印" : "直線";
         }
         if (a instanceof SquareAnnotation) {
             return "四角";

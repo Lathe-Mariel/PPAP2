@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import com.ppap2.model.CommentAnnotation;
-import com.ppap2.model.ArrowStyle;
+import com.ppap2.model.LineEnding;
 import com.ppap2.model.HighlightAnnotation;
 import com.ppap2.model.ImageAnnotation;
 import com.ppap2.model.InkAnnotation;
@@ -135,13 +135,18 @@ final class ContextMenuBuilder {
         if (withRotate && shape instanceof LineAnnotation line) {
             MenuItem rotate = new MenuItem("15°回転");
             rotate.setOnAction(e -> vm.rotateLine(line));
-            // 改修: 片矢印化（終点に矢じり ▲ を付ける）・両矢印化
+            // 改修: 矢なし・片矢印化（終点に矢じり ▲ を付ける）・両矢印化
+            MenuItem noArrow = new MenuItem("矢なし");
+            noArrow.setOnAction(e -> vm.changeLineEndings(
+                    line, LineEnding.NONE, LineEnding.NONE));
             MenuItem addArrow = new MenuItem("片矢印");
-            addArrow.setOnAction(e -> vm.changeArrowStyle(line, ArrowStyle.END_ARROW));
+            addArrow.setOnAction(e -> vm.changeLineEndings(
+                    line, LineEnding.NONE, LineEnding.CLOSED_ARROW));
             MenuItem bothArrow = new MenuItem("両矢印");
-            bothArrow.setOnAction(e -> vm.changeArrowStyle(line, ArrowStyle.BOTH_ARROW));
-            menu.getItems().addAll(colorMenu, widthMenu, rotate, addArrow, bothArrow,
-                    duplicate, deleteItem(shape, vm));
+            bothArrow.setOnAction(e -> vm.changeLineEndings(
+                    line, LineEnding.CLOSED_ARROW, LineEnding.CLOSED_ARROW));
+            menu.getItems().addAll(colorMenu, widthMenu, rotate, noArrow, addArrow,
+                    bothArrow, duplicate, deleteItem(shape, vm));
         } else {
             menu.getItems().addAll(colorMenu, widthMenu, duplicate, deleteItem(shape, vm));
         }
@@ -266,11 +271,16 @@ final class ContextMenuBuilder {
         if (all(targets, LineAnnotation.class)) {
             MenuItem rotate = new MenuItem("15°回転");
             rotate.setOnAction(e -> vm.rotateLinesAll(targets, 15));
+            MenuItem noArrow = new MenuItem("矢なし");
+            noArrow.setOnAction(e -> vm.changeLineEndingsAll(
+                    targets, LineEnding.NONE, LineEnding.NONE));
             MenuItem addArrow = new MenuItem("片矢印");
-            addArrow.setOnAction(e -> vm.changeArrowStyleAll(targets, ArrowStyle.END_ARROW));
+            addArrow.setOnAction(e -> vm.changeLineEndingsAll(
+                    targets, LineEnding.NONE, LineEnding.CLOSED_ARROW));
             MenuItem bothArrow = new MenuItem("両矢印");
-            bothArrow.setOnAction(e -> vm.changeArrowStyleAll(targets, ArrowStyle.BOTH_ARROW));
-            menu.getItems().addAll(rotate, addArrow, bothArrow);
+            bothArrow.setOnAction(e -> vm.changeLineEndingsAll(
+                    targets, LineEnding.CLOSED_ARROW, LineEnding.CLOSED_ARROW));
+            menu.getItems().addAll(rotate, noArrow, addArrow, bothArrow);
         }
 
         // 90度回転（テキストメモ・画像）

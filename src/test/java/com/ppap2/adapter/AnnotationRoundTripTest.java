@@ -18,14 +18,22 @@ import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.cos.COSDictionary;
 import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.PDResources;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationFreeText;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationHighlight;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLine;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationStrikeout;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationTextMarkup;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.ppap2.model.ArrowStyle;
+import com.ppap2.model.LineEnding;
 import com.ppap2.model.CircleAnnotation;
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.CommentStatus;
@@ -84,7 +92,8 @@ class AnnotationRoundTripTest {
             page.getAnnotations().add(ink());
             page.getAnnotations().add(new LineAnnotation(null,
                     new Point2D(100, 300), new Point2D(300, 350),
-                    Color.rgb(220, 40, 40), 2f, ArrowStyle.END_ARROW));
+                    Color.rgb(220, 40, 40), 2f,
+                    LineEnding.NONE, LineEnding.CLOSED_ARROW));
             page.getAnnotations().add(new SquareAnnotation(null,
                     new Rectangle2D(350, 200, 80, 50), Color.rgb(30, 90, 220), 3f, 0.6));
             page.getAnnotations().add(new CircleAnnotation(
@@ -130,6 +139,9 @@ class AnnotationRoundTripTest {
             assertEquals(200, highlight.getQuads().get(0).getWidth(), 0.01);
             assertEquals(12, highlight.getQuads().get(0).getHeight(), 0.01);
             assertEquals(150, highlight.getQuads().get(1).getWidth(), 0.01);
+            assertEquals(HighlightAnnotation.YELLOW.getOpacity(),
+                    highlight.getColor().getOpacity(), 0.001,
+                    "ハイライトの不透明度も /CA で保存・復元される（改修）");
 
             InkAnnotation ink = find(models, InkAnnotation.class);
             assertEquals(2, ink.getStrokes().size());
@@ -145,7 +157,8 @@ class AnnotationRoundTripTest {
             assertEquals(300, line.getStart().getY(), 0.01);
             assertEquals(300, line.getEnd().getX(), 0.01);
             assertEquals(350, line.getEnd().getY(), 0.01);
-            assertEquals(ArrowStyle.END_ARROW, line.getArrowStyle());
+            assertEquals(LineEnding.NONE, line.getStartEnding());
+            assertEquals(LineEnding.CLOSED_ARROW, line.getEndEnding());
 
             SquareAnnotation square = find(models, SquareAnnotation.class);
             assertEquals(350, square.getBounds().getMinX(), 0.01);
@@ -165,6 +178,180 @@ class AnnotationRoundTripTest {
             assertEquals(100, preserved.getBounds().getMinX(), 0.01);
             assertEquals(200, preserved.getBounds().getWidth(), 0.01);
         }
+    }
+
+    @Test
+    void acrobatHighlightOpacityIsReadFromCa() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("hl-ca.pdf"), 1);
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            PDAnnotationHighlight acrobat = new PDAnnotationHighlight();
+            acrobat.setRectangle(new PDRectangle(100, 500, 200, 12));
+            acrobat.setQuadPoints(new float[]{100, 512, 300, 512, 100, 500, 300, 500});
+            setRgb(acrobat, 0.988235f, 0.956863f, 0.521576f);
+            // Acrobat製ハイライト: /CA（annotationの不透明度）40%。appearance は Multiply。
+            acrobat.getCOSObject().setFloat(COSName.CA, 0.4f);
+            annotsOf(doc.getPdDocument().getPage(0)).add(acrobat.getCOSObject());
+
+            new PdfAnnotationReader().read(doc);
+
+            HighlightAnnotation highlight = find(doc.getPage(0).getAnnotations(),
+                    HighlightAnnotation.class);
+            assertEquals(1, highlight.getQuads().size());
+            assertEquals(252, highlight.getColor().getRed() * 255, 0.5);
+            assertEquals(244, highlight.getColor().getGreen() * 255, 0.5);
+            assertEquals(133, highlight.getColor().getBlue() * 255, 0.5);
+            assertEquals(0.4, highlight.getColor().getOpacity(), 0.001,
+                    "Acrobatの /CA が表示色の不透明度として読み込まれる（改修）");
+        }
+    }
+
+    @Test
+    void highlightOpacityFallsBackToAppearanceAlphaWithoutCa() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("hl-ap.pdf"), 1);
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            PDAnnotationHighlight oldPpap = new PDAnnotationHighlight();
+            oldPpap.setRectangle(new PDRectangle(100, 500, 200, 12));
+            oldPpap.setQuadPoints(new float[]{100, 512, 300, 512, 100, 500, 300, 500});
+            setRgb(oldPpap, 1f, 0.87f, 0f);
+            // 旧PPAP2製ハイライト: /CA は書かず、appearance の ExtGState だけで 35% を表す。
+            PDAppearanceStream appearance = new PDAppearanceStream(doc.getPdDocument());
+            appearance.setBBox(new PDRectangle(0, 0, 200, 12));
+            PDResources resources = new PDResources();
+            PDExtendedGraphicsState state = new PDExtendedGraphicsState();
+            state.setNonStrokingAlphaConstant(0.35f);
+            resources.add(state);
+            appearance.setResources(resources);
+            try (PDPageContentStream cs = new PDPageContentStream(
+                    doc.getPdDocument(), appearance)) {
+                cs.addRect(0, 0, 200, 12);
+                cs.fill();
+            }
+            PDAppearanceDictionary dictionary = new PDAppearanceDictionary();
+            dictionary.setNormalAppearance(appearance);
+            oldPpap.setAppearance(dictionary);
+            annotsOf(doc.getPdDocument().getPage(0)).add(oldPpap.getCOSObject());
+
+            new PdfAnnotationReader().read(doc);
+
+            HighlightAnnotation highlight = find(doc.getPage(0).getAnnotations(),
+                    HighlightAnnotation.class);
+            assertEquals(0.35, highlight.getColor().getOpacity(), 0.001,
+                    "/CA が無い場合は appearance の alpha を不透明度として読み込む（改修）");
+        }
+    }
+
+    @Test
+    void highlightOpacityIsWrittenToCa() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("hl-write.pdf"), 1);
+        Path saved = tempDir.resolve("hl-saved.pdf");
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            new PdfAnnotationReader().read(doc);
+            doc.getPage(0).getAnnotations().add(new HighlightAnnotation(
+                    List.of(new Rectangle2D(72, 500, 200, 12)),
+                    HighlightAnnotation.YELLOW));
+            save(doc, saved);
+        }
+
+        try (PDDocument pd = Loader.loadPDF(saved.toFile())) {
+            PDAnnotationTextMarkup highlight = null;
+            for (PDAnnotation annotation : pd.getPage(0).getAnnotations()) {
+                if ("Highlight".equals(annotation.getSubtype())) {
+                    highlight = (PDAnnotationTextMarkup) annotation;
+                }
+            }
+            assertNotNull(highlight, "Highlight annotation が保存されている");
+            assertEquals(HighlightAnnotation.YELLOW.getOpacity(),
+                    highlight.getCOSObject().getFloat(COSName.CA, 1f), 0.001f,
+                    "保存時に /CA へ不透明度が書かれる（Acrobat表示と一致させる・改修）");
+        }
+    }
+
+    @Test
+    void lineEndingStylesRoundTrip() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("line-end.pdf"), 1);
+        Path saved = tempDir.resolve("line-end-saved.pdf");
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            new PdfAnnotationReader().read(doc);
+            doc.getPage(0).getAnnotations().add(new LineAnnotation(
+                    new Point2D(100, 500), new Point2D(250, 550),
+                    Color.rgb(220, 40, 40), 2f,
+                    LineEnding.DIAMOND, LineEnding.OPEN_ARROW));
+            save(doc, saved);
+        }
+
+        try (PDDocument pd = Loader.loadPDF(saved.toFile())) {
+            PDAnnotationLine line = null;
+            for (PDAnnotation annotation : pd.getPage(0).getAnnotations()) {
+                if (annotation instanceof PDAnnotationLine l) {
+                    line = l;
+                }
+            }
+            assertNotNull(line, "Line annotation が保存されている");
+            assertEquals("Diamond", line.getStartPointEndingStyle());
+            assertEquals("OpenArrow", line.getEndPointEndingStyle());
+            assertNotNull(line.getInteriorColor(), "塗りつぶし色 /IC が設定される");
+        }
+
+        try (PdfDocument reloaded = new PdfBoxDocumentAdapter().load(saved)) {
+            new PdfAnnotationReader().read(reloaded);
+            LineAnnotation line = find(reloaded.getPage(0).getAnnotations(),
+                    LineAnnotation.class);
+            assertEquals(LineEnding.DIAMOND, line.getStartEnding());
+            assertEquals(LineEnding.OPEN_ARROW, line.getEndEnding());
+        }
+    }
+
+    @Test
+    void resizedHighlightQuadsAreSavedAndReloaded() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("hl-resize.pdf"), 1);
+        Path saved = tempDir.resolve("hl-resize-saved.pdf");
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            new PdfAnnotationReader().read(doc);
+            HighlightAnnotation highlight = new HighlightAnnotation(
+                    List.of(new Rectangle2D(72, 500, 100, 12)),
+                    HighlightAnnotation.YELLOW);
+            doc.getPage(0).getAnnotations().add(highlight);
+            // 長さ変更（1行目を延ばし、2行目を追加）
+            highlight.setQuads(List.of(new Rectangle2D(72, 500, 180, 12),
+                    new Rectangle2D(72, 486, 120, 12)));
+            save(doc, saved);
+        }
+
+        // /Rect は行矩形群の外接矩形、/QuadPoints は2行分
+        try (PDDocument pd = Loader.loadPDF(saved.toFile())) {
+            PDAnnotationTextMarkup highlight = null;
+            for (PDAnnotation annotation : pd.getPage(0).getAnnotations()) {
+                if ("Highlight".equals(annotation.getSubtype())) {
+                    highlight = (PDAnnotationTextMarkup) annotation;
+                }
+            }
+            assertNotNull(highlight, "Highlight annotation が保存されている");
+            assertEquals(180, highlight.getRectangle().getWidth(), 0.01,
+                    "長さ変更後の /Rect 幅が保存される");
+            assertEquals(16, highlight.getQuadPoints().length);
+        }
+
+        try (PdfDocument reloaded = new PdfBoxDocumentAdapter().load(saved)) {
+            new PdfAnnotationReader().read(reloaded);
+            HighlightAnnotation highlight = find(reloaded.getPage(0).getAnnotations(),
+                    HighlightAnnotation.class);
+            assertEquals(2, highlight.getQuads().size());
+            assertEquals(180, highlight.getQuads().get(0).getWidth(), 0.01);
+            assertEquals(120, highlight.getQuads().get(1).getWidth(), 0.01);
+        }
+    }
+
+    private static void setRgb(PDAnnotation annotation, float r, float g, float b) {
+        COSArray color = new COSArray();
+        color.add(new org.apache.pdfbox.cos.COSFloat(r));
+        color.add(new org.apache.pdfbox.cos.COSFloat(g));
+        color.add(new org.apache.pdfbox.cos.COSFloat(b));
+        annotation.getCOSObject().setItem(COSName.C, color);
     }
 
     @Test

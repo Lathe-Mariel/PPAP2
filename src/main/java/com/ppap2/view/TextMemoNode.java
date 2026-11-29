@@ -2,7 +2,14 @@ package com.ppap2.view;
 
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.Objects;
 
+import org.apache.pdfbox.cos.COSStream;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
+
+import com.ppap2.adapter.UnsupportedAppearanceRenderer;
+import com.ppap2.model.PdfDocument;
 import com.ppap2.model.PdfPage;
 import com.ppap2.model.TextMemoAnnotation;
 import com.ppap2.service.PageCoordinateMapper;
@@ -13,6 +20,8 @@ import javafx.geometry.Bounds;
 import javafx.geometry.Point2D;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.control.TextArea;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseEvent;
@@ -41,6 +50,23 @@ public final class TextMemoNode extends AnnotationNode {
     private final Rectangle borderRect = new Rectangle();
     /** 境界線の幅（表示空間pt）。 */
     private static final double BORDER_WIDTH = 1;
+
+    /**
+     * Acrobat 等が生成した appearance stream をラスタライズする（改修）。
+     * 未編集のテキストメモはこの画像を表示し、Acrobat Reader と同じ見た目にする。
+     */
+    private static final UnsupportedAppearanceRenderer APPEARANCE_RENDERER =
+            new UnsupportedAppearanceRenderer();
+    /** appearance 画像の描画倍率。ページラスタの最大倍率（4倍）に合わせる。 */
+    private static final float APPEARANCE_RENDER_SCALE = 4f;
+
+    /** appearance stream 画像（あれば本文 Text の代わりに表示）。 */
+    private final ImageView appearanceView = new ImageView();
+    private Image appearanceImage;
+    /** 画像生成時の見た目（内容・スタイル・表示サイズ）。変化したら自前描画へ戻す。 */
+    private String appearanceSignature;
+    /** 画像生成時の appearance stream。保存で再生成されたら古い画像を使わない。 */
+    private COSStream appearanceStream;
     private TextArea editor;
     /** 編集中の鎖線枠（入力用バウンディングボックス）。 */
     private Rectangle editFrame;
@@ -69,12 +95,81 @@ public final class TextMemoNode extends AnnotationNode {
         borderRect.setFill(null);
         borderRect.setStrokeWidth(BORDER_WIDTH);
         borderRect.setMouseTransparent(true);
-        content.getChildren().addAll(fillRect, borderRect, text);
+        appearanceView.setPreserveRatio(false);
+        appearanceView.setSmooth(true);
+        appearanceView.setVisible(false);
+        content.getChildren().addAll(fillRect, borderRect, text, appearanceView);
+        // 改修: 未編集のテキストメモは Acrobat 等の appearance stream を画像で表示する
+        loadAppearance(getModel());
         // 改修: 選択中に4隅へリサイズハンドルを表示し、ドラッグで表示領域を拡縮
         for (ResizeHandle position : ResizeHandle.values()) {
             createResizeHandle(position);
         }
         updateView();
+    }
+
+    /** appearance stream を読み込み、画像として表示できるようにする（改修）。 */
+    private void loadAppearance(TextMemoAnnotation memo) {
+        // 変更済みのモデルに古い appearance を当てない（未編集のときだけ画像表示）
+        if (memo.isDirty()) {
+            return;
+        }
+        PDAnnotation original = memo.getOriginal().orElse(null);
+        if (original == null) {
+            return;
+        }
+        COSStream stream = appearanceStreamOf(memo);
+        if (stream == null) {
+            return;
+        }
+        Image image;
+        PdfDocument owner = page.getOwner();
+        if (owner != null) {
+            owner.getLock().readLock().lock();
+            try {
+                image = APPEARANCE_RENDERER.render(original, page.getRotation(),
+                        APPEARANCE_RENDER_SCALE);
+            } finally {
+                owner.getLock().readLock().unlock();
+            }
+        } else {
+            image = APPEARANCE_RENDERER.render(original, page.getRotation(),
+                    APPEARANCE_RENDER_SCALE);
+        }
+        if (image == null) {
+            return;
+        }
+        appearanceImage = image;
+        appearanceSignature = appearanceSignatureOf(memo, page.getRotation());
+        appearanceStream = stream;
+        appearanceView.setImage(image);
+    }
+
+    /** 通常 appearance のストリーム（無い・サブ辞書の場合は null）。 */
+    private static COSStream appearanceStreamOf(TextMemoAnnotation memo) {
+        return memo.getOriginal().map(annotation -> {
+            PDAppearanceDictionary appearance = annotation.getAppearance();
+            if (appearance == null || appearance.getNormalAppearance() == null
+                    || !appearance.getNormalAppearance().isStream()) {
+                return null;
+            }
+            return appearance.getNormalAppearance().getAppearanceStream().getCOSObject();
+        }).orElse(null);
+    }
+
+    /**
+     * appearance 画像がそのまま使えるかの判定に使う見た目のスナップショット（改修）。
+     * テキスト・フォント・色・不透明度・回転・表示サイズが変わったら自前描画へ戻す。
+     * 位置（移動）だけの変更では画像を使い続ける。
+     */
+    private static String appearanceSignatureOf(TextMemoAnnotation memo, int pageRotation) {
+        Rectangle2D b = memo.getBounds();
+        return memo.getText() + '\u0000' + memo.getFontFamily() + '\u0000'
+                + memo.getFontSize() + '\u0000' + memo.getRotation() + '\u0000'
+                + memo.getColor() + '\u0000' + memo.getFillColor() + '\u0000'
+                + memo.getBorderColor() + '\u0000' + memo.getBorderStyle() + '\u0000'
+                + memo.getOpacity() + '\u0000' + memo.getLineSpacing() + '\u0000'
+                + b.getWidth() + 'x' + b.getHeight() + '\u0000' + pageRotation;
     }
 
     /** リサイズハンドルを1つ生成する（プレス時にコントローラへ横流しする）。 */
@@ -105,6 +200,20 @@ public final class TextMemoNode extends AnnotationNode {
         TextMemoAnnotation memo = getModel();
         Rectangle2D d = displayBounds();
         boolean sideways = memo.getRotation() == 90 || memo.getRotation() == 270;
+        boolean editing = editor != null;
+
+        // 改修: 未編集（見た目が読み込み時と同じ）のテキストメモは、Acrobat 等の
+        // appearance stream を画像でそのまま表示する。保存で appearance が
+        // 再生成された場合は新しい appearance を読み直す。
+        if (appearanceImage != null && appearanceStream != appearanceStreamOf(memo)) {
+            appearanceImage = null;
+            appearanceStream = null;
+            appearanceView.setImage(null);
+            loadAppearance(memo);
+        }
+        boolean showAppearance = appearanceImage != null && !editing
+                && Objects.equals(appearanceSignature,
+                        appearanceSignatureOf(memo, page.getRotation()));
 
         // 改修: 塗りつぶし色・境界線色・不透明度
         fillRect.setX(d.getMinX());
@@ -128,7 +237,7 @@ public final class TextMemoNode extends AnnotationNode {
                 borderRect.getStrokeDashArray().add((double) dash);
             }
         }
-        content.setOpacity(memo.getOpacity());
+        content.setOpacity(showAppearance ? 1.0 : memo.getOpacity());
 
         text.setText(memo.getText().isEmpty() ? "" : memo.getText());
         text.setFont(Font.font(displayFontFamily(memo.getFontFamily()), memo.getFontSize()));
@@ -144,6 +253,18 @@ public final class TextMemoNode extends AnnotationNode {
         double cx = d.getMinX() + d.getWidth() / 2;
         double cy = d.getMinY() + d.getHeight() / 2;
         text.relocate(cx - naturalW / 2, cy - naturalH / 2);
+
+        // 改修: appearance 画像があるときは、塗り・枠・本文の代わりに画像を表示する
+        appearanceView.setVisible(showAppearance);
+        if (showAppearance) {
+            appearanceView.setX(d.getMinX());
+            appearanceView.setY(d.getMinY());
+            appearanceView.setFitWidth(Math.max(1, d.getWidth()));
+            appearanceView.setFitHeight(Math.max(1, d.getHeight()));
+        }
+        fillRect.setVisible(!showAppearance);
+        borderRect.setVisible(!showAppearance);
+        text.setVisible(!showAppearance && !editing);
 
         // リサイズハンドルをバウンディングボックスの4隅へ配置（中心を角に合わせる）
         for (Map.Entry<ResizeHandle, Rectangle> entry : resizeHandles.entrySet()) {
@@ -224,8 +345,12 @@ public final class TextMemoNode extends AnnotationNode {
         // 恒等変換の階層で描く必要がある。位置・サイズは layoutEditingOverlay で
         // シーン座標に変換して合わせる。
         editHost.getChildren().add(editor);
-        // 編集中はモデル本文の Text を隠す（透過エディタとの二重表示を防ぐ）
+        // 編集中はモデル本文の Text と appearance 画像を隠す（透過エディタとの二重表示を防ぐ）
+        appearanceView.setVisible(false);
+        fillRect.setVisible(true);
+        borderRect.setVisible(true);
         text.setVisible(false);
+        content.setOpacity(getModel().getOpacity());
         // 編集中は選択用ハンドルを隠す（編集用ハンドルと重ならないように）
         updateResizeHandlesVisibility();
         // 改修: 日本語IMEの未確定文字列（コンポジション）をインライン表示する
@@ -393,8 +518,8 @@ public final class TextMemoNode extends AnnotationNode {
         }
         content.getChildren().removeAll(editHandles.values());
         editHandles.clear();
-        // モデル本文の表示を戻し、選択用ハンドルも戻す
-        text.setVisible(true);
+        // モデル本文／appearance 画像の表示を戻し、選択用ハンドルも戻す
+        updateView();
         updateResizeHandlesVisibility();
     }
 

@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 import org.apache.pdfbox.cos.COSDictionary;
+import org.apache.pdfbox.cos.COSStream;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
@@ -19,7 +20,10 @@ import javafx.embed.swing.SwingFXUtils;
 import javafx.scene.image.Image;
 
 /**
- * 未対応annotation の appearance stream をラスタライズする（仕様9: 表示のみ）。
+ * annotation の appearance stream をラスタライズする（仕様9: 表示のみ）。
+ *
+ * <p>未対応annotation の表示に加え、改修でテキストメモ（FreeText）の
+ * Acrobat 等が生成した appearance をそのまま表示する用途にも使う。</p>
  *
  * <p>annotation の /Rect をそのまま CropBox とする一時ページへ、annotation の
  * 浅いコピーを載せて描画する。描画中の書き込み（PageDrawer は appearance 欠損時に
@@ -38,10 +42,13 @@ public final class UnsupportedAppearanceRenderer {
     private static final int CACHE_LIMIT = 64;
 
     /**
-     * キャッシュキー。annotation とページ回転で同一視（ページ回転後は再描画する）。
+     * キャッシュキー。annotation・ページ回転・appearance stream・描画倍率で同一視する。
+     * appearance stream も含めるのは、保存時に appearance が再生成された
+     * FreeText（テキストメモ）で古い画像を返さないため。
      * 弱参照キーにより文書を閉じればエントリも開放される。
      */
-    private record CacheKey(PDAnnotation annotation, int rotation) {
+    private record CacheKey(PDAnnotation annotation, int rotation, COSStream appearance,
+            float scale) {
     }
 
     private final Map<CacheKey, Image> cache = new WeakHashMap<>();
@@ -54,15 +61,28 @@ public final class UnsupportedAppearanceRenderer {
      * @return 画像。appearance を持たない・描画に失敗する場合は null（フォールバック表示）
      */
     public synchronized Image render(PDAnnotation annotation, int pageRotation) {
-        if (annotation == null) {
+        return render(annotation, pageRotation, RENDER_SCALE);
+    }
+
+    /**
+     * annotation の appearance を指定倍率で画像化する（改修: テキストメモ用）。
+     *
+     * @param annotation 元のannotation（変更されない）
+     * @param pageRotation 属するページの回転角
+     * @param scale 描画倍率（1 = 72dpi）
+     * @return 画像。appearance を持たない・描画に失敗する場合は null（フォールバック表示）
+     */
+    public synchronized Image render(PDAnnotation annotation, int pageRotation, float scale) {
+        if (annotation == null || !Float.isFinite(scale) || scale <= 0) {
             return null;
         }
-        CacheKey key = new CacheKey(annotation, pageRotation);
+        CacheKey key = new CacheKey(annotation, pageRotation,
+                appearanceStreamOf(annotation), scale);
         Image cached = cache.get(key);
         if (cached != null) {
             return cached;
         }
-        Image image = doRender(annotation, pageRotation);
+        Image image = doRender(annotation, pageRotation, scale);
         if (image != null) {
             if (cache.size() >= CACHE_LIMIT) {
                 cache.clear();
@@ -72,7 +92,17 @@ public final class UnsupportedAppearanceRenderer {
         return image;
     }
 
-    private Image doRender(PDAnnotation annotation, int pageRotation) {
+    /** 通常 appearance のストリーム（無い・サブ辞書の場合は null）。 */
+    private static COSStream appearanceStreamOf(PDAnnotation annotation) {
+        PDAppearanceDictionary appearance = annotation.getAppearance();
+        if (appearance == null || appearance.getNormalAppearance() == null
+                || !appearance.getNormalAppearance().isStream()) {
+            return null;
+        }
+        return appearance.getNormalAppearance().getAppearanceStream().getCOSObject();
+    }
+
+    private Image doRender(PDAnnotation annotation, int pageRotation, float scale) {
         PDAppearanceDictionary appearance = annotation.getAppearance();
         if (appearance == null) {
             return null;
@@ -104,7 +134,7 @@ public final class UnsupportedAppearanceRenderer {
             PDFRenderer renderer = new PDFRenderer(tmp);
             renderer.setSubsamplingAllowed(true);
             // ARGB: 透過を保持しページ本文の上に重ねられるようにする
-            BufferedImage raster = renderer.renderImage(0, RENDER_SCALE, ImageType.ARGB);
+            BufferedImage raster = renderer.renderImage(0, scale, ImageType.ARGB);
             return SwingFXUtils.toFXImage(raster, null);
         } catch (IOException | RuntimeException e) {
             // appearance が破損している場合などはフォールバック表示へ

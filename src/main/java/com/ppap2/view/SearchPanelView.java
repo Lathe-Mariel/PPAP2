@@ -15,9 +15,12 @@ import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ColorPicker;
+import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.layout.HBox;
@@ -34,7 +37,7 @@ import javafx.scene.shape.SVGPath;
  * 検索・リンタ検索パネル（仕様3 検索 / 仕様16 リンタ検索）。
  *
  * <p>通常検索（検索語入力・次候補・前候補・オプション）と
- * リンタワード管理（追加・削除・ワード色設定・リンタ実行）を行う。
+ * リンタワード管理（追加・右クリックメニューで削除・ワード色設定・リンタ実行）を行う。
  * リンタのハイライトはPDFへ保存されない（アプリ設定のみ）。</p>
  *
  * <p>改修: パネル右上の「×」ボタンでパネルを非表示にする。</p>
@@ -110,19 +113,8 @@ public final class SearchPanelView {
         // アイテムのダブルクリックで開く ColorChooser ダイアログで選ぶ
         // （ダブルクリック処理は LinterWordCell 側で行う）
 
-        Button removeButton = new Button("削除");
-        removeButton.getStyleClass().add("linter-button");
-        removeButton.setOnAction(e -> {
-            LinterWord selected = wordList.getSelectionModel().getSelectedItem();
-            if (selected != null) {
-                vm.removeLinterWord(selected.getWord());
-                if (search.isLinterOn()) {
-                    search.lint(vm.getLinterWords());
-                }
-            }
-        });
-        HBox removeRow = new HBox(4, removeButton);
-        removeRow.setAlignment(Pos.CENTER_LEFT);
+        // 改修: 「削除」ボタンは廃止し、リストアイテムの右クリックメニューから削除する
+        // （メニューは LinterWordCell 側で表示する）
 
         TextField wordField = new TextField();
         wordField.setPromptText("リンタワード");
@@ -152,7 +144,7 @@ public final class SearchPanelView {
         lintCountLabel.getStyleClass().add("linter-count-label");
 
         VBox lintSection = section("リンタ検索対象",
-                wordList, removeRow, addRow, lintButton, lintCountLabel);
+                wordList, addRow, lintButton, lintCountLabel);
 
         node.getChildren().addAll(searchSection, lintSection);
 
@@ -186,6 +178,17 @@ public final class SearchPanelView {
             if (search.isLinterOn()) {
                 search.lint(vm.getLinterWords());
             }
+        }
+    }
+
+    /** 指定ワードを一覧から削除し、リンタON中は再検索する（改修: 右クリックメニュー用）。 */
+    private void removeWord(LinterWord word) {
+        if (word == null) {
+            return;
+        }
+        vm.removeLinterWord(word.getWord());
+        if (search.isLinterOn()) {
+            search.lint(vm.getLinterWords());
         }
     }
 
@@ -285,11 +288,36 @@ public final class SearchPanelView {
             setOnMouseClicked(e -> {
                 if (e.getClickCount() == 2 && getItem() != null
                         && !isInsideCheckBox(e.getTarget())) {
-                    colorTargetWord = getItem().getWord();
-                    // クリックイベント処理中ではなく次のパルスでパレットを開く
-                    Platform.runLater(colorPicker::show);
+                    openColorPicker(getItem());
                 }
             });
+            // 改修: 右クリックで「色選択」「削除」メニューを表示する
+            setOnContextMenuRequested(e -> {
+                LinterWord item = getItem();
+                if (item == null) {
+                    return;
+                }
+                // 右クリックした行を選択し、操作対象を示す
+                getListView().getSelectionModel().select(getIndex());
+                MenuItem color = new MenuItem("色選択");
+                color.setOnAction(ev -> openColorPicker(item));
+                MenuItem delete = new MenuItem("削除");
+                delete.setOnAction(ev -> removeWord(item));
+                ContextMenu menu = new ContextMenu(color,
+                        new SeparatorMenuItem(), delete);
+                ContextMenuTracker.show(menu, this, e.getScreenX(), e.getScreenY());
+                e.consume();
+            });
+        }
+
+        /** 色見本の位置に重ねた ColorPicker のパレットを開く（改修）。 */
+        private void openColorPicker(LinterWord item) {
+            if (item == null) {
+                return;
+            }
+            colorTargetWord = item.getWord();
+            // クリック／メニュー処理中ではなく次のパルスでパレットを開く
+            Platform.runLater(colorPicker::show);
         }
 
         /** ColorPicker で選ばれた色をワードへ反映する（改修）。 */

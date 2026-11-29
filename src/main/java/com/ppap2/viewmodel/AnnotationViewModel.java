@@ -26,7 +26,7 @@ import com.ppap2.command.UndoableCommand;
 import com.ppap2.model.AnnotationGroup;
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.CommentStatus;
-import com.ppap2.model.ArrowStyle;
+import com.ppap2.model.LineEnding;
 import com.ppap2.model.HighlightAnnotation;
 import com.ppap2.model.ImageAnnotation;
 import com.ppap2.model.InkAnnotation;
@@ -140,6 +140,34 @@ public final class AnnotationViewModel {
         return selection.contains(annotation);
     }
 
+    /**
+     * 選択中のテキストメモを選択解除する（改修: 他のツール使用時）。
+     * テキストメモ以外が同時に選択されている場合は、それらの選択は維持する。
+     */
+    public void deselectTextMemos() {
+        boolean hasTextMemo = false;
+        for (PdfAnnotationObject annotation : selection) {
+            if (annotation instanceof TextMemoAnnotation) {
+                hasTextMemo = true;
+                break;
+            }
+        }
+        if (!hasTextMemo) {
+            return;
+        }
+        List<PdfAnnotationObject> remaining = new ArrayList<>();
+        for (PdfAnnotationObject annotation : selection) {
+            if (!(annotation instanceof TextMemoAnnotation)) {
+                remaining.add(annotation);
+            }
+        }
+        if (remaining.isEmpty()) {
+            select(null, null);
+        } else {
+            selectMultiple(remaining, selectionPage.get());
+        }
+    }
+
     // ------------------------------------------------------------------- add
 
     public void addComment(PdfPage page, CommentAnnotation annotation) {
@@ -192,7 +220,8 @@ public final class AnnotationViewModel {
             LineAnnotation strike = new LineAnnotation(
                     PageCoordinateMapper.toUser(line.getMinX(), y, page),
                     PageCoordinateMapper.toUser(line.getMaxX(), y, page),
-                    TORITSUME_COLOR, TORITSUME_STROKE_WIDTH, ArrowStyle.NONE);
+                    TORITSUME_COLOR, TORITSUME_STROKE_WIDTH,
+                    LineEnding.NONE, LineEnding.NONE);
             group.add(strike);
             members.add(strike);
         }
@@ -464,15 +493,17 @@ public final class AnnotationViewModel {
                 () -> line.rotate(-15)));
     }
 
-    /** 線注釈の矢印スタイル変更（矢印・両矢印など）。 */
-    public void changeArrowStyle(LineAnnotation line, ArrowStyle newStyle) {
-        ArrowStyle old = line.getArrowStyle();
-        if (old == newStyle) {
+    /** 線注釈の始点・終点エンディング変更（1 Undo）。 */
+    public void changeLineEndings(LineAnnotation line, LineEnding newStart,
+            LineEnding newEnd) {
+        LineEnding oldStart = line.getStartEnding();
+        LineEnding oldEnd = line.getEndEnding();
+        if (oldStart == newStart && oldEnd == newEnd) {
             return;
         }
         execute(new PropertyChangeCommand("矢印スタイル変更",
-                () -> line.setArrowStyle(newStyle),
-                () -> line.setArrowStyle(old)));
+                () -> line.setEndings(newStart, newEnd),
+                () -> line.setEndings(oldStart, oldEnd)));
     }
 
     /** 手書きの不透明度変更（仕様11）。 */
@@ -529,6 +560,25 @@ public final class AnnotationViewModel {
         undoManager.addExecuted(new PropertyChangeCommand("リサイズ",
                 () -> line.setEndpoints(newStart, newEnd),
                 () -> line.setEndpoints(oldStart, oldEnd)));
+        notifyModified();
+    }
+
+    /** ハイライトの行矩形ドラッグ中のライブ変更（履歴未登録。改修）。 */
+    public void resizeHighlightDirect(HighlightAnnotation highlight,
+            List<Rectangle2D> userQuads) {
+        highlight.setQuads(userQuads);
+    }
+
+    /** ハイライトの行矩形ドラッグ確定時に呼ぶ（1 Undo として登録。改修）。 */
+    public void commitHighlightResize(HighlightAnnotation highlight,
+            List<Rectangle2D> oldUserQuads) {
+        List<Rectangle2D> newQuads = highlight.copyQuads();
+        if (newQuads.equals(oldUserQuads)) {
+            return;
+        }
+        undoManager.addExecuted(new PropertyChangeCommand("リサイズ",
+                () -> highlight.setQuads(newQuads),
+                () -> highlight.setQuads(oldUserQuads)));
         notifyModified();
     }
 
@@ -677,11 +727,23 @@ public final class AnnotationViewModel {
         executeAll(commands, "回転");
     }
 
-    /** 複数直線の矢印スタイル変更（1 Undo）。 */
-    public void changeArrowStyleAll(List<PdfAnnotationObject> targets, ArrowStyle style) {
-        changeAll("矢印スタイル変更", targets,
-                a -> ((LineAnnotation) a).getArrowStyle(),
-                (a, v) -> ((LineAnnotation) a).setArrowStyle(v), style);
+    /** 複数直線の始点・終点エンディング変更（1 Undo）。 */
+    public void changeLineEndingsAll(List<PdfAnnotationObject> targets,
+            LineEnding start, LineEnding end) {
+        List<UndoableCommand> commands = new ArrayList<>();
+        for (PdfAnnotationObject target : targets) {
+            if (target instanceof LineAnnotation line) {
+                LineEnding oldStart = line.getStartEnding();
+                LineEnding oldEnd = line.getEndEnding();
+                if (oldStart == start && oldEnd == end) {
+                    continue;
+                }
+                commands.add(new PropertyChangeCommand("矢印スタイル変更",
+                        () -> line.setEndings(start, end),
+                        () -> line.setEndings(oldStart, oldEnd)));
+            }
+        }
+        executeAll(commands, "矢印スタイル変更");
     }
 
     /** 複数画像の拡大縮小（1 Undo）。 */

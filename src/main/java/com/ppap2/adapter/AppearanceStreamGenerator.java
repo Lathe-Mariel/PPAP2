@@ -25,7 +25,7 @@ import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream;
 import org.apache.pdfbox.util.Matrix;
 
-import com.ppap2.model.ArrowStyle;
+import com.ppap2.model.LineEnding;
 import com.ppap2.model.CircleAnnotation;
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.HighlightAnnotation;
@@ -584,72 +584,112 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
             applyOpacity(form, cs, model.getOpacity());
             cs.setStrokingColor((float) color.getRed(), (float) color.getGreen(),
                     (float) color.getBlue());
-            cs.setLineWidth(Math.max(0.3f, model.getStrokeWidth()));
+            cs.setLineWidth(LineAnnotation.effectiveStrokeWidth(model.getStrokeWidth()));
             Point2D start = local(model.getStart(), bounds);
             Point2D end = local(model.getEnd(), bounds);
-            // 矢じり（▲）の底辺中央まで線端を短縮する（矢先から線がはみ出すのを防ぐ）。
-            // 矢じり自体は true の端点から描くため、短縮は本体線のみに適用する。
-            double arrowSize = Math.max(8, model.getStrokeWidth() * 3);
-            ArrowStyle style = model.getArrowStyle();
-            Point2D lineStart = start;
-            Point2D lineEnd = end;
-            if (style == ArrowStyle.START_ARROW || style == ArrowStyle.BOTH_ARROW) {
-                lineStart = trimToArrowBase(end, start, arrowSize);
-            }
-            if (style == ArrowStyle.END_ARROW || style == ArrowStyle.BOTH_ARROW) {
-                lineEnd = trimToArrowBase(start, end, arrowSize);
-            }
+            // 本体線は矢印の場合はパス先端までに短縮し、矢じりからはみ出さないようにする
+            Point2D lineStart = trimToward(end, start,
+                    LineAnnotation.lineTrim(model.getStartEnding(), model.getStrokeWidth()));
+            Point2D lineEnd = trimToward(start, end,
+                    LineAnnotation.lineTrim(model.getEndEnding(), model.getStrokeWidth()));
             cs.moveTo((float) lineStart.getX(), (float) lineStart.getY());
             cs.lineTo((float) lineEnd.getX(), (float) lineEnd.getY());
             cs.stroke();
-            drawArrowHeads(cs, model, start, end);
+            drawEnding(cs, color, model.getStartEnding(), end, start,
+                    model.getStrokeWidth());
+            drawEnding(cs, color, model.getEndEnding(), start, end,
+                    model.getStrokeWidth());
         }
     }
 
-    private void drawArrowHeads(PDPageContentStream cs, LineAnnotation model, Point2D start,
-            Point2D end) throws IOException {
-        double size = Math.max(8, model.getStrokeWidth() * 3);
-        ArrowStyle style = model.getArrowStyle();
-        Color color = model.getColor();
-        if (style == ArrowStyle.START_ARROW || style == ArrowStyle.BOTH_ARROW) {
-            drawArrowHead(cs, color, end, start, size);
+    /** 線端のエンディング（Acrobat の形状）を描く。from は線のもう一方の端。 */
+    private void drawEnding(PDPageContentStream cs, Color color, LineEnding ending,
+            Point2D from, Point2D tip, float strokeWidth) throws IOException {
+        if (ending.isNone()) {
+            return;
         }
-        if (style == ArrowStyle.END_ARROW || style == ArrowStyle.BOTH_ARROW) {
-            drawArrowHead(cs, color, start, end, size);
+        float r = (float) color.getRed();
+        float g = (float) color.getGreen();
+        float b = (float) color.getBlue();
+        cs.setNonStrokingColor(r, g, b);
+        cs.setStrokingColor(r, g, b);
+        switch (ending) {
+            case CLOSED_ARROW -> {
+                LineAnnotation.ArrowHead head = LineAnnotation.arrowHead(
+                        from, tip, strokeWidth);
+                cs.moveTo((float) head.left().getX(), (float) head.left().getY());
+                cs.lineTo((float) head.tip().getX(), (float) head.tip().getY());
+                cs.lineTo((float) head.right().getX(), (float) head.right().getY());
+                cs.closeAndFillAndStroke();
+            }
+            case OPEN_ARROW -> {
+                LineAnnotation.ArrowHead head = LineAnnotation.arrowHead(
+                        from, tip, strokeWidth);
+                cs.moveTo((float) head.left().getX(), (float) head.left().getY());
+                cs.lineTo((float) head.tip().getX(), (float) head.tip().getY());
+                cs.lineTo((float) head.right().getX(), (float) head.right().getY());
+                cs.stroke();
+            }
+            case SQUARE -> {
+                double radius = LineAnnotation.endingRadius(strokeWidth);
+                cs.addRect((float) (tip.getX() - radius), (float) (tip.getY() - radius),
+                        (float) (radius * 2), (float) (radius * 2));
+                cs.fillAndStroke();
+            }
+            case CIRCLE -> {
+                double radius = LineAnnotation.endingRadius(strokeWidth);
+                drawCircle(cs, tip, radius);
+                cs.fillAndStroke();
+            }
+            case DIAMOND -> {
+                double radius = LineAnnotation.endingRadius(strokeWidth);
+                cs.moveTo((float) tip.getX(), (float) (tip.getY() + radius));
+                cs.lineTo((float) (tip.getX() + radius), (float) tip.getY());
+                cs.lineTo((float) tip.getX(), (float) (tip.getY() - radius));
+                cs.lineTo((float) (tip.getX() - radius), (float) tip.getY());
+                cs.closePath();
+                cs.fillAndStroke();
+            }
+            case BUTT -> {
+                Point2D[] ends = LineAnnotation.buttEndpoints(from, tip, strokeWidth);
+                cs.moveTo((float) ends[0].getX(), (float) ends[0].getY());
+                cs.lineTo((float) ends[1].getX(), (float) ends[1].getY());
+                cs.stroke();
+            }
+            default -> {
+            }
         }
     }
 
-    /** tip が先端、from が線のもう一方の端。▲（塗り潰し三角形）を描く。 */
-    private void drawArrowHead(PDPageContentStream cs, Color color, Point2D from, Point2D tip,
-            double size) throws IOException {
-        Point2D dir = from.subtract(tip).normalize().multiply(size);
-        Point2D left = tip.add(rotate(dir, Math.toRadians(28)));
-        Point2D right = tip.add(rotate(dir, Math.toRadians(-28)));
-        cs.setNonStrokingColor((float) color.getRed(), (float) color.getGreen(),
-                (float) color.getBlue());
-        cs.moveTo((float) left.getX(), (float) left.getY());
-        cs.lineTo((float) tip.getX(), (float) tip.getY());
-        cs.lineTo((float) right.getX(), (float) right.getY());
-        cs.closePath();
-        cs.fill();
-    }
-
-    private static Point2D rotate(Point2D v, double rad) {
-        double cos = Math.cos(rad);
-        double sin = Math.sin(rad);
-        return new Point2D(v.getX() * cos - v.getY() * sin, v.getX() * sin + v.getY() * cos);
-    }
-
-    /** tip を矢じりの先端として、線端を矢じりの底辺中央（tip から size 手前）へ短縮する。 */
-    private static Point2D trimToArrowBase(Point2D from, Point2D tip, double size) {
+    /** 線端を from 方向へ trim だけ短縮した点を返す（長さの半分まで）。 */
+    private static Point2D trimToward(Point2D from, Point2D tip, double trim) {
         Point2D back = from.subtract(tip);
         double length = back.magnitude();
-        if (length <= 0) {
+        if (length <= 0 || trim <= 0) {
             return tip;
         }
-        // 線長が矢じりより短い場合は半分まで（長さ0・反転を防ぐ）
-        double trim = Math.min(size, length / 2);
-        return tip.add(back.multiply(trim / length));
+        double applied = Math.min(trim, length / 2);
+        return tip.add(back.multiply(applied / length));
+    }
+
+    /** 円（4つの3次ベジェ）のパスを作る。 */
+    private static void drawCircle(PDPageContentStream cs, Point2D center, double radius)
+            throws IOException {
+        double k = radius * 0.551915;
+        cs.moveTo((float) (center.getX() + radius), (float) center.getY());
+        cs.curveTo((float) (center.getX() + radius), (float) (center.getY() + k),
+                (float) (center.getX() + k), (float) (center.getY() + radius),
+                (float) center.getX(), (float) (center.getY() + radius));
+        cs.curveTo((float) (center.getX() - k), (float) (center.getY() + radius),
+                (float) (center.getX() - radius), (float) (center.getY() + k),
+                (float) (center.getX() - radius), (float) center.getY());
+        cs.curveTo((float) (center.getX() - radius), (float) (center.getY() - k),
+                (float) (center.getX() - k), (float) (center.getY() - radius),
+                (float) center.getX(), (float) (center.getY() - radius));
+        cs.curveTo((float) (center.getX() + k), (float) (center.getY() - radius),
+                (float) (center.getX() + radius), (float) (center.getY() - k),
+                (float) (center.getX() + radius), (float) center.getY());
+        cs.closePath();
     }
 
     // ---------------------------------------------------------- Square/Circle

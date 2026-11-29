@@ -6,11 +6,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.prefs.Preferences;
 
+import com.ppap2.model.LineEnding;
+
 import javafx.scene.paint.Color;
 
 /**
  * アプリケーション設定（最近のファイル・ペン/ハイライト/図形設定・編集者名・
- * スプラッシュ表示）の永続化。
+ * スプラッシュ表示・ウィンドウサイズ・右サイドパネル表示）の永続化。
  * java.util.prefs.Preferences（Windowsレジストリ）を利用する。
  *
  * <p>リンタワードは仕様上セッション内のみで扱い、永続化しない。</p>
@@ -27,8 +29,15 @@ public final class AppPreferences {
     private static final String KEY_HIGHLIGHT_OPACITY = "highlight.opacity.";
     private static final String KEY_SHAPE_COLOR = "shape.color.";
     private static final String KEY_SHAPE_WIDTH = "shape.width.";
+    private static final String KEY_SHAPE_START_ENDING = "shape.startEnding.";
+    private static final String KEY_SHAPE_END_ENDING = "shape.endEnding.";
     private static final String KEY_SHOW_SPLASH = "splash.show";
     private static final String KEY_AUTHOR = "author.name";
+    private static final String KEY_WINDOW_WIDTH = "window.width";
+    private static final String KEY_WINDOW_HEIGHT = "window.height";
+    private static final String KEY_SHOW_SEARCH_PANEL = "panel.search.visible";
+    private static final String KEY_SHOW_WORK_LIST = "panel.workList.visible";
+    private static final String KEY_SHOW_REDLINE_LIST = "panel.redlineList.visible";
     private static final String KEY_MEMO_FONT = "memo.font";
     private static final String KEY_MEMO_FONT_SIZE = "memo.fontSize";
     private static final String KEY_MEMO_LINE_SPACING = "memo.lineSpacing";
@@ -171,6 +180,26 @@ public final class AppPreferences {
         return PREFS.getDouble(KEY_SHAPE_WIDTH + index, fallback);
     }
 
+    /** 保存された矢印の始点エンディング。未設定・不正なら fallback。 */
+    public static LineEnding loadShapeStartEnding(int index, LineEnding fallback) {
+        return LineEnding.ofPreference(
+                PREFS.get(KEY_SHAPE_START_ENDING + index, null), fallback);
+    }
+
+    /** 保存された矢印の終点エンディング。未設定・不正なら fallback。 */
+    public static LineEnding loadShapeEndEnding(int index, LineEnding fallback) {
+        return LineEnding.ofPreference(
+                PREFS.get(KEY_SHAPE_END_ENDING + index, null), fallback);
+    }
+
+    /** 矢印の始点・終点エンディングを永続化する。 */
+    public static void saveShapeEndings(int index, LineEnding start, LineEnding end) {
+        PREFS.put(KEY_SHAPE_START_ENDING + index,
+                (start == null ? LineEnding.NONE : start).name());
+        PREFS.put(KEY_SHAPE_END_ENDING + index,
+                (end == null ? LineEnding.NONE : end).name());
+    }
+
     // -------------------------------------------------------- テキストメモ設定
 
     /** テキストメモの既定フォント（外観名）。未設定・空なら fallback。 */
@@ -226,5 +255,66 @@ public final class AppPreferences {
 
     public static void saveShowSplash(boolean show) {
         PREFS.putBoolean(KEY_SHOW_SPLASH, show);
+    }
+
+    // ------------------------------------------------------ ウィンドウサイズ
+
+    /** 前回終了時のメインウィンドウ幅。未設定・不正なら fallback を返す。 */
+    public static double loadWindowWidth(double fallback) {
+        return loadWindowSize(KEY_WINDOW_WIDTH, fallback);
+    }
+
+    /** 前回終了時のメインウィンドウ高さ。未設定・不正なら fallback を返す。 */
+    public static double loadWindowHeight(double fallback) {
+        return loadWindowSize(KEY_WINDOW_HEIGHT, fallback);
+    }
+
+    /**
+     * メインウィンドウの大きさを永続化する（改修）。
+     *
+     * <p>ウィンドウ未表示などで 0・NaN・無限大になった場合は保存しない。
+     * 幅・高さはそれぞれ独立に検証する。</p>
+     */
+    public static void saveWindowSize(double width, double height) {
+        if (isValidWindowSize(width)) {
+            PREFS.putDouble(KEY_WINDOW_WIDTH, width);
+        }
+        if (isValidWindowSize(height)) {
+            PREFS.putDouble(KEY_WINDOW_HEIGHT, height);
+        }
+    }
+
+    private static double loadWindowSize(String key, double fallback) {
+        double value = PREFS.getDouble(key, -1);
+        return isValidWindowSize(value) ? value : fallback;
+    }
+
+    private static boolean isValidWindowSize(double value) {
+        return Double.isFinite(value) && value > 0;
+    }
+
+    // --------------------------------------------------- 右サイドパネル表示
+
+    /** 検索パネルを表示するか（改修: 永続化）。未設定なら表示する。 */
+    public static boolean loadShowSearchPanel() {
+        return PREFS.getBoolean(KEY_SHOW_SEARCH_PANEL, true);
+    }
+
+    /** 作業一覧パネルを表示するか（改修: 永続化）。未設定なら表示する。 */
+    public static boolean loadShowWorkList() {
+        return PREFS.getBoolean(KEY_SHOW_WORK_LIST, true);
+    }
+
+    /** 赤入れ一覧パネルを表示するか（改修: 永続化）。未設定なら非表示。 */
+    public static boolean loadShowRedlineList() {
+        return PREFS.getBoolean(KEY_SHOW_REDLINE_LIST, false);
+    }
+
+    /** 右サイドパネル（検索・作業一覧・赤入れ一覧）の表示状態を永続化する。 */
+    public static void savePanelVisibility(boolean searchPanel, boolean workList,
+            boolean redlineList) {
+        PREFS.putBoolean(KEY_SHOW_SEARCH_PANEL, searchPanel);
+        PREFS.putBoolean(KEY_SHOW_WORK_LIST, workList);
+        PREFS.putBoolean(KEY_SHOW_REDLINE_LIST, redlineList);
     }
 }

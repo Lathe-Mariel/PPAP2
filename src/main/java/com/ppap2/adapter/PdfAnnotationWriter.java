@@ -30,7 +30,7 @@ import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationTextMarkup;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDBorderStyleDictionary;
 
-import com.ppap2.model.ArrowStyle;
+import com.ppap2.model.LineEnding;
 import com.ppap2.model.CircleAnnotation;
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.CommentStatus;
@@ -111,6 +111,9 @@ public final class PdfAnnotationWriter {
      * 既にアウトライン化済み（フォントリソース無し）のメモや他ツール製 FreeText は温存する。
      */
     private static boolean needsAppearanceRefresh(PdfAnnotationObject model) {
+        if (model instanceof LineAnnotation line) {
+            return needsArrowBoundsRefresh(line);
+        }
         if (!(model instanceof TextMemoAnnotation)) {
             return false;
         }
@@ -119,6 +122,27 @@ public final class PdfAnnotationWriter {
                 return false;
             }
             return hasFontResources(a.getAppearance());
+        }).orElse(false);
+    }
+
+    /**
+     * 旧バージョンが保存した矢印（矢じりが BBox からはみ出す旧矩形、または
+     * Acrobat 形状対応前の旧形状）を保存時に再生成する（改修）。
+     * 旧バージョン固有の外接矩形を持つ場合だけ対象とし、他ツール製の矢印は変更しない。
+     */
+    private static boolean needsArrowBoundsRefresh(LineAnnotation line) {
+        if (line.getStartEnding().isNone() && line.getEndEnding().isNone()) {
+            return false;
+        }
+        return line.getOriginal().map(annotation -> {
+            PDRectangle rect = annotation.getRectangle();
+            if (rect == null) {
+                return false;
+            }
+            Rectangle2D bounds = new Rectangle2D(
+                    rect.getLowerLeftX(), rect.getLowerLeftY(),
+                    rect.getWidth(), rect.getHeight());
+            return line.isLegacyArrowBounds(bounds) || line.isPreviousArrowBounds(bounds);
         }).orElse(false);
     }
 
@@ -286,6 +310,9 @@ public final class PdfAnnotationWriter {
 
     private void populateHighlight(PDAnnotation target, HighlightAnnotation h) throws IOException {
         setRgbColor(target, h.getColor());
+        // 改修: 表示・appearance と同じ不透明度を /CA にも保存する。
+        // /CA が無いと再読込時に不透明（Acrobat表示と不一致）になる。
+        setOpacity(target, h.getColor().getOpacity());
         ((PDAnnotationTextMarkup) target).setQuadPoints(toQuadPoints(h));
     }
 
@@ -314,9 +341,18 @@ public final class PdfAnnotationWriter {
         pdLine.setLine(new float[]{
                 (float) line.getStart().getX(), (float) line.getStart().getY(),
                 (float) line.getEnd().getX(), (float) line.getEnd().getY()});
-        String[] endings = line.getArrowStyle().toLineEndings();
-        pdLine.setStartPointEndingStyle(endings[0]);
-        pdLine.setEndPointEndingStyle(endings[1]);
+        pdLine.setStartPointEndingStyle(line.getStartEnding().getPdfName());
+        pdLine.setEndPointEndingStyle(line.getEndEnding().getPdfName());
+        // 改修: 閉じた形の塗りつぶし色を線の色と同じにする（Acrobat と同じ指定）
+        boolean hasEnding = !line.getStartEnding().isNone() || !line.getEndEnding().isNone();
+        if (hasEnding) {
+            Color color = line.getColor();
+            pdLine.setInteriorColor(new PDColor(new float[]{
+                    (float) color.getRed(), (float) color.getGreen(),
+                    (float) color.getBlue()}, PDDeviceRGB.INSTANCE));
+        } else {
+            target.getCOSObject().removeItem(COSName.IC);
+        }
     }
 
     /** 画像注釈（仕様22: /NM にマーカーを持ち自アプリ製を判別する）。 */

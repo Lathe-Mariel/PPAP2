@@ -41,6 +41,20 @@ public final class HighlightAnnotation extends PdfAnnotationObject {
         return quads;
     }
 
+    /** 行矩形群の複製（Undo 用スナップショット・改修）。 */
+    public List<Rectangle2D> copyQuads() {
+        return new ArrayList<>(quads);
+    }
+
+    /**
+     * 行矩形群を置き換える（リサイズ用・改修）。外接矩形（bounds）も再計算する。
+     */
+    public void setQuads(List<Rectangle2D> newQuads) {
+        quads.clear();
+        quads.addAll(newQuads);
+        setBounds(union(quads, getColor()));
+    }
+
     /** 矩形を移動する（ハイライトは移動不可だが整合のため実装）。 */
     @Override
     public void translate(double dx, double dy) {

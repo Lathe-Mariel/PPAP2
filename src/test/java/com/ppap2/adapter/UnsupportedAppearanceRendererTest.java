@@ -3,6 +3,7 @@ package com.ppap2.adapter;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -14,8 +15,11 @@ import java.nio.file.Path;
 import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.cos.COSDictionary;
 import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -133,6 +137,35 @@ class UnsupportedAppearanceRendererTest {
             Image first = renderer.render(original, 0);
             assertNotNull(first);
             assertSame(first, renderer.render(original, 0), "同一annotationは描画結果を再利用");
+        }
+    }
+
+    @Test
+    void invalidatesCacheWhenAppearanceStreamIsReplaced() throws IOException {
+        // テキストメモは保存時に appearance を再生成するため、annotation が同じでも
+        // appearance stream が変わったら古い画像を返してはいけない（改修）。
+        try (PdfDocument doc = loadForeignPdf()) {
+            PDAnnotation original = unsupportedOf(doc.getPage(0), "StrikeOut")
+                    .getOriginal().orElseThrow();
+            UnsupportedAppearanceRenderer renderer = new UnsupportedAppearanceRenderer();
+            Image first = renderer.render(original, 0);
+            assertNotNull(first);
+
+            PDRectangle rect = original.getRectangle();
+            PDAppearanceStream replacement = new PDAppearanceStream(doc.getPdDocument());
+            replacement.setBBox(new PDRectangle(rect.getWidth(), rect.getHeight()));
+            try (PDPageContentStream cs = new PDPageContentStream(
+                    doc.getPdDocument(), replacement)) {
+                cs.addRect(0, 0, rect.getWidth(), rect.getHeight());
+                cs.fill();
+            }
+            PDAppearanceDictionary appearance = new PDAppearanceDictionary();
+            appearance.setNormalAppearance(replacement);
+            original.setAppearance(appearance);
+
+            Image second = renderer.render(original, 0);
+            assertNotNull(second);
+            assertNotSame(first, second, "appearance変更後は再描画する");
         }
     }
 

@@ -1,6 +1,7 @@
 package com.ppap2.adapter;
 
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -10,12 +11,16 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
 
+import org.apache.fontbox.cff.CFFParser;
+import org.apache.fontbox.ttf.OTFParser;
+import org.apache.fontbox.ttf.TTFParser;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.cos.COSArray;
 import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.cos.COSDictionary;
 import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.cos.COSStream;
+import org.apache.pdfbox.io.RandomAccessReadBuffer;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
@@ -187,13 +192,13 @@ public final class PdfBoxDocumentAdapter {
         return repaired;
     }
 
-    /** フォントディスクリプタから復号できない埋め込みプログラムを取り除く。 */
+    /** フォントディスクリプタから復号・解析できない埋め込みプログラムを取り除く。 */
     private static int repairDescriptor(COSDictionary descriptor) {
         int repaired = 0;
         for (COSName key : new COSName[]{COSName.FONT_FILE, COSName.FONT_FILE2,
                 COSName.FONT_FILE3}) {
             if (descriptor.getDictionaryObject(key) instanceof COSStream stream
-                    && !isDecodable(stream)) {
+                    && !isUsableFontProgram(stream, key)) {
                 descriptor.removeItem(key);
                 repaired++;
             }
@@ -201,12 +206,37 @@ public final class PdfBoxDocumentAdapter {
         return repaired;
     }
 
-    /** ストリームを復号して中身が1バイト以上あるか（復号できなければ false）。 */
-    private static boolean isDecodable(COSStream stream) {
+    /**
+     * 埋め込みフォントプログラムが復号・解析できるか（改修）。
+     *
+     * <p>復号できるだけでは不十分で、CFF/TrueType の構造が壊れていると
+     * Acrobat は「埋め込みフォント『…』を抽出できません」と警告する。
+     * FontBox のパーサで実際に読めるかを確認し、読めないものは修復対象とする。</p>
+     */
+    private static boolean isUsableFontProgram(COSStream stream, COSName key) {
+        byte[] data;
         try (InputStream in = stream.createInputStream()) {
-            byte[] buffer = new byte[8192];
-            return in.read(buffer) > 0;
-        } catch (IOException e) {
+            data = in.readAllBytes();
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+        if (data.length == 0) {
+            return false;
+        }
+        try {
+            if (COSName.FONT_FILE2.equals(key)) {
+                return new TTFParser().parseEmbedded(new ByteArrayInputStream(data)) != null;
+            }
+            if (COSName.FONT_FILE3.equals(key)) {
+                String subtype = stream.getNameAsString(COSName.SUBTYPE);
+                if ("OpenType".equals(subtype)) {
+                    return new OTFParser().parseEmbedded(new ByteArrayInputStream(data)) != null;
+                }
+                return !new CFFParser().parse(new RandomAccessReadBuffer(data)).isEmpty();
+            }
+            // /FontFile（Type1）は復号できれば可（FontBox の Type1Parser は非公開）
+            return true;
+        } catch (IOException | RuntimeException e) {
             return false;
         }
     }

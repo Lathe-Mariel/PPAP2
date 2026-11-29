@@ -6,6 +6,7 @@ import java.text.MessageFormat;
 import java.util.List;
 import java.util.function.UnaryOperator;
 
+import com.ppap2.adapter.AppPreferences;
 import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.viewmodel.MainViewModel;
 import com.ppap2.viewmodel.PageEditorViewModel;
@@ -352,22 +353,31 @@ public class MainView {
         viewMenu.getItems().add(splitItem);
 
         // 右サイドパネルの表示切替。非表示のパネルは SplitPane の項目から外し、
-        // 残りのパネルがその領域を上下に広げて使う
+        // 残りのパネルがその領域を上下に広げて使う。表示状態は永続化する（改修）。
         searchPanelItem = new CheckMenuItem("検索パネル表示");
-        searchPanelItem.setSelected(true);
-        searchPanelItem.selectedProperty().addListener((o, ov, nv) -> updateRightPanel());
+        searchPanelItem.setSelected(AppPreferences.loadShowSearchPanel());
+        searchPanelItem.selectedProperty().addListener((o, ov, nv) -> {
+            updateRightPanel();
+            persistPanelVisibility();
+        });
         viewMenu.getItems().add(searchPanelItem);
 
         // コメント一覧を削除し、作業一覧をデフォルト表示する（改修）
         workListItem = new CheckMenuItem("作業一覧表示");
-        workListItem.setSelected(true);
-        workListItem.selectedProperty().addListener((o, ov, nv) -> updateRightPanel());
+        workListItem.setSelected(AppPreferences.loadShowWorkList());
+        workListItem.selectedProperty().addListener((o, ov, nv) -> {
+            updateRightPanel();
+            persistPanelVisibility();
+        });
         viewMenu.getItems().add(workListItem);
 
         // 赤入れ一覧（改修）: PDFに追記した全項目の一覧。デフォルトは非表示。
         redlineListItem = new CheckMenuItem("赤入れ一覧表示");
-        redlineListItem.setSelected(false);
-        redlineListItem.selectedProperty().addListener((o, ov, nv) -> updateRightPanel());
+        redlineListItem.setSelected(AppPreferences.loadShowRedlineList());
+        redlineListItem.selectedProperty().addListener((o, ov, nv) -> {
+            updateRightPanel();
+            persistPanelVisibility();
+        });
         viewMenu.getItems().add(redlineListItem);
 
         // 設定メニュー（改修: 設定ダイアログを開く）
@@ -787,6 +797,14 @@ public class MainView {
         boolean anyVisible = count > 0;
         rightPanel.setVisible(anyVisible);
         rightPanel.setManaged(anyVisible);
+    }
+
+    /** 右サイドパネル（検索・作業一覧・赤入れ一覧）の表示状態を永続化する（改修）。 */
+    private void persistPanelVisibility() {
+        AppPreferences.savePanelVisibility(
+                searchPanelItem != null && searchPanelItem.isSelected(),
+                workListItem != null && workListItem.isSelected(),
+                redlineListItem != null && redlineListItem.isSelected());
     }
 
     /** メニューが選択中のパネルだけを SplitPane へ追加し、非選択パネルは非表示にする。 */

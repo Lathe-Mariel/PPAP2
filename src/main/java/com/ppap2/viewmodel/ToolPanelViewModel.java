@@ -3,6 +3,7 @@ package com.ppap2.viewmodel;
 import com.ppap2.adapter.AppPreferences;
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.HighlightAnnotation;
+import com.ppap2.model.LineEnding;
 import com.ppap2.model.TextMemoAnnotation;
 
 import javafx.beans.property.ObjectProperty;
@@ -88,7 +89,9 @@ public final class ToolPanelViewModel {
                         AppPreferences.loadShapeWidth(2, 2.0)),
                 new PenSettings(
                         AppPreferences.loadShapeColor(3, CommentAnnotation.DEFAULT_COLOR),
-                        AppPreferences.loadShapeWidth(3, 2.0)));
+                        AppPreferences.loadShapeWidth(3, 2.0), 1.0,
+                        AppPreferences.loadShapeStartEnding(3, LineEnding.NONE),
+                        AppPreferences.loadShapeEndEnding(3, LineEnding.CLOSED_ARROW)));
     }
 
     /** 色から透明度を除いた不透明色（設定色はRGB、透明度は別プロパティで保持するため）。 */
@@ -199,6 +202,7 @@ public final class ToolPanelViewModel {
     public void persistShape(int index) {
         PenSettings shape = shapes.get(index);
         AppPreferences.saveShapeSettings(index, shape.getColor(), shape.getStrokeWidth());
+        AppPreferences.saveShapeEndings(index, shape.getStartEnding(), shape.getEndEnding());
     }
 
     /** ペン1〜3の独自プロパティ（index は 0 起動: ペン1=0, ペン2=1, ペン3=2）。 */

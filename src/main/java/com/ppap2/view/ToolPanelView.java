@@ -102,8 +102,10 @@ public final class ToolPanelView {
                     e.consume();
                 } else if (tool.isShapeTool()) {
                     // 図形（直線・四角・円・矢印）も右クリックで属性（色・線幅）を編集
+                    // 矢印は始点・終点の形状も設定する
                     new PenSettingsDialog(tool.getLabel(),
                             vm.getShape(tool.shapeIndex()), false,
+                            tool == ToolType.ARROW,
                             button.getScene().getWindow()).showAndApply();
                     // 取消の場合は値が変わらないため、そのまま保存しても無害
                     vm.persistShape(tool.shapeIndex());

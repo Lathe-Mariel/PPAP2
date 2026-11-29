@@ -145,6 +145,44 @@ class OverwriteSaveTest {
         }
     }
 
+    /**
+     * 復号はできるが CFF の構造が壊れているフォントプログラムも修復対象になる（改修）。
+     * `user_test/textbox.pdf` の XVULBY+KozMinPr6N-Regular と同種（Acrobat が
+     * 「埋め込みフォントを抽出できません」と警告する）ケース。
+     */
+    @Test
+    void saveRemovesStructurallyBrokenCffFont() throws IOException {
+        Path fixture = Path.of("user_test", "App1_original.pdf");
+        assumeTrue(Files.isRegularFile(fixture),
+                "user_test/App1_original.pdf が見つからないためスキップ");
+
+        Path broken = tempDir.resolve("broken-cff.pdf");
+        // Flate では復号できるが、CFF として解析できない最小データに置き換える
+        try (PDDocument pd = Loader.loadPDF(fixture.toFile())) {
+            PDFont font = pd.getPage(0).getResources().getFont(COSName.getPDFName("T1_0"));
+            COSStream stream = descriptor(font).getFontFile3().getCOSObject();
+            stream.removeItem(COSName.FILTER);
+            try (OutputStream out = stream.createOutputStream()) {
+                out.write(new byte[]{1, 0, 4, 2}); // CFF ヘッダのみ（中身なし）
+            }
+            pd.save(broken.toFile());
+        }
+
+        PdfBoxDocumentAdapter adapter = new PdfBoxDocumentAdapter();
+        int repaired;
+        try (PdfDocument doc = adapter.load(broken)) {
+            repaired = adapter.save(doc, broken);
+        }
+        assertTrue(repaired > 0, "構造が壊れたCFFフォントプログラムが修復される");
+
+        try (PDDocument reloaded = Loader.loadPDF(broken.toFile())) {
+            PDFont font = reloaded.getPage(0).getResources()
+                    .getFont(COSName.getPDFName("T1_0"));
+            assertNull(descriptor(font).getFontFile3(),
+                    "解析できないフォントプログラムは取り除かれる");
+        }
+    }
+
     /** 正常な埋め込みフォントは修復で取り除かれず、内容も変わらない。 */
     @Test
     void saveKeepsValidEmbeddedFont() throws IOException {

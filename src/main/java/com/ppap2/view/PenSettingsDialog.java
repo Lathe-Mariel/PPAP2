@@ -1,5 +1,6 @@
 package com.ppap2.view;
 
+import com.ppap2.model.LineEnding;
 import com.ppap2.viewmodel.PenSettings;
 
 import javafx.scene.control.ButtonType;
@@ -26,24 +27,32 @@ final class PenSettingsDialog extends Dialog<ButtonType> {
     private final ColorPicker colorPicker;
     private final ComboBox<Double> widthBox;
     private final ComboBox<String> opacityBox;
+    private final ComboBox<LineEnding> startEndingBox;
+    private final ComboBox<LineEnding> endEndingBox;
 
     PenSettingsDialog(String title, PenSettings pen, Window owner) {
-        this(title, pen, true, owner);
+        this(title, pen, true, false, owner);
     }
 
     /**
      * @param withOpacity 不透明度の行を表示するか（ペンのみ true。
      *                    図形は不透明度を持たないため false を渡す）
+     * @param withArrowEndings 始点・終点の形状リストを表示するか（矢印ツールのみ true）
      * @param owner       アプリケーションのウィンドウ（フレーム内に表示する）
      */
-    PenSettingsDialog(String title, PenSettings pen, boolean withOpacity, Window owner) {
+    PenSettingsDialog(String title, PenSettings pen, boolean withOpacity,
+            boolean withArrowEndings, Window owner) {
         this.pen = pen;
         if (owner != null) {
             initOwner(owner);
         }
         setTitle(title + "の設定");
-        setHeaderText(title + (withOpacity
-                ? "の色と線幅・不透明度を設定します。" : "の色と線幅を設定します。"));
+        String detail = withOpacity
+                ? "の色と線幅・不透明度を設定します。"
+                : withArrowEndings
+                        ? "の色・線幅・始点/終点の形状を設定します。"
+                        : "の色と線幅を設定します。";
+        setHeaderText(title + detail);
 
         colorPicker = new ColorPicker(pen.getColor());
         colorPicker.setMaxWidth(Double.MAX_VALUE);
@@ -67,13 +76,32 @@ final class PenSettingsDialog extends Dialog<ButtonType> {
         opacityBox.getSelectionModel().select(
                 opacityBox.getItems().contains(current) ? current : "100%");
 
+        if (withArrowEndings) {
+            startEndingBox = new ComboBox<>();
+            startEndingBox.setMaxWidth(Double.MAX_VALUE);
+            startEndingBox.getItems().addAll(LineEnding.values());
+            startEndingBox.getSelectionModel().select(pen.getStartEnding());
+            endEndingBox = new ComboBox<>();
+            endEndingBox.setMaxWidth(Double.MAX_VALUE);
+            endEndingBox.getItems().addAll(LineEnding.values());
+            endEndingBox.getSelectionModel().select(pen.getEndEnding());
+        } else {
+            startEndingBox = null;
+            endEndingBox = null;
+        }
+
         GridPane grid = new GridPane();
         grid.setHgap(8);
         grid.setVgap(10);
-        grid.addRow(0, new Label("色"), colorPicker);
-        grid.addRow(1, new Label("線幅（pt）"), widthBox);
+        int row = 0;
+        grid.addRow(row++, new Label("色"), colorPicker);
+        grid.addRow(row++, new Label("線幅（pt）"), widthBox);
         if (withOpacity) {
-            grid.addRow(2, new Label("不透明度"), opacityBox);
+            grid.addRow(row++, new Label("不透明度"), opacityBox);
+        }
+        if (withArrowEndings) {
+            grid.addRow(row++, new Label("始点"), startEndingBox);
+            grid.addRow(row++, new Label("終点"), endEndingBox);
         }
         getDialogPane().setContent(grid);
         getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
@@ -94,6 +122,12 @@ final class PenSettingsDialog extends Dialog<ButtonType> {
             if (opacityText != null) {
                 pen.setOpacity(
                         Integer.parseInt(opacityText.replace("%", "")) / 100.0);
+            }
+            if (startEndingBox != null && startEndingBox.getValue() != null) {
+                pen.setStartEnding(startEndingBox.getValue());
+            }
+            if (endEndingBox != null && endEndingBox.getValue() != null) {
+                pen.setEndEnding(endEndingBox.getValue());
             }
         });
     }

@@ -15,6 +15,7 @@ import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.graphics.color.PDColor;
 import org.apache.pdfbox.pdmodel.graphics.PDXObject;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
+import org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationInk;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLine;
@@ -24,7 +25,7 @@ import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDBorderStyleDictionary;
 
-import com.ppap2.model.ArrowStyle;
+import com.ppap2.model.LineEnding;
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.CommentStatus;
 import com.ppap2.model.HighlightAnnotation;
@@ -305,9 +306,60 @@ public final class PdfAnnotationReader {
                 quads.add(new Rectangle2D(minX, minY, maxX - minX, maxY - minY));
             }
         }
-        // 他ツール製で色が取得できない場合は赤（仕様14）。元のまま温存するためdirtyにしない
-        return new HighlightAnnotation(a, colorOf(a, HighlightAnnotation.OTHER_TOOL_COLOR),
-                quads);
+        // 改修: Acrobat等のハイライトは /CA（annotationの不透明度）で半透明にし、
+        // 描画時に Multiply 合成する。PPAP2 側も同じ見た目になるよう /CA を
+        // 色の不透明度として保持する（/C が無い場合は代替色の不透明度をそのまま使う）。
+        // /CA が無い旧PPAP2製ファイルは appearance の ExtGState から読み取る。
+        Color color = colorOf(a, null);
+        if (color == null) {
+            color = HighlightAnnotation.OTHER_TOOL_COLOR;
+        } else {
+            color = Color.color(color.getRed(), color.getGreen(), color.getBlue(),
+                    highlightOpacityOf(a));
+        }
+        return new HighlightAnnotation(a, color, quads);
+    }
+
+    /**
+     * ハイライトの不透明度（改修）。PDF標準キー /CA を優先し、無ければ
+     * appearance の ExtGState に設定された alpha（ca/CA）を使う。
+     * どちらも無ければ 1（完全不透明）。
+     */
+    private static double highlightOpacityOf(PDAnnotation a) {
+        float ca = a.getCOSObject().getFloat(COSName.CA, -1f);
+        if (ca >= 0) {
+            return Math.max(0, Math.min(1, ca));
+        }
+        Double appearanceAlpha = appearanceAlphaOf(a);
+        return appearanceAlpha != null ? appearanceAlpha : 1.0;
+    }
+
+    /** appearance の ExtGState から半透明の alpha（ca/CA）を取り出す。 */
+    private static Double appearanceAlphaOf(PDAnnotation a) {
+        PDAppearanceDictionary appearance = a.getAppearance();
+        if (appearance == null || appearance.getNormalAppearance() == null
+                || !appearance.getNormalAppearance().isStream()) {
+            return null;
+        }
+        PDResources resources = appearance.getNormalAppearance()
+                .getAppearanceStream().getResources();
+        if (resources == null) {
+            return null;
+        }
+        for (COSName name : resources.getExtGStateNames()) {
+            PDExtendedGraphicsState state = resources.getExtGState(name);
+            if (state == null) {
+                continue;
+            }
+            Float alpha = state.getNonStrokingAlphaConstant();
+            if (alpha == null) {
+                alpha = state.getStrokingAlphaConstant();
+            }
+            if (alpha != null && alpha > 0 && alpha < 1) {
+                return alpha.doubleValue();
+            }
+        }
+        return null;
     }
 
     // -------------------------------------------------------------------- Ink
@@ -340,8 +392,8 @@ public final class PdfAnnotationReader {
         Point2D end = pts != null && pts.length >= 4
                 ? new Point2D(pts[2], pts[3]) : new Point2D(0, 0);
         return new LineAnnotation(a, start, end, colorOf(a, Color.RED), borderWidthOf(a),
-                ArrowStyle.fromLineEndings(line.getStartPointEndingStyle(),
-                        line.getEndPointEndingStyle()), opacityOf(a));
+                LineEnding.ofPdf(line.getStartPointEndingStyle()),
+                LineEnding.ofPdf(line.getEndPointEndingStyle()), opacityOf(a));
     }
 
     // ---------------------------------------------------------- Square/Circle

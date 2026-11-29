@@ -18,11 +18,15 @@ import javafx.application.Platform;
 import javafx.geometry.Bounds;
 import javafx.geometry.Point2D;
 import javafx.geometry.Rectangle2D;
+import javafx.scene.Cursor;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
+import javafx.scene.control.ScrollBar;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.input.ScrollEvent;
 import javafx.scene.input.ZoomEvent;
 import javafx.scene.layout.StackPane;
@@ -65,6 +69,14 @@ public final class PdfViewerView {
     private long stateScrollStamp;
     /** vvalue→state 書き戻し由来の scrollPosition 変化であることを示すフラグ。 */
     private boolean scrollPositionFromVvalue;
+    /** PDFのない余白ドラッグによるスクロール（パン）中か（改修）。 */
+    private boolean panning;
+    private double panStartSceneX;
+    private double panStartSceneY;
+    private double panStartHvalue;
+    private double panStartVvalue;
+    /** パン開始前のカーソル（解放時に戻す）。 */
+    private Cursor panPreviousCursor;
 
     public PdfViewerView(MainViewModel mainVm, ViewerState state, boolean primary) {
         this.mainVm = mainVm;
@@ -348,6 +360,7 @@ public final class PdfViewerView {
     // --------------------------------------------------------------- input
 
     private void installInputHandlers() {
+        installBackgroundPan();
         // 矢印キーで選択中 annotation を移動（1回 = 1 Undo、Shiftで10pt）
         scrollPane.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
             if (e.isControlDown() || e.isAltDown() || e.isShortcutDown()
@@ -447,6 +460,89 @@ public final class PdfViewerView {
                 }
             }
         });
+    }
+
+    /**
+     * PDFページのない余白をドラッグしてスクロールする（改修）。
+     *
+     * <p>ページ上やスクロールバー上では通常の操作（注釈作成・選択・スクロールバー操作）
+     * を優先し、余白（ページ間ギャップ・ページ外のグレー領域）を掴んだときだけ
+     * ドラッグ量に応じて表示位置を移動する。掴んだ内容をドラッグする感覚に合わせ、
+     * マウス移動と逆方向へスクロールする。</p>
+     */
+    private void installBackgroundPan() {
+        scrollPane.addEventFilter(MouseEvent.MOUSE_PRESSED, e -> {
+            // 解放イベントを取りこぼしても、次の押下でパン状態を必ず解除する
+            finishPan();
+            if (e.getButton() != MouseButton.PRIMARY || !canStartPan(e)) {
+                return;
+            }
+            panning = true;
+            panStartSceneX = e.getSceneX();
+            panStartSceneY = e.getSceneY();
+            panStartHvalue = scrollPane.getHvalue();
+            panStartVvalue = scrollPane.getVvalue();
+            panPreviousCursor = scrollPane.getCursor();
+            scrollPane.setCursor(Cursor.CLOSED_HAND);
+            scrollPane.requestFocus();
+            e.consume();
+        });
+        scrollPane.addEventFilter(MouseEvent.MOUSE_DRAGGED, e -> {
+            if (!panning) {
+                return;
+            }
+            panBy(e.getSceneX() - panStartSceneX, e.getSceneY() - panStartSceneY);
+            e.consume();
+        });
+        scrollPane.addEventFilter(MouseEvent.MOUSE_RELEASED, e -> {
+            if (!panning) {
+                return;
+            }
+            finishPan();
+            e.consume();
+        });
+    }
+
+    /** パン状態を解除し、カーソルを戻す。 */
+    private void finishPan() {
+        if (!panning) {
+            return;
+        }
+        panning = false;
+        scrollPane.setCursor(panPreviousCursor);
+        panPreviousCursor = null;
+    }
+
+    /** 余白ドラッグによるパンを開始できるか。ページ上・スクロールバー上では開始しない。 */
+    private boolean canStartPan(MouseEvent e) {
+        if (vm.getDocument() == null || !(e.getTarget() instanceof Node target)) {
+            return false;
+        }
+        for (Node node = target; node != null && node != scrollPane;
+                node = node.getParent()) {
+            if (node instanceof PageNode || node instanceof ScrollBar) {
+                return false;
+            }
+        }
+        Bounds viewport = scrollPane.getViewportBounds();
+        double viewW = viewport == null ? scrollPane.getWidth() : viewport.getWidth();
+        double viewH = viewport == null ? scrollPane.getHeight() : viewport.getHeight();
+        return content.getWidth() > viewW + 0.5 || content.getHeight() > viewH + 0.5;
+    }
+
+    /** パン開始位置からの移動量に応じてスクロールする。 */
+    private void panBy(double dx, double dy) {
+        Bounds viewport = scrollPane.getViewportBounds();
+        double viewW = viewport == null ? scrollPane.getWidth() : viewport.getWidth();
+        double viewH = viewport == null ? scrollPane.getHeight() : viewport.getHeight();
+        double maxX = Math.max(0, content.getWidth() - viewW);
+        double maxY = Math.max(0, content.getHeight() - viewH);
+        if (maxX > 0) {
+            scrollPane.setHvalue(clamp01(panStartHvalue - dx / maxX));
+        }
+        if (maxY > 0) {
+            scrollPane.setVvalue(clamp01(panStartVvalue - dy / maxY));
+        }
     }
 
     /**

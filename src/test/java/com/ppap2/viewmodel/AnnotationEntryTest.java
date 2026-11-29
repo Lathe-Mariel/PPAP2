@@ -14,7 +14,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
-import com.ppap2.model.ArrowStyle;
+import com.ppap2.model.LineEnding;
 import com.ppap2.model.CircleAnnotation;
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.CommentStatus;
@@ -79,15 +79,20 @@ class AnnotationEntryTest {
     }
 
     @Test
-    void lineVariantsAreLabeledByArrowStyle() {
-        assertEquals("直線", MainViewModel.entryTypeLabel(line(ArrowStyle.NONE)));
-        assertEquals("矢印", MainViewModel.entryTypeLabel(line(ArrowStyle.END_ARROW)));
-        assertEquals("両矢印", MainViewModel.entryTypeLabel(line(ArrowStyle.BOTH_ARROW)));
+    void lineVariantsAreLabeledByEndings() {
+        assertEquals("直線", MainViewModel.entryTypeLabel(
+                line(LineEnding.NONE, LineEnding.NONE)));
+        assertEquals("矢印", MainViewModel.entryTypeLabel(
+                line(LineEnding.NONE, LineEnding.CLOSED_ARROW)));
+        assertEquals("矢印", MainViewModel.entryTypeLabel(
+                line(LineEnding.DIAMOND, LineEnding.NONE)));
+        assertEquals("両矢印", MainViewModel.entryTypeLabel(
+                line(LineEnding.CLOSED_ARROW, LineEnding.OPEN_ARROW)));
     }
 
     @Test
     void groupedLineIsLabeledAsToritsume() {
-        LineAnnotation a = line(ArrowStyle.NONE);
+        LineAnnotation a = line(LineEnding.NONE, LineEnding.NONE);
         a.setGroupId(UUID.randomUUID());
         assertEquals("取消線", MainViewModel.entryTypeLabel(a));
     }
@@ -206,8 +211,9 @@ class AnnotationEntryTest {
                 CommentStatus.OPEN, RED);
     }
 
-    private static LineAnnotation line(ArrowStyle style) {
-        return new LineAnnotation(new Point2D(0, 0), new Point2D(50, 50), RED, 2f, style);
+    private static LineAnnotation line(LineEnding start, LineEnding end) {
+        return new LineAnnotation(new Point2D(0, 0), new Point2D(50, 50), RED, 2f,
+                start, end);
     }
 
     private static InkStroke stroke(double x, double y) {
