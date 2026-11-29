@@ -57,6 +57,8 @@
 - 2026-11-30: 直線オブジェクトのコンテキストメニューに「矢なし」を追加（改修）。`ContextMenuBuilder` の単体・複数選択メニューで、始点・終点をともに「なし」にする（1 Undo）。テストは `AnnotationViewModelMultiTest.lineEndingsCanBeClearedToNoneAsOneUndo`
 - 2026-11-30: 矢印選択時のハンドル位置を調整（改修）。四角・円・突き合わせ・ひし形のエンディングは線端を中心に描画されるためハンドルが図形と重なっていた。`ShapeNode.handlePosition` を追加し、これらのエンディング側のハンドルを線端から外側へハンドル幅（`HANDLE_SIZE`=8）だけ移動する。閉じた矢印・開いた矢印・なし は従来どおり線端。ドラッグ時は押下位置と実際の端点の差を保持して追従させ、端点が跳ばないようにした（`AnnotationOverlayController.lineResizeOffset`）。テストは `ShapeNodeHandleTest`（3件）
 - 2026-11-30: テキストメモ選択中に他のツールへ切り替えたら、テキストメモの選択を解除する（改修）。`AnnotationViewModel.deselectTextMemos` を追加し、`MainViewModel` のツール変更リスナで SELECT 以外のツールへ切り替えたときに呼び出す。ページ／annotation 押下時にも非SELECTツールなら同じ解除を行う。テキストメモ以外が同時に選択されている場合はその選択は維持する。テストは `TextMemoToolDeselectionTest` / `AnnotationViewModelMultiTest.deselectTextMemosKeepsOtherSelections`
+- 2026-11-30: 分割表示時に各ビューへ「ページ選択」フローティングパネルを表示（改修）。`PdfViewerView` が自ビュー専用のページ移動・ページ数・ズームのパネルを持ち、スクロール／ズームで表示し4秒で自動非表示（`FloatingPanelView`）する。パネルのページ・ズームは各 `ViewerState` に連動し、操作もそのビューだけに作用する。`MainView` が分割領域全体に重ねていた単一のパネルは廃止。非分割時は従来どおり1つのパネル。
+- 2026-11-30: 分割＋ミラー表示で「次ページ」が効かないことがある問題を修正（改修）。原因は (1) ページ移動でスクロール位置を設定した直後にスクロール追跡が走り、反映前の可視ページでページ番号を元へ戻していた、(2) ページ先頭へのスクロールで直前ページの下端がビューポート上端と丸め誤差で重なり「最上位ページ」と判定されることがあった、(3) 見開き表示では右ページ（例: 3ページ目）が同じ見開きの左ページ（2ページ目）として追跡され、2→3 の移動が 2 に戻っていた。`PageLayoutEngine.getTopVisiblePage` を上端1px内側で判定するよう変更し、`PageLayoutEngine.isPageVisible` を追加。`PdfViewerView` はページ移動直後の2パルス間スクロール追跡を抑止し（`pageScrollSettling`）、見開きでは現在ページが見開き内に残っている間は追跡で戻さない。ページ高さが異なるPDF・拡大率0.25〜4.0・連続/単ページ/見開き・ミラー（上下で拡大率が異なる）で次ページが進むことをイベントシミュレーションで確認。テストは `PageLayoutEngineTopPageTest`（1件）
 - **残作業**: `docs/manual-test.md` の手動確認の実施（特に ペンタブ実機、保存PDFをAcrobat/Chromeで開く確認）
 
 ## 3. 新PCでの環境構築

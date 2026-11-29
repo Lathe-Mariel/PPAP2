@@ -1,6 +1,8 @@
 package com.ppap2.view;
 
+import java.text.MessageFormat;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
 import com.ppap2.adapter.PageRenderCache;
 import com.ppap2.model.CommentAnnotation;
@@ -17,19 +19,26 @@ import com.ppap2.viewmodel.ViewerState;
 import javafx.application.Platform;
 import javafx.geometry.Bounds;
 import javafx.geometry.Point2D;
+import javafx.geometry.Pos;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Cursor;
 import javafx.scene.Node;
+import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollBar;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.TextField;
+import javafx.scene.control.TextFormatter;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.input.ScrollEvent;
 import javafx.scene.input.ZoomEvent;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
+import javafx.util.StringConverter;
 
 /**
  * PDFページ表示ビュー（単一・連続・見開き対応、仮想化）。
@@ -40,15 +49,30 @@ import javafx.scene.layout.StackPane;
 public final class PdfViewerView {
 
     private static final double ZOOM_WHEEL_FACTOR = 1.1;
+    /** ズームのプリセット倍率。 */
+    private static final double[] ZOOM_PRESETS = {0.25, 0.5, 1.0, 1.5, 2.0, 4.0};
+    /** フローティングパネルの高さ（px）。 */
+    private static final double PANEL_HEIGHT = 30;
+    /** フローティングパネルの幅（ビューア幅に対する比率）。 */
+    private static final double PANEL_WIDTH_RATIO = 0.8;
 
     private final MainViewModel mainVm;
     private final PdfViewerViewModel vm;
     private final ViewerState state;
     private final boolean primary;
+    /** スクロールペインとフローティングパネルを重ねたビューア全体。 */
+    private final StackPane root;
     private final ScrollPane scrollPane;
     private final StackPane content;
     private final Label emptyLabel;
     private final PageLayoutEngine engine;
+    /** このビューア専用のページ選択・ズームのフローティングパネル。 */
+    private final FloatingPanelView floatingPanel;
+    private final ComboBox<Double> zoomCombo;
+    private final TextField pageField;
+    private final Label pageCountLabel;
+    private final Button prevButton;
+    private final Button nextButton;
     /** コメントのミニウィンドウ（1ビューアに1つ）。 */
     private final CommentPopupView commentPopup;
     /** Text Select の選択状態（1ビューアに1つ、仕様10）。 */
@@ -65,6 +89,9 @@ public final class PdfViewerView {
     private boolean pageTrackSuppressed;
     /** ズーム変更の通し番号（追跡抑止の解除判定用）。 */
     private long zoomSequence;
+    /** プログラムによるページスクロール直後の追跡抑止（改修）。 */
+    private boolean pageScrollSettling;
+    private long pageScrollSeq;
     /** モデル由来のスクロール設定（読込・Swap・ミラー同期等）の通し番号（補正の取消判定用）。 */
     private long stateScrollStamp;
     /** vvalue→state 書き戻し由来の scrollPosition 変化であることを示すフラグ。 */
@@ -102,19 +129,148 @@ public final class PdfViewerView {
         scrollPane.setHbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
         scrollPane.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
 
+        // このビューア専用のページ選択・ズームパネル（分割時は各ビューに1つ表示する）
+        prevButton = new Button("‹");
+        prevButton.getStyleClass().add("page-nav");
+        prevButton.setOnAction(e -> vm.previousPage(state));
+        nextButton = new Button("›");
+        nextButton.getStyleClass().add("page-nav");
+        nextButton.setOnAction(e -> vm.nextPage(state));
+        zoomCombo = buildZoomCombo();
+        pageField = new TextField(String.valueOf(state.getPage()));
+        pageCountLabel = new Label("/ " + vm.getPageCount());
+        stylePageControls();
+        floatingPanel = new FloatingPanelView(prevButton, pageField, pageCountLabel,
+                nextButton, buildFloatingSeparator(), zoomCombo);
+        Region panelRegion = (Region) floatingPanel.getNode();
+        panelRegion.setPrefHeight(PANEL_HEIGHT);
+        panelRegion.setMinHeight(PANEL_HEIGHT);
+        panelRegion.setMaxHeight(PANEL_HEIGHT);
+
+        root = new StackPane(scrollPane, floatingPanel.getNode());
+        StackPane.setAlignment(floatingPanel.getNode(), Pos.BOTTOM_CENTER);
+        panelRegion.setMaxWidth(Region.USE_PREF_SIZE);
+        panelRegion.prefWidthProperty().bind(
+                root.widthProperty().multiply(PANEL_WIDTH_RATIO));
+
         commentPopup = new CommentPopupView(mainVm.getAnnotations());
         textSelection = new TextSelectionViewModel(mainVm.getTextExtractor());
 
+        installFloatingPanel();
         installListeners();
         installInputHandlers();
     }
 
     public Node getNode() {
-        return scrollPane;
+        return root;
     }
 
     public ScrollPane getScrollPane() {
         return scrollPane;
+    }
+
+    // ------------------------------------------- page/zoom floating panel
+
+    /** フローティングパネルの表示トリガーと、ページ・ズーム表示の同期を設定する。 */
+    private void installFloatingPanel() {
+        // パネル外クリックで非表示にする検出はシーン確定後に付け外す
+        root.sceneProperty().addListener((o, ov, scene) -> floatingPanel.attach(scene));
+        // スクロール（縦・横）でこのビューアのパネルを表示
+        scrollPane.vvalueProperty().addListener((o, ov, nv) -> floatingPanel.showTransient());
+        scrollPane.hvalueProperty().addListener((o, ov, nv) -> floatingPanel.showTransient());
+        // ページ数・現在ページの表示
+        vm.pageCountProperty().addListener((o, ov, nv) ->
+                pageCountLabel.setText("/ " + nv.intValue()));
+        state.pageProperty().addListener((o, ov, nv) -> {
+            if (!pageField.isFocused()) {
+                pageField.setText(String.valueOf(nv.intValue()));
+            }
+        });
+        // ズーム変更で表示し、このビューアの拡大率をコンボへ反映する
+        state.zoomProperty().addListener((o, ov, nv) -> {
+            syncZoomEditor(nv.doubleValue());
+            floatingPanel.showTransient();
+        });
+        syncZoomEditor(state.getZoom());
+    }
+
+    /** ズームのコンボボックスを生成する（このビューアの状態にのみ作用）。 */
+    private ComboBox<Double> buildZoomCombo() {
+        ComboBox<Double> combo = new ComboBox<>();
+        combo.getStyleClass().add("zoom-combo");
+        combo.setEditable(true);
+        combo.setPrefWidth(84);
+        for (double preset : ZOOM_PRESETS) {
+            combo.getItems().add(preset);
+        }
+        StringConverter<Double> converter = new StringConverter<>() {
+            @Override
+            public String toString(Double value) {
+                return value == null ? ""
+                        : MessageFormat.format("{0,number,percent}", value);
+            }
+
+            @Override
+            public Double fromString(String text) {
+                if (text == null || text.isBlank()) {
+                    return null;
+                }
+                try {
+                    String t = text.replace("%", "").trim();
+                    double v = Double.parseDouble(t);
+                    // "0.5" や "1" は倍率、"150"（"150%"）は百分率として 1/100 に変換する
+                    return t.contains(".") || v <= 1 ? v : v / 100.0;
+                } catch (NumberFormatException e) {
+                    return null;
+                }
+            }
+        };
+        combo.setConverter(converter);
+        combo.setOnAction(e -> {
+            Double value = combo.getValue();
+            if (value != null) {
+                vm.setZoom(value, state);
+            } else {
+                syncZoomEditor(state.getZoom());
+            }
+        });
+        return combo;
+    }
+
+    /** ページ移動・ページ数表示コントロールのスタイルと入力規則。 */
+    private void stylePageControls() {
+        pageField.getStyleClass().add("page-field");
+        pageField.setPrefWidth(48);
+        TextFormatter<String> formatter = new TextFormatter<>(
+                (UnaryOperator<TextFormatter.Change>) change ->
+                        change.getControlNewText().matches("\\d*") ? change : null);
+        pageField.setTextFormatter(formatter);
+        pageField.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
+            if (e.getCode() == KeyCode.ENTER) {
+                try {
+                    vm.goToPage(Integer.parseInt(pageField.getText()), state);
+                } catch (NumberFormatException ignore) {
+                    // 不正入力は無視
+                }
+                e.consume();
+            }
+        });
+        pageCountLabel.getStyleClass().add("page-count");
+    }
+
+    /** フローティングパネル内のセパレーター。 */
+    private Region buildFloatingSeparator() {
+        Region separator = new Region();
+        separator.getStyleClass().add("toolbar-separator");
+        separator.setPrefWidth(2);
+        separator.setPrefHeight(22);
+        return separator;
+    }
+
+    /** ズームのコンボ表示を現在値へ同期する。 */
+    private void syncZoomEditor(double zoom) {
+        zoomCombo.setValue(zoom);
+        zoomCombo.getEditor().setText(MessageFormat.format("{0,number,percent}", zoom));
     }
 
     // --------------------------------------------- annotation overlay wiring
@@ -239,8 +395,22 @@ public final class PdfViewerView {
             Platform.runLater(this::updateVisible);
             return;
         }
+        // プログラムによるページスクロール中は、スクロール位置の反映前に
+        // 追跡が走ってページ番号が元へ戻るのを防ぐ（拡大率が異なる場合に発生）
+        suppressPageTrackingBriefly();
         scrollToPageTop(index);
         updateVisibleAndTrack();
+    }
+
+    /** ページ移動によるスクロールが落ち着くまで、スクロール追跡を抑止する。 */
+    private void suppressPageTrackingBriefly() {
+        pageScrollSettling = true;
+        long seq = ++pageScrollSeq;
+        Platform.runLater(() -> Platform.runLater(() -> {
+            if (pageScrollSeq == seq) {
+                pageScrollSettling = false;
+            }
+        }));
     }
 
     /** 指定ページのスロット上端がビューポート上端に来るようスクロールする。 */
@@ -278,7 +448,7 @@ public final class PdfViewerView {
         updateVisible();
         // 状態→スクロールの反映中（プログラム移動）は、途中の vvalue 変化で
         // ページを追跡し直さない（呼び出し元が反映後に改めて追跡する）
-        if (pageTrackSuppressed || scrollChangeFromState) {
+        if (pageTrackSuppressed || pageScrollSettling || scrollChangeFromState) {
             return;
         }
         int top = engine.getTopVisiblePage();
@@ -292,7 +462,14 @@ public final class PdfViewerView {
                     && isAtScrollBottom()) {
                 topPage = vm.getPageCount();
             }
-            if (topPage != state.getPage()) {
+            // 改修: 見開き表示では、現在ページが見開き内に残っている間は
+            // スクロール追跡でページ番号を戻さない（2→3 の「次ページ」が
+            // 同じ見開き内で 2 に戻ってしまうのを防ぐ）。
+            boolean keepFacingPage =
+                    vm.getPageLayout() == PdfViewerViewModel.PageLayout.FACING
+                    && !isAtScrollBottom()
+                    && engine.isPageVisible(state.getPage() - 1);
+            if (!keepFacingPage && topPage != state.getPage()) {
                 pageChangeFromScroll = true;
                 try {
                     state.setPage(topPage);
@@ -301,7 +478,8 @@ public final class PdfViewerView {
                 }
             }
             if (primary) {
-                mainVm.notifyActivePageChanged(top);
+                mainVm.notifyActivePageChanged(
+                        keepFacingPage ? state.getPage() - 1 : top);
             }
         }
     }

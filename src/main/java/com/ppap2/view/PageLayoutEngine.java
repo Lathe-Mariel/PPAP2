@@ -111,12 +111,31 @@ final class PageLayoutEngine extends Region {
         if (mode == PageLayout.SINGLE) {
             return slots.isEmpty() ? -1 : slots.get(0).pageIndex;
         }
+        // プログラムでページ先頭へスクロールした際、直前ページの下端が
+        // ビューポート上端とわずかに重なって（丸め誤差）前ページが「最上位」に
+        // なることがある。上端から少し内側で判定して誤検出を防ぐ。
+        double margin = Math.min(1.0, Math.max(0, visibleRect.getHeight() / 4));
+        Rectangle2D probe = new Rectangle2D(
+                visibleRect.getMinX(),
+                visibleRect.getMinY() + margin,
+                visibleRect.getWidth(),
+                Math.max(0, visibleRect.getHeight() - margin));
         for (Slot slot : slots) {
-            if (visibleRect.intersects(slot.x, slot.y, slot.w, slot.h)) {
+            if (probe.intersects(slot.x, slot.y, slot.w, slot.h)) {
                 return slot.pageIndex;
             }
         }
         return -1;
+    }
+
+    /** 指定ページ（0始まり）のスロットが可視範囲と重なっているか。 */
+    boolean isPageVisible(int pageIndex) {
+        for (Slot slot : slots) {
+            if (slot.pageIndex == pageIndex) {
+                return visibleRect.intersects(slot.x, slot.y, slot.w, slot.h);
+            }
+        }
+        return false;
     }
 
     /** スクロール位置合わせ用：スロット上端のY座標（エンジンlocal、余白GAP分上）。 */

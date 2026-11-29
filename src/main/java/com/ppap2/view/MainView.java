@@ -4,7 +4,6 @@ import java.io.File;
 import java.nio.file.Path;
 import java.text.MessageFormat;
 import java.util.List;
-import java.util.function.UnaryOperator;
 
 import com.ppap2.adapter.AppPreferences;
 import com.ppap2.model.PdfAnnotationObject;
@@ -30,7 +29,6 @@ import javafx.scene.control.RadioMenuItem;
 import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.TextField;
-import javafx.scene.control.TextFormatter;
 import javafx.scene.control.TextInputControl;
 import javafx.scene.control.Toggle;
 import javafx.scene.control.ToggleGroup;
@@ -41,17 +39,14 @@ import javafx.scene.input.KeyCombination;
 import javafx.scene.input.TransferMode;
 import javafx.scene.Node;
 import javafx.geometry.Insets;
-import javafx.geometry.Pos;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
-import javafx.util.StringConverter;
 
 /**
  * アプリケーションのメインウィンドウ。
@@ -82,14 +77,6 @@ public class MainView {
     private CheckMenuItem workListItem;
     private CheckMenuItem redlineListItem;
     private final Menu recentMenu;
-    private final ComboBox<Double> zoomCombo;
-    private final TextField pageField;
-    private final Label pageCountLabel;
-    /** ページ戻り・進みボタン（改修: フローティングパネル内に配置）。 */
-    private final Button prevButton;
-    private final Button nextButton;
-    /** PDF表示領域下部のフローティングパネル（ズーム・ページ設定・改修）。 */
-    private final FloatingPanelView floatingPanel;
     private final ThumbnailViewModel thumbnailVm = new ThumbnailViewModel();
 
     public MainView(Stage stage) {
@@ -111,39 +98,10 @@ public class MainView {
 
         splitControlBar = buildSplitControlBar();
 
-        // 改修: ページ移動・ズーム設定コントロールは下部のフローティングパネルへ移動
-        prevButton = new Button("‹");
-        prevButton.getStyleClass().add("page-nav");
-        prevButton.setOnAction(e -> vm.getViewer().previousPage());
-        nextButton = new Button("›");
-        nextButton.getStyleClass().add("page-nav");
-        nextButton.setOnAction(e -> vm.getViewer().nextPage());
-
-        zoomCombo = buildZoomCombo();
-        pageField = new TextField("1");
-        pageCountLabel = new Label("/ 0");
-        stylePageControls();
-        floatingPanel = new FloatingPanelView(
-                prevButton, pageField, pageCountLabel, nextButton,
-                buildFloatingSeparator(), zoomCombo);
-        installFloatingTriggers();
-
-        // PDF表示領域（分割ビューア）の上にフローティングパネルを重ねる
-        // 改修: パネルは表示エリアの最下部・幅は表示エリアの80%・高さは30px程度
-        StackPane viewerStack = new StackPane(splitPane, floatingPanel.getNode());
-        StackPane.setAlignment(floatingPanel.getNode(), Pos.BOTTOM_CENTER);
-        javafx.scene.layout.Region panelRegion =
-                (javafx.scene.layout.Region) floatingPanel.getNode();
-        panelRegion.prefWidthProperty().bind(
-                viewerStack.widthProperty().multiply(0.8));
-        panelRegion.setPrefHeight(30);
-        panelRegion.setMinHeight(30);
-        panelRegion.setMaxHeight(30);
-
         VBox centerBox = new VBox();
         centerBox.getStyleClass().add("viewer-center");
-        centerBox.getChildren().addAll(splitControlBar, viewerStack);
-        VBox.setVgrow(viewerStack, Priority.ALWAYS);
+        centerBox.getChildren().addAll(splitControlBar, splitPane);
+        VBox.setVgrow(splitPane, Priority.ALWAYS);
 
         toolPanel = new ToolPanelView(vm.getToolPanel(), vm.getUndoRedo());
         // 「×」閉じボタン → メニュー項目を非選択に（updateRightPanel 経由で非表示）
@@ -675,103 +633,6 @@ public class MainView {
         return bar;
     }
 
-    // -------------------------------------------------------------- toolbar
-
-    private ComboBox<Double> buildZoomCombo() {
-        ComboBox<Double> combo = new ComboBox<Double>();
-        combo.getStyleClass().add("zoom-combo");
-        combo.setEditable(true);
-        combo.setPrefWidth(84);
-        for (double preset : ZOOM_PRESETS) {
-            combo.getItems().add(preset);
-        }
-        StringConverter<Double> converter = new StringConverter<>() {
-            @Override
-            public String toString(Double value) {
-                if (value == null) {
-                    return "";
-                }
-                return MessageFormat.format("{0,number,percent}", value);
-            }
-
-            @Override
-            public Double fromString(String text) {
-                if (text == null || text.isBlank()) {
-                    return null;
-                }
-                try {
-                    String t = text.replace("%", "").trim();
-                    double v = Double.parseDouble(t);
-                    // "0.5" や "1" は倍率、"150"（"150%"）は百分率として 1/100 に変換する
-                    return t.contains(".") || v <= 1 ? v : v / 100.0;
-                } catch (NumberFormatException e) {
-                    return null;
-                }
-            }
-        };
-        combo.setConverter(converter);
-        // ドロップダウン選択でも Enter 確定でも、JavaFX 21 では ActionEvent の発火時に
-        // コンボボックスの value へは確定値が反映済み（エディタテキストの更新はそれより後）。
-        // そのためテキストではなく value を参照する。
-        combo.setOnAction(e -> {
-            Double value = combo.getValue();
-            if (value != null) {
-                // 分割表示ではフォーカス中のビュー（拡大率はビューごとに独立）
-                vm.getViewer().setZoom(value, vm.getViewer().getActiveState());
-            } else {
-                // 解釈できない入力の場合は現在のズーム表示へ戻す
-                syncZoomEditor(vm.getViewer().getActiveState().getZoom());
-            }
-        });
-        return combo;
-    }
-
-    /** ページ移動・ページ数表示コントロールのスタイルと入力規則（改修: フローティング
-     * パネルへ移動したため、生成箇所から分離）。 */
-    private void stylePageControls() {
-        pageField.getStyleClass().add("page-field");
-        pageField.setPrefWidth(48);
-        TextFormatter<String> formatter = new TextFormatter<>((UnaryOperator<TextFormatter.Change>) change ->
-                change.getControlNewText().matches("\\d*") ? change : null);
-        pageField.setTextFormatter(formatter);
-        pageField.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
-            if (e.getCode() == KeyCode.ENTER) {
-                try {
-                    vm.getViewer().goToPage(Integer.parseInt(pageField.getText()));
-                } catch (NumberFormatException ignore) {
-                    // 不正入力は無視
-                }
-                e.consume();
-            }
-        });
-
-        pageCountLabel.getStyleClass().add("page-count");
-    }
-
-    /** フローティングパネル内のセパレーター。 */
-    private Region buildFloatingSeparator() {
-        Region separator = new Region();
-        separator.getStyleClass().add("toolbar-separator");
-        separator.setPrefWidth(2);
-        separator.setPrefHeight(22);
-        return separator;
-    }
-
-    /**
-     * フローティングパネルの表示トリガー（改修）。
-     * 画面スクロール（縦横）とズーム変更で表示し、4秒後に自動で隠れる。
-     */
-    private void installFloatingTriggers() {
-        // パネル外クリックで非表示にする検出はシーン確定後に付け外す
-        root.sceneProperty().addListener((o, ov, scene) -> floatingPanel.attach(scene));
-        // スクロール: 各ビューアのスクロール位置（縦・横）の変化で表示
-        for (PdfViewerView view : new PdfViewerView[]{viewerA, viewerB}) {
-            javafx.scene.control.ScrollPane sp = view.getScrollPane();
-            sp.vvalueProperty().addListener((o, ov, nv) -> floatingPanel.showTransient());
-            sp.hvalueProperty().addListener((o, ov, nv) -> floatingPanel.showTransient());
-        }
-    }
-
     // ------------------------------------------------------------- bindings
 
     /**
@@ -823,38 +684,18 @@ public class MainView {
         statusBar.messageProperty().bind(vm.statusMessageProperty());
         statusBar.textInfoStatusProperty().bind(vm.textInfoStatusProperty());
 
-        vm.getViewer().pageCountProperty().addListener((o, ov, nv) -> {
-            pageCountLabel.setText("/ " + nv.intValue());
-            updateStatusBarPage();
-        });
+        vm.getViewer().pageCountProperty().addListener((o, ov, nv) ->
+                updateStatusBarPage());
         state.pageProperty().addListener((o, ov, nv) -> {
-            if (!pageField.isFocused()) {
-                pageField.setText(String.valueOf(nv.intValue()));
-            }
             thumbnailVm.setCurrentPage(nv.intValue());
             updateStatusBarPage();
         });
-        // ズームエディタはアクティブビュー（フォーカス中）の拡大率を表示する
+        // ステータスバーのページ・ズーム表示を更新する
         PdfViewerViewModel viewer = vm.getViewer();
-        viewer.getViewA().zoomProperty().addListener((o, ov, nv) -> {
-            if (viewer.getActiveState() == viewer.getViewA()) {
-                syncZoomEditor(nv.doubleValue());
-            }
-            updateStatusBarPage();
-            // 改修: ズーム変更でフローティングパネルを表示
-            floatingPanel.showTransient();
-        });
-        viewer.getViewB().zoomProperty().addListener((o, ov, nv) -> {
-            if (viewer.getActiveState() == viewer.getViewB()) {
-                syncZoomEditor(nv.doubleValue());
-            }
-            // 改修: ズーム変更でフローティングパネルを表示
-            floatingPanel.showTransient();
-        });
-        viewer.activeStateProperty().addListener((o, ov, nv) ->
-                syncZoomEditor(nv == null ? 1.0 : nv.getZoom()));
-        syncZoomEditor(viewer.getActiveState().getZoom());
-        pageCountLabel.setText("/ " + vm.getViewer().getPageCount());
+        viewer.getViewA().zoomProperty().addListener((o, ov, nv) ->
+                updateStatusBarPage());
+        viewer.getViewB().zoomProperty().addListener((o, ov, nv) ->
+                updateStatusBarPage());
         thumbnailVm.setCurrentPage(state.getPage());
         updateStatusBarPage();
 
@@ -869,14 +710,6 @@ public class MainView {
         vm.structureVersionProperty().addListener((o, ov, nv) ->
                 thumbnailVm.rebuild(vm.getViewer().getDocument()));
         thumbnailVm.rebuild(vm.getViewer().getDocument());
-    }
-
-    private void syncZoomEditor(double zoom) {
-        // ホイールやメニューでズームが変わった場合も combo の value を同期しておく。
-        // 同期しないと、同一プリセットを再選択したときに value が変化せず
-        // ActionEvent が発火しない（ズームが変わらない）ことがある。
-        zoomCombo.setValue(zoom);
-        zoomCombo.getEditor().setText(MessageFormat.format("{0,number,percent}", zoom));
     }
 
     private void updateStatusBarPage() {
