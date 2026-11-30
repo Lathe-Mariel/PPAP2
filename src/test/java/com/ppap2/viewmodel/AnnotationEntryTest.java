@@ -12,7 +12,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
+import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationHighlight;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationSquare;
 import org.junit.jupiter.api.Test;
 
 import com.ppap2.model.LineEnding;
@@ -203,6 +205,23 @@ class AnnotationEntryTest {
         MainViewModel.updateEditedAnnotations(edited, List.of(a));
 
         assertTrue(edited.contains(a));
+    }
+
+    @Test
+    void entryAuthorUsesCommentAuthorOrPdfTitle() {
+        CommentAnnotation comment = new CommentAnnotation(RECT, "x", "編集者A",
+                LocalDateTime.now(), CommentStatus.OPEN, RED);
+        assertEquals("編集者A", MainViewModel.entryAuthor(comment),
+                "コメントはモデルの作成者を使う");
+
+        PDAnnotationSquare original = new PDAnnotationSquare();
+        original.getCOSObject().setString(COSName.T, "編集者B");
+        SquareAnnotation square = new SquareAnnotation(original, RECT, RED, 1f);
+        assertEquals("編集者B", MainViewModel.entryAuthor(square),
+                "その他の annotation は PDF の /T を使う");
+
+        assertEquals("", MainViewModel.entryAuthor(
+                new SquareAnnotation(RECT, RED, 1f)), "作成者が無ければ空");
     }
 
     @Test

@@ -357,6 +357,32 @@
     -fx-border-radius: 3;
 }
 
+/* 赤入れ一覧の編集者絞り込みコンボボックス（改修） */
+.annotation-author-combo {
+    -fx-background-color: #3c3f41;
+    -fx-border-color: #5c5f62;
+    -fx-border-radius: 3;
+    -fx-background-radius: 3;
+}
+
+.annotation-author-combo > .list-cell {
+    -fx-text-fill: #dddddd;
+    -fx-background-color: transparent;
+    -fx-padding: 2 4 2 4;
+}
+
+.annotation-author-combo .arrow {
+    -fx-background-color: #dddddd;
+}
+
+/* 編集可能なコンボボックスの入力欄（改修） */
+.annotation-author-combo .text-field {
+    -fx-background-color: transparent;
+    -fx-text-fill: #dddddd;
+    -fx-prompt-text-fill: #999999;
+    -fx-padding: 2 4 2 4;
+}
+
 /* PDF側で選択した項目を一覧でも明確にハイライトする（改修）。
    一覧がフォーカスを持たない場合も同じ色で表示する。 */
 .annotation-list .list-cell:filled:selected,
@@ -768,6 +794,16 @@
 .splash-check {
     -fx-text-fill: #000000;
     -fx-font-size: 12px;
+}
+
+/* スプラッシュのマスコット（Tux）の白枠（改修） */
+.splash-tux {
+    -fx-background-color: #ffffff;
+    -fx-border-color: #6b6b6b;
+    -fx-border-width: 1;
+    -fx-background-radius: 4;
+    -fx-border-radius: 4;
+    -fx-padding: 4;
 }
 
 /* ------------------------------------------------ settings dialog */

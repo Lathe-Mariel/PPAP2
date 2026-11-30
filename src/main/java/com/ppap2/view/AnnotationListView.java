@@ -3,14 +3,19 @@ package com.ppap2.view;
 import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.viewmodel.MainViewModel;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.collections.ListChangeListener;
 import javafx.collections.ObservableList;
+import javafx.collections.transformation.FilteredList;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Group;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.ContextMenu;
@@ -18,6 +23,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
 import javafx.scene.control.MenuItem;
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.Tooltip;
 import javafx.scene.image.Image;
@@ -29,6 +35,8 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
+import javafx.scene.shape.Circle;
+import javafx.scene.shape.Line;
 
 /**
  * annotation の一覧パネル（改修）。赤入れ一覧と作業一覧で共用する。
@@ -47,6 +55,16 @@ public final class AnnotationListView {
     private final ObservableList<MainViewModel.AnnotationEntry> entries;
     private final VBox root = new VBox();
     private final ListView<MainViewModel.AnnotationEntry> list;
+    /** 編集者名で絞り込んだ表示用リスト（改修）。 */
+    private final FilteredList<MainViewModel.AnnotationEntry> filtered;
+    /** 編集者絞り込みのコンボボックス（赤入れ一覧・改修）。 */
+    private final ComboBox<String> authorCombo = new ComboBox<>();
+    /** 編集者絞り込みがONか（改修）。 */
+    private final BooleanProperty authorSearchOn = new SimpleBooleanProperty(false);
+    /** コンボボックスの項目を再構築中か（選択変更でフィルタを二重適用しない）。 */
+    private boolean updatingAuthorChoices;
+    /** 「すべての編集者」を表す項目。 */
+    private static final String ALL_EDITORS = "（すべて）";
     /** 作業一覧として表示するか（右クリックの「取り消し」を出す・改修）。 */
     private final boolean workListMode;
     /** ポップアップノートを一覧に表示するか（赤入れ一覧の右上トグル）。 */
@@ -89,7 +107,8 @@ public final class AnnotationListView {
         this.workListMode = workListMode;
         root.getStyleClass().add("annotation-list-panel");
 
-        list = new ListView<>(entries);
+        filtered = new FilteredList<>(entries, entry -> true);
+        list = new ListView<>(filtered);
         list.getStyleClass().add("annotation-list");
         if (withCommentToggle) {
             // 赤入れ一覧は横スクロールバーを出さず、長い文字列を折り返して表示する
@@ -121,7 +140,7 @@ public final class AnnotationListView {
         Label titleLabel = new Label();
         titleLabel.getStyleClass().add("panel-title");
         titleLabel.textProperty().bind(Bindings.createStringBinding(
-                () -> title + " (" + entries.size() + ")", entries));
+                () -> title + " (" + filtered.size() + ")", filtered));
         if (workListMode) {
             // 作業一覧のタイトルに説明をツールチップ表示する（改修）
             titleLabel.setTooltip(new Tooltip("現在のPDFファイルを開いてから行った作業"));
@@ -131,17 +150,36 @@ public final class AnnotationListView {
         }
         header.getChildren().add(0, titleLabel);
         if (withCommentToggle) {
+            // 検索ボタン（虫眼鏡）はコメント表示アイコンの左隣に置く
+            header.getChildren().add(header.getChildren().size() - 1,
+                    buildAuthorSearchToggle());
             header.getChildren().add(header.getChildren().size() - 1,
                     buildCommentToggle());
         }
-        root.getChildren().addAll(header, list);
+        // 編集者絞り込みのコンボボックス（検索ONのときだけ表示・改修）
+        authorCombo.getStyleClass().add("annotation-author-combo");
+        authorCombo.setMaxWidth(Double.MAX_VALUE);
+        // キーボード入力でも編集者名を指定できる（改修）
+        authorCombo.setEditable(true);
+        authorCombo.setPromptText("編集者名を入力または選択");
+        authorCombo.setVisible(false);
+        authorCombo.setManaged(false);
+        authorCombo.getEditor().textProperty().addListener((o, ov, nv) -> {
+            if (!updatingAuthorChoices) {
+                applyAuthorFilter();
+            }
+        });
+        root.getChildren().addAll(header, authorCombo, list);
+        refreshAuthorChoices();
 
         // PDF上で annotation を選択したら、一覧の該当アイテムをハイライトする
         vm.getAnnotations().getSelection().addListener(
                 (ListChangeListener<PdfAnnotationObject>) c -> syncSelectionToList());
-        // 一覧はコマンド実行のたびに作り直されるため、再構築後に選択を復元する
-        entries.addListener(
-                (ListChangeListener<MainViewModel.AnnotationEntry>) c -> scheduleSyncSelection());
+        // 一覧はコマンド実行のたびに作り直されるため、編集者候補と選択を更新する
+        entries.addListener((ListChangeListener<MainViewModel.AnnotationEntry>) c -> {
+            refreshAuthorChoices();
+            scheduleSyncSelection();
+        });
         syncSelectionToList();
     }
 
@@ -167,9 +205,107 @@ public final class AnnotationListView {
         return toggle;
     }
 
+    /** 編集者名で絞り込む検索トグル（虫眼鏡・改修）。 */
+    private ToggleButton buildAuthorSearchToggle() {
+        Circle lens = new Circle(6, 6, 4);
+        lens.setFill(Color.TRANSPARENT);
+        lens.setStroke(Color.web("#dddddd"));
+        lens.setStrokeWidth(1.3);
+        Line handle = new Line(9, 9, 12.5, 12.5);
+        handle.setStroke(Color.web("#dddddd"));
+        handle.setStrokeWidth(1.6);
+        Group icon = new Group(lens, handle);
+        icon.setMouseTransparent(true);
+        ToggleButton toggle = new ToggleButton();
+        toggle.setGraphic(icon);
+        toggle.getStyleClass().add("panel-icon-button");
+        toggle.setTooltip(new Tooltip("編集者で絞り込む"));
+        toggle.selectedProperty().addListener((o, ov, nv) -> setAuthorSearchActive(nv));
+        return toggle;
+    }
+
+    /** 編集者絞り込みのON/OFFを反映する（改修）。 */
+    private void setAuthorSearchActive(boolean active) {
+        authorSearchOn.set(active);
+        authorCombo.setVisible(active);
+        authorCombo.setManaged(active);
+        if (active) {
+            refreshAuthorChoices();
+            Platform.runLater(authorCombo::requestFocus);
+        } else {
+            // OFF時は「すべて」に戻して絞り込みを解除する
+            updatingAuthorChoices = true;
+            try {
+                authorCombo.setValue(ALL_EDITORS);
+            } finally {
+                updatingAuthorChoices = false;
+            }
+            applyAuthorFilter();
+        }
+    }
+
+    /**
+     * PDF内のオブジェクトから編集者名を収集し、コンボボックスへ並べる（改修）。
+     * 現在の選択が残っていれば維持し、無ければ「すべて」を選ぶ。
+     */
+    private void refreshAuthorChoices() {
+        String selected = authorCombo.getEditor().getText();
+        List<String> authors = new ArrayList<>();
+        for (MainViewModel.AnnotationEntry entry : entries) {
+            String author = MainViewModel.entryAuthor(entry.annotation()).strip();
+            if (!author.isEmpty()
+                    && authors.stream().noneMatch(a -> a.equalsIgnoreCase(author))) {
+                authors.add(author);
+            }
+        }
+        authors.sort(String.CASE_INSENSITIVE_ORDER);
+        updatingAuthorChoices = true;
+        try {
+            authorCombo.getItems().setAll(ALL_EDITORS);
+            authorCombo.getItems().addAll(authors);
+            authorCombo.setValue(matchingAuthor(authors, selected));
+        } finally {
+            updatingAuthorChoices = false;
+        }
+        applyAuthorFilter();
+    }
+
+    /**
+     * 入力中／選択中の編集者名が候補にあればその表記を、無ければ入力を保持する。
+     * 空なら「すべて」を返す。
+     */
+    private static String matchingAuthor(List<String> authors, String selected) {
+        if (selected == null || selected.isBlank() || ALL_EDITORS.equals(selected)) {
+            return ALL_EDITORS;
+        }
+        for (String author : authors) {
+            if (author.equalsIgnoreCase(selected.strip())) {
+                return author;
+            }
+        }
+        // キーボード入力中の検索語は候補外でも維持する
+        return selected;
+    }
+
+    /** コンボボックスの入力・選択で赤入れ一覧を絞り込む（改修）。 */
+    private void applyAuthorFilter() {
+        String query = authorCombo.getEditor().getText();
+        String normalized = query == null ? "" : query.strip();
+        boolean active = authorSearchOn.get() && !normalized.isEmpty()
+                && !ALL_EDITORS.equals(normalized);
+        if (!active) {
+            filtered.setPredicate(entry -> true);
+        } else {
+            String lower = normalized.toLowerCase(java.util.Locale.ROOT);
+            filtered.setPredicate(entry -> MainViewModel.entryAuthor(entry.annotation())
+                    .strip().toLowerCase(java.util.Locale.ROOT).contains(lower));
+        }
+        scheduleSyncSelection();
+    }
+
     /** 可変高さセルの再計算のため、末尾までスクロールして先頭（元の位置）へ戻す。 */
     private void primeCellHeights() {
-        int count = entries.size();
+        int count = list.getItems().size();
         if (count <= 1) {
             return;
         }
@@ -199,7 +335,7 @@ public final class AnnotationListView {
     private void syncSelectionToList() {
         MainViewModel.AnnotationEntry current = list.getSelectionModel().getSelectedItem();
         MainViewModel.AnnotationEntry target = MainViewModel.findEntryForSelection(
-                entries, vm.getAnnotations().getSelection(), current);
+                list.getItems(), vm.getAnnotations().getSelection(), current);
         if (target == current) {
             // 既に選択中の行はスクロールしない（クリック時に一覧が動くのを防ぐ）
             return;
@@ -211,7 +347,7 @@ public final class AnnotationListView {
     private void setListSelection(MainViewModel.AnnotationEntry target) {
         syncing = true;
         try {
-            if (target == null) {
+            if (target == null || !list.getItems().contains(target)) {
                 list.getSelectionModel().clearSelection();
             } else {
                 list.getSelectionModel().select(target);

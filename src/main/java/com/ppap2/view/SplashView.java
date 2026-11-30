@@ -8,7 +8,10 @@ import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import javafx.scene.input.MouseEvent;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
@@ -72,7 +75,18 @@ final class SplashView {
         CheckBox skipCheck = new CheckBox("次から表示しない");
         skipCheck.getStyleClass().add("splash-check");
 
-        VBox box = new VBox(4, title, subtitle, skipCheck);
+        // 改修: マスコット（Tux）をタイトルの左側に表示する
+        ImageView tux = new ImageView(new Image(
+                SplashView.class.getResourceAsStream("/image/Tux.png")));
+        tux.setFitHeight(120);
+        tux.setPreserveRatio(true);
+        tux.setSmooth(true);
+        StackPane tuxCard = new StackPane(tux);
+        tuxCard.getStyleClass().add("splash-tux");
+        HBox titleRow = new HBox(12, tuxCard, title);
+        titleRow.setAlignment(Pos.CENTER);
+
+        VBox box = new VBox(4, titleRow, subtitle, skipCheck);
         box.setAlignment(Pos.CENTER);
         StackPane root = new StackPane(box);
         root.getStyleClass().add("splash-pane");

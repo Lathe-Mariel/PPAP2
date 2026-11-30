@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
 
 import com.ppap2.adapter.AppPreferences;
@@ -678,6 +679,23 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             return image.getFormat().toUpperCase(java.util.Locale.ROOT);
         }
         return "";
+    }
+
+    /**
+     * 一覧の絞り込みに使う編集者名（改修）。
+     *
+     * <p>コメントはモデルの作成者、その他の annotation は PDF の /T（Title）を使う。</p>
+     */
+    public static String entryAuthor(PdfAnnotationObject annotation) {
+        if (annotation == null) {
+            return "";
+        }
+        if (annotation instanceof CommentAnnotation comment) {
+            return comment.getAuthor();
+        }
+        return annotation.getOriginal()
+                .map(original -> original.getCOSObject().getString(COSName.T))
+                .orElse("");
     }
 
     /**
