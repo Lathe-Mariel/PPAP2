@@ -16,8 +16,8 @@ public final class SearchHit {
     private final Rectangle2D bounds;
     /** リンタワード（通常検索・特殊リンタでは null）。 */
     private final LinterWord linterWord;
-    /** 特殊リンタ（クーリエ・上付き）の固定色。通常検索・ワードリンタでは null。 */
-    private final Color highlightColor;
+    /** 特殊リンタ（クーリエ・上付き・図写真表リスト）の色。通常検索・ワードリンタでは null。 */
+    private Color highlightColor;
     /** 一致箇所の前の文字列（最大 {@link #CONTEXT_CHARS} 文字・改修）。 */
     private final String contextBefore;
     /** 一致箇所の後の文字列（最大 {@link #CONTEXT_CHARS} 文字・改修）。 */
@@ -84,6 +84,13 @@ public final class SearchHit {
      */
     public Color getHighlightColor() {
         return linterWord != null ? linterWord.getColor() : highlightColor;
+    }
+
+    /** 特殊リンタの色を変更する（設定で色を変えたとき・改修）。 */
+    public void setHighlightColor(Color color) {
+        if (linterWord == null) {
+            this.highlightColor = color;
+        }
     }
 
     /** 一致箇所の前の文字列（最大 {@link #CONTEXT_CHARS} 文字）。 */
