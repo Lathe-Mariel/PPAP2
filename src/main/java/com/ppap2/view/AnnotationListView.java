@@ -13,9 +13,11 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
+import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.Tooltip;
 import javafx.scene.image.Image;
@@ -45,6 +47,8 @@ public final class AnnotationListView {
     private final ObservableList<MainViewModel.AnnotationEntry> entries;
     private final VBox root = new VBox();
     private final ListView<MainViewModel.AnnotationEntry> list;
+    /** 作業一覧として表示するか（右クリックの「取り消し」を出す・改修）。 */
+    private final boolean workListMode;
     /** ポップアップノートを一覧に表示するか（赤入れ一覧の右上トグル）。 */
     private final BooleanProperty showNotes = new SimpleBooleanProperty(false);
     /** 一覧側から選択 → ジャンプの再入を防ぐフラグ。 */
@@ -57,7 +61,8 @@ public final class AnnotationListView {
     public AnnotationListView(MainViewModel vm,
             ObservableList<MainViewModel.AnnotationEntry> entries,
             String title, String emptyHint, Runnable onClose) {
-        this(vm, entries, title, emptyHint, onClose, false);
+        // 5引数版は作業一覧（右クリック「取り消し」あり）
+        this(vm, entries, title, emptyHint, onClose, false, true);
     }
 
     /**
@@ -72,8 +77,16 @@ public final class AnnotationListView {
             ObservableList<MainViewModel.AnnotationEntry> entries,
             String title, String emptyHint, Runnable onClose,
             boolean withCommentToggle) {
+        this(vm, entries, title, emptyHint, onClose, withCommentToggle, false);
+    }
+
+    private AnnotationListView(MainViewModel vm,
+            ObservableList<MainViewModel.AnnotationEntry> entries,
+            String title, String emptyHint, Runnable onClose,
+            boolean withCommentToggle, boolean workListMode) {
         this.vm = vm;
         this.entries = entries;
+        this.workListMode = workListMode;
         root.getStyleClass().add("annotation-list-panel");
 
         list = new ListView<>(entries);
@@ -96,7 +109,9 @@ public final class AnnotationListView {
         // 既に選択中の行を再クリックしてもジャンプできるようにする
         list.setOnMouseClicked(e -> {
             MainViewModel.AnnotationEntry selected = list.getSelectionModel().getSelectedItem();
-            if (e.getClickCount() == 1 && selected != null) {
+            // 右クリックはコンテキストメニュー（取り消し）用なのでジャンプしない（改修）
+            if (e.getButton() == javafx.scene.input.MouseButton.PRIMARY
+                    && e.getClickCount() == 1 && selected != null) {
                 jumpFromList(selected);
             }
         });
@@ -107,6 +122,10 @@ public final class AnnotationListView {
         titleLabel.getStyleClass().add("panel-title");
         titleLabel.textProperty().bind(Bindings.createStringBinding(
                 () -> title + " (" + entries.size() + ")", entries));
+        if (workListMode) {
+            // 作業一覧のタイトルに説明をツールチップ表示する（改修）
+            titleLabel.setTooltip(new Tooltip("現在のPDFファイルを開いてから行った作業"));
+        }
         header.getChildren().add(0, titleLabel);
         if (withCommentToggle) {
             header.getChildren().add(header.getChildren().size() - 1,
@@ -236,6 +255,9 @@ public final class AnnotationListView {
 
         private final Region swatch = new Region();
         private final Label meta = new Label();
+        /** 編集済み（作業一覧にも表示される）項目の目印（メタ情報の右側・改修）。 */
+        private final Label editedMark = new Label("＊");
+        private final HBox metaRow = new HBox(4);
         private final Label summary = new Label();
         private final Label note = new Label();
         private final Button copy = new Button();
@@ -246,6 +268,11 @@ public final class AnnotationListView {
         EntryCell() {
             swatch.getStyleClass().add("annotation-color-swatch");
             meta.getStyleClass().add("annotation-cell-meta");
+            // 編集済みの目印「＊」: メタ情報の右側に表示する
+            editedMark.getStyleClass().add("annotation-edited-mark");
+            Tooltip.install(editedMark, new Tooltip("編集済み"));
+            metaRow.setAlignment(Pos.CENTER_LEFT);
+            metaRow.getChildren().addAll(meta, editedMark);
             summary.getStyleClass().add("annotation-cell-text");
             summary.setWrapText(true);
             summary.setMaxWidth(Double.MAX_VALUE);
@@ -270,7 +297,7 @@ public final class AnnotationListView {
             copy.setPadding(Insets.EMPTY);
             copy.setTooltip(new Tooltip("ポップアップノートをコピー"));
             copy.setOnAction(e -> copyCurrentNote());
-            box.getChildren().addAll(meta, summary, note);
+            box.getChildren().addAll(metaRow, summary, note);
             HBox.setHgrow(box, Priority.ALWAYS);
             box.setMaxWidth(Double.MAX_VALUE);
             meta.setMaxWidth(Double.MAX_VALUE);
@@ -283,6 +310,20 @@ public final class AnnotationListView {
             // コピーアイコンは一覧の右端に寄りすぎないよう、少し内側に置く（改修）
             HBox.setMargin(copy, new Insets(0, 10, 0, 4));
             selectedProperty().addListener((o, ov, nv) -> updateCopyVisibility());
+            // 作業一覧: 右クリックで「取り消し」メニューを表示する（改修）
+            if (workListMode) {
+                setOnContextMenuRequested(e -> {
+                    MainViewModel.AnnotationEntry entry = getItem();
+                    if (entry == null) {
+                        return;
+                    }
+                    MenuItem cancel = new MenuItem("取り消し");
+                    cancel.setOnAction(ev -> vm.cancelWorkItem(entry));
+                    ContextMenu menu = new ContextMenu(cancel);
+                    ContextMenuTracker.show(menu, this, e.getScreenX(), e.getScreenY());
+                    e.consume();
+                });
+            }
         }
 
         @Override
@@ -294,11 +335,20 @@ public final class AnnotationListView {
                 setText(null);
                 return;
             }
-            meta.setText("p." + (entry.pageIndex() + 1) + "  •  " + entry.typeLabel());
+            String typeLabel = entry.deleted()
+                    ? "削除（" + entry.typeLabel() + "）" : entry.typeLabel();
+            meta.setText("p." + (entry.pageIndex() + 1) + "  •  " + typeLabel);
             String summaryText = entry.summary();
             summary.setText(summaryText);
             summary.setVisible(!summaryText.isEmpty());
             summary.setManaged(!summaryText.isEmpty());
+            // 削除済みの項目は少し薄く表示する
+            summary.setOpacity(entry.deleted() ? 0.6 : 1.0);
+            // 赤入れ一覧: 作業一覧にも表示される項目（編集・生成したもの）は、
+            // メタ情報の右側に「＊」を付けて編集済みであることを示す（改修）。
+            boolean editedWorkItem = !workListMode && vm.isWorkListItem(entry.annotation());
+            editedMark.setVisible(editedWorkItem);
+            editedMark.setManaged(editedWorkItem);
 
             currentNote = MainViewModel.entryPopupNote(entry.annotation());
             note.setText(currentNote);

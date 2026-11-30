@@ -5,9 +5,12 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -20,6 +23,9 @@ import com.ppap2.adapter.PdfAnnotationReader;
 import com.ppap2.adapter.PdfAnnotationWriter;
 import com.ppap2.adapter.PdfBoxDocumentAdapter;
 import com.ppap2.adapter.TextRectangleExtractor;
+import com.ppap2.command.CancelWorkCommand;
+import com.ppap2.command.CompositeCommand;
+import com.ppap2.command.DeleteObjectCommand;
 import com.ppap2.command.PageEditCommand;
 import com.ppap2.command.UndoManager;
 import com.ppap2.command.UndoableCommand;
@@ -64,7 +70,13 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
      * @param summary    一覧に表示する補足（本文・行数など。無い場合は空文字列）
      */
     public record AnnotationEntry(int pageIndex, PdfAnnotationObject annotation,
-            String typeLabel, String summary) {
+            String typeLabel, String summary, boolean deleted) {
+
+        /** 通常の（存在する）annotation の行。 */
+        public AnnotationEntry(int pageIndex, PdfAnnotationObject annotation,
+                String typeLabel, String summary) {
+            this(pageIndex, annotation, typeLabel, summary, false);
+        }
     }
 
     private final PdfBoxDocumentAdapter adapter = new PdfBoxDocumentAdapter();
@@ -90,6 +102,22 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     private final ObservableList<AnnotationEntry> workItems = FXCollections.observableArrayList();
     /** セッション内で編集した annotation（ドキュメントから消えたものは除外）。 */
     private final Set<PdfAnnotationObject> editedAnnotations = new LinkedHashSet<>();
+    /** セッション開始時（読込時・ページ追加時）の annotation 状態の複製（改修）。 */
+    private final Map<PdfAnnotationObject, PdfAnnotationObject> originalSnapshots =
+            new IdentityHashMap<>();
+    /** セッション中に生成した annotation（改修）。 */
+    private final Set<PdfAnnotationObject> createdAnnotations =
+            Collections.newSetFromMap(new IdentityHashMap<>());
+    /** 作業一覧の「取り消し」で作業前に戻した annotation（再編集まで一覧から除外・改修）。 */
+    private final Set<PdfAnnotationObject> canceledAnnotations =
+            Collections.newSetFromMap(new IdentityHashMap<>());
+    /** 削除された annotation の作業一覧情報（復元位置付き・改修）。 */
+    private final Map<PdfAnnotationObject, DeletedEntry> deletedAnnotations =
+            new LinkedHashMap<>();
+
+    /** 削除された annotation の作業一覧エントリ。 */
+    private record DeletedEntry(PdfPage page, PdfAnnotationObject annotation, int position) {
+    }
     /** リンタワード一覧（仕様16: 最大20件。永続化せずセッション内のみで管理）。 */
     private final ObservableList<LinterWord> linterWords = FXCollections.observableArrayList();
     private static final int MAX_LINTER_WORDS = 20;
@@ -201,22 +229,103 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     }
 
     private void refreshAfterCommand(UndoableCommand command) {
+        PdfDocument doc = viewer.getDocument();
         if (command instanceof PageEditCommand) {
             // 改修: ページ編集も未保存変更として扱う（終了・閉じる時の警告対象）
             markModified();
             // ページ構造が変わった操作: ページ数・表示・サムネイル・各種キャッシュを更新
-            PdfDocument doc = viewer.getDocument();
             annotations.select(null, null);
             viewer.refreshPageCount();
             textExtractor.invalidate();
             if (doc != null) {
                 renderCache.invalidateDocument(doc.getId());
+                // 追加されたページの annotation を作業前状態として記録する
+                captureMissingSnapshots(doc);
             }
             search.clearAll();
             structureVersion.set(structureVersion.get() + 1);
         }
+        if (doc != null) {
+            // 削除操作を作業一覧へ反映する（改修）
+            trackDeletions(command, doc);
+            // 削除の取り消し（復元）の Undo/Redo を削除一覧へ反映する
+            trackRestoreCancel(command);
+            // 「取り消し」で作業前に戻したオブジェクトは再編集まで一覧から除外する
+            registerCanceled(command);
+        }
         refreshWorkItems();
         refreshRedlines();
+    }
+
+    /** 削除コマンド（CompositeCommand 内も含む）の対象を作業一覧へ記録する（改修）。 */
+    private void trackDeletions(UndoableCommand command, PdfDocument doc) {
+        if (command instanceof DeleteObjectCommand delete) {
+            PdfPage page = delete.getPage();
+            if (!doc.getPages().contains(page)) {
+                return;
+            }
+            List<PdfAnnotationObject> targets = delete.getTargets();
+            List<Integer> positions = delete.getInsertPositions();
+            for (int i = 0; i < targets.size(); i++) {
+                PdfAnnotationObject target = targets.get(i);
+                if (page.getAnnotations().contains(target)) {
+                    // Undo/Redo で元に戻った → 削除一覧から外す
+                    deletedAnnotations.remove(target);
+                } else {
+                    int position = i < positions.size() ? positions.get(i) : -1;
+                    deletedAnnotations.put(target,
+                            new DeletedEntry(page, target, position));
+                }
+            }
+        } else if (command instanceof CompositeCommand composite) {
+            for (UndoableCommand child : composite.getCommands()) {
+                trackDeletions(child, doc);
+            }
+        }
+    }
+
+    /** 削除の取り消し（RESTORE）の Undo/Redo を削除一覧へ反映する（改修）。 */
+    private void trackRestoreCancel(UndoableCommand command) {
+        if (!(command instanceof CancelWorkCommand cancel)
+                || cancel.getMode() != CancelWorkCommand.Mode.RESTORE) {
+            return;
+        }
+        PdfPage page = cancel.getPage();
+        PdfAnnotationObject target = cancel.getTarget();
+        if (page.getAnnotations().contains(target)) {
+            // execute（復元）: 削除一覧から外す
+            deletedAnnotations.remove(target);
+        } else {
+            // undo（元に戻す）: 削除一覧へ戻す
+            deletedAnnotations.put(target,
+                    new DeletedEntry(page, target, cancel.getPosition()));
+        }
+    }
+
+    /** REVERT で差し替えたモデルを「作業取り消し済み」として記録する（改修）。 */
+    private void registerCanceled(UndoableCommand command) {
+        if (!(command instanceof CancelWorkCommand cancel)
+                || cancel.getMode() != CancelWorkCommand.Mode.REVERT) {
+            return;
+        }
+        PdfAnnotationObject restored = cancel.getRestored();
+        PdfDocument doc = viewer.getDocument();
+        if (restored == null || doc == null || !isPresent(doc, restored)) {
+            return;
+        }
+        if (canceledAnnotations.add(restored)) {
+            // 差し替え後のモデルにも作業前スナップショットを引き継ぐ
+            // （再度編集して「取り消し」できるようにする）
+            if (cancel.getSnapshot() != null) {
+                originalSnapshots.put(restored, cancel.getSnapshot());
+            }
+            // 再編集されたら作業一覧へ戻す
+            restored.addChangeListener(() -> {
+                if (canceledAnnotations.remove(restored)) {
+                    refreshWorkItems();
+                }
+            });
+        }
     }
 
     @Override
@@ -239,11 +348,28 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     }
 
     /**
-     * 作業一覧（ファイルを開いてから編集した項目、ページ順）。
+     * 作業一覧（ファイルを開いてから編集・削除した項目、ページ順）。
+     * 削除したオブジェクトは {@link AnnotationEntry#deleted()} が true の行として残る。
      * セッション内のみで管理し、永続化しない。
      */
     public ObservableList<AnnotationEntry> getWorkItems() {
         return workItems;
+    }
+
+    /**
+     * 指定の annotation が作業一覧に表示されている（＝このセッションで編集・生成され、
+     * 取り消しされていない）か（改修: 赤入れ一覧の太字表示用）。
+     */
+    public boolean isWorkListItem(PdfAnnotationObject annotation) {
+        if (annotation == null) {
+            return false;
+        }
+        for (AnnotationEntry entry : workItems) {
+            if (!entry.deleted() && entry.annotation() == annotation) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -279,7 +405,7 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     public void refreshWorkItems() {
         PdfDocument doc = viewer.getDocument();
         if (doc == null) {
-            editedAnnotations.clear();
+            clearWorkTracking();
             workItems.clear();
             return;
         }
@@ -288,15 +414,131 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             present.addAll(page.getAnnotations());
         }
         updateEditedAnnotations(editedAnnotations, present);
+        // セッション中に生成したオブジェクトを記録する
+        for (PdfAnnotationObject a : present) {
+            if (a.isDirty() && a.getOriginal().isEmpty()) {
+                createdAnnotations.add(a);
+            }
+        }
+        // 削除されたが再び存在するようになったもの（Undo等）は削除一覧から外す
+        deletedAnnotations.values().removeIf(e -> isPresent(doc, e.annotation()));
 
-        workItems.clear();
+        List<AnnotationEntry> entries = new ArrayList<>();
         for (int i = 0; i < doc.getPageCount(); i++) {
             for (PdfAnnotationObject a : doc.getPage(i).getAnnotations()) {
-                if (editedAnnotations.contains(a) && !(a instanceof UnsupportedAnnotation)) {
-                    workItems.add(new AnnotationEntry(i, a, entryTypeLabel(a), entrySummary(a)));
+                if (editedAnnotations.contains(a) && !(a instanceof UnsupportedAnnotation)
+                        && !canceledAnnotations.contains(a)) {
+                    entries.add(new AnnotationEntry(i, a, entryTypeLabel(a), entrySummary(a)));
                 }
             }
         }
+        // 削除されたオブジェクトも作業一覧に表示する（改修）
+        for (DeletedEntry deleted : deletedAnnotations.values()) {
+            int pageIndex = doc.getPages().indexOf(deleted.page());
+            if (pageIndex < 0
+                    || deleted.annotation() instanceof UnsupportedAnnotation) {
+                continue;
+            }
+            entries.add(new AnnotationEntry(pageIndex, deleted.annotation(),
+                    entryTypeLabel(deleted.annotation()), entrySummary(deleted.annotation()),
+                    true));
+        }
+        entries.sort(Comparator.comparingInt(AnnotationEntry::pageIndex));
+        workItems.setAll(entries);
+    }
+
+    /** 作業一覧の追跡状態をクリアする（読込・クローズ時・改修）。 */
+    private void clearWorkTracking() {
+        editedAnnotations.clear();
+        originalSnapshots.clear();
+        createdAnnotations.clear();
+        canceledAnnotations.clear();
+        deletedAnnotations.clear();
+    }
+
+    /** 現在存在しない annotation か。 */
+    private static boolean isPresent(PdfDocument doc, PdfAnnotationObject target) {
+        for (PdfPage page : doc.getPages()) {
+            if (page.getAnnotations().contains(target)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * セッション開始時の annotation 状態を複製して保持する（改修）。
+     * 読込後とページ追加後に呼び、まだ記録していない annotation を対象にする。
+     */
+    private void captureMissingSnapshots(PdfDocument doc) {
+        for (PdfPage page : doc.getPages()) {
+            for (PdfAnnotationObject a : page.getAnnotations()) {
+                if (a instanceof UnsupportedAnnotation || originalSnapshots.containsKey(a)
+                        || createdAnnotations.contains(a)) {
+                    continue;
+                }
+                if (a.getOriginal().isEmpty()) {
+                    createdAnnotations.add(a);
+                    continue;
+                }
+                PdfAnnotationObject snapshot = a.copy();
+                if (snapshot != null) {
+                    snapshot.setGroupId(a.getGroupId().orElse(null));
+                    originalSnapshots.put(a, snapshot);
+                }
+            }
+        }
+    }
+
+    /**
+     * 作業一覧のアイテムの「取り消し」（改修）。
+     *
+     * <ul>
+     *   <li>削除された項目: 元の位置へ復元する</li>
+     *   <li>このセッションで生成された項目: オブジェクトを削除する</li>
+     *   <li>既存オブジェクトの編集: 作業前（読込時）の状態へ戻す</li>
+     * </ul>
+     */
+    public void cancelWorkItem(AnnotationEntry entry) {
+        PdfDocument doc = viewer.getDocument();
+        if (doc == null || entry == null) {
+            return;
+        }
+        annotations.select(null, null);
+        if (entry.deleted()) {
+            DeletedEntry deleted = deletedAnnotations.get(entry.annotation());
+            PdfPage page = deleted != null ? deleted.page()
+                    : pageByIndex(doc, entry.pageIndex());
+            if (page == null || !doc.getPages().contains(page)) {
+                return;
+            }
+            int position = deleted == null ? -1 : deleted.position();
+            undoManager.execute(CancelWorkCommand.restore(page, entry.annotation(), position));
+            return;
+        }
+        PdfPage page = pageOf(entry.annotation());
+        if (page == null) {
+            return;
+        }
+        PdfAnnotationObject target = entry.annotation();
+        if (createdAnnotations.contains(target)) {
+            // この作業で生成されたオブジェクト → 削除
+            undoManager.execute(CancelWorkCommand.delete(page, target));
+            return;
+        }
+        PdfAnnotationObject snapshot = originalSnapshots.get(target);
+        if (snapshot != null) {
+            // 既存オブジェクト → 作業前の状態へ戻す
+            undoManager.execute(CancelWorkCommand.revert(page, target, snapshot));
+        }
+    }
+
+    /** ページ番号（0始まり）からページを取得する。範囲外は null。 */
+    private static PdfPage pageByIndex(PdfDocument doc, int pageIndex) {
+        if (pageIndex < 0 || pageIndex >= doc.getPageCount()) {
+            return null;
+        }
+        return doc.getPage(pageIndex);
     }
 
     /**
@@ -323,7 +565,12 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             return;
         }
         viewer.goToPage(entry.pageIndex() + 1);
-        annotations.select(entry.annotation(), doc.getPage(entry.pageIndex()));
+        if (entry.deleted()) {
+            // 削除済みの項目はページへ移動するだけ（選択対象が存在しない）
+            annotations.select(null, null);
+        } else {
+            annotations.select(entry.annotation(), doc.getPage(entry.pageIndex()));
+        }
     }
 
     /** 一覧（赤入れ一覧・作業一覧）の種別表示名。 */
@@ -520,8 +767,10 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
                     viewer.setDocument(doc);
                     currentFile.set(path);
                     modified.set(false);
-                    // 作業一覧はセッション内の情報なので、新しいファイルを開いたら破棄する
-                    editedAnnotations.clear();
+                    // 作業一覧はセッション内の情報なので、新しいファイルを開いたら破棄する。
+                    // 作業前状態のスナップショットを取り直す（改修）。
+                    clearWorkTracking();
+                    captureMissingSnapshots(doc);
                     refreshWorkItems();
                     refreshRedlines();
                     AppPreferences.addRecentFile(path);

@@ -38,4 +38,9 @@ public final class CompositeCommand implements UndoableCommand {
     public String getDescription() {
         return description;
     }
+
+    /** 構成するコマンド（作業一覧の削除追跡用・改修）。 */
+    public List<UndoableCommand> getCommands() {
+        return List.copyOf(commands);
+    }
 }

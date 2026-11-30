@@ -50,4 +50,19 @@ public final class DeleteObjectCommand implements UndoableCommand {
     public String getDescription() {
         return targets.size() == 1 ? "削除" : "削除（" + targets.size() + "オブジェクト）";
     }
+
+    /** 削除対象のページ（作業一覧の削除追跡用・改修）。 */
+    public PdfPage getPage() {
+        return page;
+    }
+
+    /** 削除対象の annotation（作業一覧の削除追跡用・改修）。 */
+    public List<PdfAnnotationObject> getTargets() {
+        return List.copyOf(targets);
+    }
+
+    /** 各対象の削除前の挿入位置（作業一覧からの復元用・改修）。 */
+    public List<Integer> getInsertPositions() {
+        return List.copyOf(insertPositions);
+    }
 }

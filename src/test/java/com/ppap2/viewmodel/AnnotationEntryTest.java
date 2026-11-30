@@ -206,6 +206,22 @@ class AnnotationEntryTest {
     }
 
     @Test
+    void workListItemMatchesAnnotationForRedlineBoldDisplay() {
+        MainViewModel vm = new MainViewModel();
+        try {
+            CommentAnnotation a = comment("A");
+            CommentAnnotation b = comment("B");
+            vm.getWorkItems().add(new MainViewModel.AnnotationEntry(0, a, "コメント", "A"));
+
+            assertTrue(vm.isWorkListItem(a), "作業一覧にあるannotationはtrue");
+            assertFalse(vm.isWorkListItem(b), "作業一覧にないannotationはfalse");
+            assertFalse(vm.isWorkListItem(null));
+        } finally {
+            vm.close();
+        }
+    }
+
+    @Test
     void popupNoteIsReadFromOriginalContents() {
         PDAnnotationHighlight original = new PDAnnotationHighlight();
         original.setContents("  ハイライトへの注記  ");

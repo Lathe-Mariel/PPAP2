@@ -380,6 +380,13 @@
     -fx-font-size: 11px;
 }
 
+/* 赤入れ一覧: 編集済み（作業一覧にも表示される）項目の目印（改修） */
+.annotation-edited-mark {
+    -fx-text-fill: #ffb74d;
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+}
+
 .annotation-cell-text {
     -fx-text-fill: #dddddd;
     -fx-font-size: 12px;
@@ -722,7 +729,8 @@
 /* サイドパネル右上の「×」閉じボタン（改修） */
 .panel-close-button {
     -fx-background-color: transparent;
-    -fx-text-fill: #000000;
+    /* パネルを閉じる「×」は白で表示する（改修） */
+    -fx-text-fill: #ffffff;
     -fx-font-size: 12px;
     -fx-padding: 1 6 1 6;
     -fx-cursor: hand;
