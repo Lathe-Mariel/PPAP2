@@ -2,6 +2,7 @@ package com.ppap2.model;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -138,5 +139,37 @@ public abstract class PdfAnnotationObject {
      */
     public PdfAnnotationObject copy() {
         return null;
+    }
+
+    /**
+     * 指定の複製（作業前スナップショット）と同じ状態か（改修）。
+     *
+     * <p>Undo で元の状態に戻った annotation を作業一覧から除外するために使う。
+     * dirty フラグは比較せず、表示・保存に影響する値のみを比較する。</p>
+     */
+    public boolean sameState(PdfAnnotationObject other) {
+        if (other == null || getClass() != other.getClass()) {
+            return false;
+        }
+        return sameRect(bounds, other.bounds)
+                && Objects.equals(color, other.color)
+                && Objects.equals(groupId, other.groupId);
+    }
+
+    /** 矩形の値がほぼ同じか（浮動小数の誤差を許容）。 */
+    protected static boolean sameRect(Rectangle2D a, Rectangle2D b) {
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
+        return same(a.getMinX(), b.getMinX()) && same(a.getMinY(), b.getMinY())
+                && same(a.getWidth(), b.getWidth()) && same(a.getHeight(), b.getHeight());
+    }
+
+    /** 値がほぼ同じか（浮動小数の誤差を許容）。 */
+    protected static boolean same(double a, double b) {
+        return Math.abs(a - b) < 1e-6;
     }
 }

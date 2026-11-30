@@ -138,10 +138,11 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     public MainViewModel() {
         // コマンド実行（Undo/Redo 含む）後に赤入れ一覧・作業一覧を更新する
         undoManager.setAfterCommandListener(this::refreshAfterCommand);
-        // 改修: テキストメモ選択中に他のツールへ切り替えたら、テキストメモの選択を解除する
+        // 改修: テキストメモ・画像の選択中に他のツールへ切り替えたら、選択を解除する
         toolPanel.selectedToolProperty().addListener((o, oldTool, newTool) -> {
             if (newTool != null && newTool != ToolType.SELECT) {
                 annotations.deselectTextMemos();
+                annotations.deselectImages();
             }
         });
     }
@@ -426,8 +427,8 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         List<AnnotationEntry> entries = new ArrayList<>();
         for (int i = 0; i < doc.getPageCount(); i++) {
             for (PdfAnnotationObject a : doc.getPage(i).getAnnotations()) {
-                if (editedAnnotations.contains(a) && !(a instanceof UnsupportedAnnotation)
-                        && !canceledAnnotations.contains(a)) {
+                if (!(a instanceof UnsupportedAnnotation)
+                        && !canceledAnnotations.contains(a) && isEditedOrCreated(a)) {
                     entries.add(new AnnotationEntry(i, a, entryTypeLabel(a), entrySummary(a)));
                 }
             }
@@ -445,6 +446,29 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         }
         entries.sort(Comparator.comparingInt(AnnotationEntry::pageIndex));
         workItems.setAll(entries);
+    }
+
+    /**
+     * 作業一覧に表示すべき annotation か（改修）。
+     *
+     * <p>セッション中に生成したものは常に表示する。既存 annotation は作業前
+     * スナップショットと状態を比較し、Undo で作業前の状態に戻ったものは除外する。</p>
+     */
+    private boolean isEditedOrCreated(PdfAnnotationObject annotation) {
+        if (createdAnnotations.contains(annotation)) {
+            return true;
+        }
+        // 編集候補（このセッションで一度でも変更された／現在 dirty）でなければ、
+        // 状態比較を省略して作業一覧に含めない
+        if (!editedAnnotations.contains(annotation) && !annotation.isDirty()) {
+            return false;
+        }
+        PdfAnnotationObject snapshot = originalSnapshots.get(annotation);
+        if (snapshot != null) {
+            // Undo で作業前の状態に戻ったものは除外する（改修）
+            return !annotation.sameState(snapshot);
+        }
+        return true;
     }
 
     /** 作業一覧の追跡状態をクリアする（読込・クローズ時・改修）。 */

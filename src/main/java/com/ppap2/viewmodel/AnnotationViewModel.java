@@ -18,6 +18,7 @@ import com.ppap2.command.AddShapeCommand;
 import com.ppap2.command.AddTextMemoCommand;
 import com.ppap2.command.CompositeCommand;
 import com.ppap2.command.DeleteObjectCommand;
+import com.ppap2.command.ReorderObjectCommand;
 import com.ppap2.command.DuplicateObjectCommand;
 import com.ppap2.command.MoveObjectCommand;
 import com.ppap2.command.PropertyChangeCommand;
@@ -158,6 +159,34 @@ public final class AnnotationViewModel {
         List<PdfAnnotationObject> remaining = new ArrayList<>();
         for (PdfAnnotationObject annotation : selection) {
             if (!(annotation instanceof TextMemoAnnotation)) {
+                remaining.add(annotation);
+            }
+        }
+        if (remaining.isEmpty()) {
+            select(null, null);
+        } else {
+            selectMultiple(remaining, selectionPage.get());
+        }
+    }
+
+    /**
+     * 選択中の画像オブジェクトを選択解除する（改修: 画像ツールで生成後、他のツールへ
+     * 切り替えたとき）。画像以外が同時に選択されている場合は、それらの選択は維持する。
+     */
+    public void deselectImages() {
+        boolean hasImage = false;
+        for (PdfAnnotationObject annotation : selection) {
+            if (annotation instanceof ImageAnnotation) {
+                hasImage = true;
+                break;
+            }
+        }
+        if (!hasImage) {
+            return;
+        }
+        List<PdfAnnotationObject> remaining = new ArrayList<>();
+        for (PdfAnnotationObject annotation : selection) {
+            if (!(annotation instanceof ImageAnnotation)) {
                 remaining.add(annotation);
             }
         }
@@ -580,6 +609,35 @@ public final class AnnotationViewModel {
                 () -> highlight.setQuads(newQuads),
                 () -> highlight.setQuads(oldUserQuads)));
         notifyModified();
+    }
+
+    /** 注釈を最前面へ移動する（画像のコンテキストメニュー・改修）。 */
+    public void bringToFront(PdfAnnotationObject target) {
+        reorderToEdge(target, true);
+    }
+
+    /** 注釈を最背面へ移動する（画像のコンテキストメニュー・改修）。 */
+    public void sendToBack(PdfAnnotationObject target) {
+        reorderToEdge(target, false);
+    }
+
+    private void reorderToEdge(PdfAnnotationObject target, boolean front) {
+        if (target == null) {
+            return;
+        }
+        PdfPage page = pageLookup.pageOf(target);
+        if (page == null) {
+            return;
+        }
+        int index = page.getAnnotations().indexOf(target);
+        if (index < 0) {
+            return;
+        }
+        // 既に端にある場合は何もしない（不要な Undo を積まない）
+        if (front ? index == page.getAnnotations().size() - 1 : index == 0) {
+            return;
+        }
+        execute(new ReorderObjectCommand(page, target, front));
     }
 
     /** 画像を90度回転（仕様22。縦横も入れ替え、中心は保存する）。 */

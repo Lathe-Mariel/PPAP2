@@ -174,7 +174,12 @@ final class ContextMenuBuilder {
         scaleDown.setOnAction(e -> vm.scaleImage(image, 0.8));
         MenuItem rotate = new MenuItem("90°回転");
         rotate.setOnAction(e -> vm.rotateImage(image));
-        menu.getItems().addAll(scaleUp, scaleDown, rotate,
+        // 改修: 重なり順の変更
+        MenuItem toFront = new MenuItem("前面へ移動");
+        toFront.setOnAction(e -> vm.bringToFront(image));
+        MenuItem toBack = new MenuItem("後面へ移動");
+        toBack.setOnAction(e -> vm.sendToBack(image));
+        menu.getItems().addAll(scaleUp, scaleDown, rotate, toFront, toBack,
                 duplicateItem(image, vm), deleteItem(image, vm));
     }
 

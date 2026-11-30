@@ -90,6 +90,34 @@ public final class InkAnnotation extends PdfAnnotationObject {
         return copy;
     }
 
+    @Override
+    public boolean sameState(PdfAnnotationObject other) {
+        if (!super.sameState(other)) {
+            return false;
+        }
+        InkAnnotation ink = (InkAnnotation) other;
+        if (!same(strokeWidth, ink.strokeWidth) || !same(opacity, ink.opacity)
+                || strokes.size() != ink.strokes.size()) {
+            return false;
+        }
+        for (int i = 0; i < strokes.size(); i++) {
+            List<InkPoint> a = strokes.get(i).getPoints();
+            List<InkPoint> b = ink.strokes.get(i).getPoints();
+            if (a.size() != b.size()) {
+                return false;
+            }
+            for (int j = 0; j < a.size(); j++) {
+                InkPoint pa = a.get(j);
+                InkPoint pb = b.get(j);
+                if (!same(pa.getX(), pb.getX()) || !same(pa.getY(), pb.getY())
+                        || !same(pa.getPressure(), pb.getPressure())) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     private static Rectangle2D unionOf(List<InkStroke> strokes, float strokeWidth) {
         if (strokes == null || strokes.isEmpty()) {
             return new Rectangle2D(0, 0, 1, 1);

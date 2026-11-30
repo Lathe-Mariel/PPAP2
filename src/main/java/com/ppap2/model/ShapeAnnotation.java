@@ -45,4 +45,13 @@ public abstract class ShapeAnnotation extends PdfAnnotationObject {
     private static double clampOpacity(double v) {
         return Math.max(0.05, Math.min(1, v));
     }
+
+    @Override
+    public boolean sameState(PdfAnnotationObject other) {
+        if (!super.sameState(other)) {
+            return false;
+        }
+        ShapeAnnotation shape = (ShapeAnnotation) other;
+        return same(strokeWidth, shape.strokeWidth) && same(opacity, shape.opacity);
+    }
 }

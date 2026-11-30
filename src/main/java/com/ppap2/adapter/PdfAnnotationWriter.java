@@ -103,6 +103,21 @@ public final class PdfAnnotationWriter {
                 annots.remove(i);
             }
         }
+        // モデル順に /Annots を並べ直す（「前面へ移動」「後面へ移動」を保存へ反映・改修）
+        reorderAnnots(page);
+    }
+
+    /** ページの /Annots をモデルの順序（末尾が最前面）に合わせて並べ直す（改修）。 */
+    private void reorderAnnots(PdfPage page) {
+        COSArray ordered = new COSArray();
+        for (PdfAnnotationObject model : page.getAnnotations()) {
+            model.getOriginal().ifPresent(a -> ordered.add(a.getCOSObject()));
+        }
+        // Popup などモデル化対象外の annotation は末尾に温存する
+        for (PDAnnotation preserved : page.getPreservedAnnotations()) {
+            ordered.add(preserved.getCOSObject());
+        }
+        page.getPdPage().getCOSObject().setItem(COSName.ANNOTS, ordered);
     }
 
     /**

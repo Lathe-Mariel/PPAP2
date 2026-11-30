@@ -73,6 +73,23 @@ public final class HighlightAnnotation extends PdfAnnotationObject {
         return new HighlightAnnotation(new ArrayList<>(quads), getColor());
     }
 
+    @Override
+    public boolean sameState(PdfAnnotationObject other) {
+        if (!super.sameState(other)) {
+            return false;
+        }
+        List<Rectangle2D> otherQuads = ((HighlightAnnotation) other).quads;
+        if (quads.size() != otherQuads.size()) {
+            return false;
+        }
+        for (int i = 0; i < quads.size(); i++) {
+            if (!sameRect(quads.get(i), otherQuads.get(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static Rectangle2D union(List<Rectangle2D> quads, Color color) {
         if (quads == null || quads.isEmpty()) {
             return new Rectangle2D(0, 0, 1, 1);

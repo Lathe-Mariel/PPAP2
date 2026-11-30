@@ -68,7 +68,8 @@ public class MainView {
     private final Stage stage;
     private final MainViewModel vm;
     private final BorderPane root;
-    private final StatusBarView statusBar;
+    /** メニューバー右端のページ・ズーム表示（改修: ステータスバー廃止）。 */
+    private final PageZoomIndicatorView pageZoom;
     private final PdfViewerView viewerA;
     private final PdfViewerView viewerB;
     private final SplitPane splitPane;
@@ -99,7 +100,7 @@ public class MainView {
         root = new BorderPane();
         root.getStyleClass().add("main-view");
 
-        statusBar = new StatusBarView();
+        pageZoom = new PageZoomIndicatorView();
 
         viewerA = new PdfViewerView(vm, vm.getViewer().getViewA(), true);
         viewerB = new PdfViewerView(vm, vm.getViewer().getViewB(), false);
@@ -165,9 +166,15 @@ public class MainView {
         thumbnailPanel = new ThumbnailPanelView(vm, thumbnailVm);
         recentMenu = new Menu("最近開いたファイル");
 
-        root.setTop(new VBox(buildMenuBar()));
+        // 改修: ステータスバーを廃止し、ページ・ズーム表示をメニューバーの右端へ移す
+        MenuBar menuBar = buildMenuBar();
+        Region menuSpacer = new Region();
+        HBox.setHgrow(menuSpacer, Priority.ALWAYS);
+        HBox topBar = new HBox(menuBar, menuSpacer, pageZoom.getNode());
+        topBar.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        topBar.getStyleClass().add("menu-bar-row");
+        root.setTop(topBar);
         root.setCenter(mainSplit);
-        root.setBottom(statusBar.getNode());
         // デフォルトでサムネイル表示はOFF（managed も落として領域をビューアへ譲る）
         thumbnailPanel.getNode().setVisible(false);
         thumbnailPanel.getNode().setManaged(false);
@@ -205,10 +212,6 @@ public class MainView {
 
     public BorderPane getRoot() {
         return root;
-    }
-
-    public StatusBarView getStatusBar() {
-        return statusBar;
     }
 
     // ---------------------------------------------------------------- menus
@@ -770,23 +773,20 @@ public class MainView {
     private void bindState() {
         ViewerState state = vm.getViewer().getState();
 
-        statusBar.messageProperty().bind(vm.statusMessageProperty());
-        statusBar.textInfoStatusProperty().bind(vm.textInfoStatusProperty());
-
         vm.getViewer().pageCountProperty().addListener((o, ov, nv) ->
-                updateStatusBarPage());
+                updatePageZoomInfo());
         state.pageProperty().addListener((o, ov, nv) -> {
             thumbnailVm.setCurrentPage(nv.intValue());
-            updateStatusBarPage();
+            updatePageZoomInfo();
         });
-        // ステータスバーのページ・ズーム表示を更新する
+        // メニューバー右端のページ・ズーム表示を更新する（改修）
         PdfViewerViewModel viewer = vm.getViewer();
         viewer.getViewA().zoomProperty().addListener((o, ov, nv) ->
-                updateStatusBarPage());
+                updatePageZoomInfo());
         viewer.getViewB().zoomProperty().addListener((o, ov, nv) ->
-                updateStatusBarPage());
+                updatePageZoomInfo());
         thumbnailVm.setCurrentPage(state.getPage());
-        updateStatusBarPage();
+        updatePageZoomInfo();
 
         vm.getRecentFiles().addListener((ListChangeListener<Path>) change ->
                 rebuildRecentMenu(vm.getRecentFiles()));
@@ -801,13 +801,11 @@ public class MainView {
         thumbnailVm.rebuild(vm.getViewer().getDocument());
     }
 
-    private void updateStatusBarPage() {
+    /** メニューバー右端のページ・ズーム表示を更新する（改修）。 */
+    private void updatePageZoomInfo() {
         ViewerState state = vm.getViewer().getState();
-        int page = state.getPage();
-        int count = vm.getViewer().getPageCount();
-        double zoom = state.getZoom();
-        statusBar.pageInfoProperty().set(MessageFormat.format(
-                "{0} / {1} ページ  •  ズーム {2,number,percent}", page, count, zoom));
+        pageZoom.setInfo(state.getPage(), vm.getViewer().getPageCount(),
+                state.getZoom());
     }
 
     // ------------------------------------------------------------- file I/O

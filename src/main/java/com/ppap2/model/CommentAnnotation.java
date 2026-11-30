@@ -93,4 +93,16 @@ public final class CommentAnnotation extends PdfAnnotationObject {
         return new CommentAnnotation(getBounds(), text, author, createdAt, status,
                 getColor());
     }
+
+    @Override
+    public boolean sameState(PdfAnnotationObject other) {
+        if (!super.sameState(other)) {
+            return false;
+        }
+        CommentAnnotation c = (CommentAnnotation) other;
+        return java.util.Objects.equals(text, c.text)
+                && java.util.Objects.equals(author, c.author)
+                && java.util.Objects.equals(createdAt, c.createdAt)
+                && status == c.status;
+    }
 }

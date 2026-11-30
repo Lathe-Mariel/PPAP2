@@ -126,6 +126,26 @@ public final class LineAnnotation extends ShapeAnnotation {
                 startEnding, endEnding, getOpacity());
     }
 
+    @Override
+    public boolean sameState(PdfAnnotationObject other) {
+        if (!super.sameState(other)) {
+            return false;
+        }
+        LineAnnotation line = (LineAnnotation) other;
+        return samePoint(start, line.start) && samePoint(end, line.end)
+                && startEnding == line.startEnding && endEnding == line.endEnding;
+    }
+
+    private static boolean samePoint(Point2D a, Point2D b) {
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
+        return same(a.getX(), b.getX()) && same(a.getY(), b.getY());
+    }
+
     /**
      * 旧バージョンが矢印に付けた、矢じりを含まない外接矩形か（修復判定用）。
      *

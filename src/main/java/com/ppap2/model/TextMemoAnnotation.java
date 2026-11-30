@@ -253,4 +253,21 @@ public final class TextMemoAnnotation extends PdfAnnotationObject {
                 fontSize, rotation, opacity, fillColor, borderColor, borderStyle,
                 lineSpacing);
     }
+
+    @Override
+    public boolean sameState(PdfAnnotationObject other) {
+        if (!super.sameState(other)) {
+            return false;
+        }
+        TextMemoAnnotation m = (TextMemoAnnotation) other;
+        return java.util.Objects.equals(text, m.text)
+                && java.util.Objects.equals(fontFamily, m.fontFamily)
+                && same(fontSize, m.fontSize)
+                && rotation == m.rotation
+                && java.util.Objects.equals(borderColor, m.borderColor)
+                && borderStyle == m.borderStyle
+                && java.util.Objects.equals(fillColor, m.fillColor)
+                && same(opacity, m.opacity)
+                && same(lineSpacing, m.lineSpacing);
+    }
 }

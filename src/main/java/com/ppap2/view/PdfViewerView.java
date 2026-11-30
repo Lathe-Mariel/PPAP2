@@ -181,6 +181,10 @@ public final class PdfViewerView {
         // スクロール（縦・横）でこのビューアのパネルを表示
         scrollPane.vvalueProperty().addListener((o, ov, nv) -> floatingPanel.showTransient());
         scrollPane.hvalueProperty().addListener((o, ov, nv) -> floatingPanel.showTransient());
+        // 単ページ表示などでスクロール位置が変わらない場合でも、マウスホイール操作で
+        // フローティングパネルを表示する（改修）
+        scrollPane.addEventFilter(ScrollEvent.SCROLL,
+                e -> floatingPanel.showTransient());
         // ページ数・現在ページの表示
         vm.pageCountProperty().addListener((o, ov, nv) ->
                 pageCountLabel.setText("/ " + nv.intValue()));
@@ -670,6 +674,8 @@ public final class PdfViewerView {
             panPreviousCursor = scrollPane.getCursor();
             scrollPane.setCursor(Cursor.CLOSED_HAND);
             scrollPane.requestFocus();
+            // PDFのない余白をドラッグした場合もフローティングパネルを表示する（改修）
+            floatingPanel.showTransient();
             e.consume();
         });
         scrollPane.addEventFilter(MouseEvent.MOUSE_DRAGGED, e -> {
@@ -677,6 +683,8 @@ public final class PdfViewerView {
                 return;
             }
             panBy(e.getSceneX() - panStartSceneX, e.getSceneY() - panStartSceneY);
+            // ドラッグ中もパネルの自動非表示タイマーをリセットする（改修）
+            floatingPanel.showTransient();
             e.consume();
         });
         scrollPane.addEventFilter(MouseEvent.MOUSE_RELEASED, e -> {

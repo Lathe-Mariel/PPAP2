@@ -90,4 +90,15 @@ public final class ImageAnnotation extends PdfAnnotationObject {
         copy.setRotation(rotation);
         return copy;
     }
+
+    @Override
+    public boolean sameState(PdfAnnotationObject other) {
+        if (!super.sameState(other)) {
+            return false;
+        }
+        ImageAnnotation imageAnnotation = (ImageAnnotation) other;
+        return image == imageAnnotation.image
+                && java.util.Objects.equals(format, imageAnnotation.format)
+                && same(rotation, imageAnnotation.rotation);
+    }
 }

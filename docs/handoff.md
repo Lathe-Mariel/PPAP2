@@ -126,7 +126,7 @@ src/main/java/com/ppap2/
   view/       App, MainView, PdfViewerView, PageLayoutEngine(単一/連続/見開き
               仮想化), PageNode, AnnotationNodeFactory, 各annotation Node,
               CommentPopupView, ThumbnailPanelView, ToolPanelView, SearchPanelView,
-              AnnotationListView（赤入れ一覧・作業一覧で共用）, StatusBarView,
+              AnnotationListView（赤入れ一覧・作業一覧で共用）, PageZoomIndicatorView,
               ContextMenuBuilder, AnnotationOverlayController ほか
 src/main/resources/css/app.css
 src/test/java/com/ppap2/...  (JUnit 119件 + TestPdfGenerator)
@@ -156,7 +156,7 @@ src/test/java/com/ppap2/...  (JUnit 119件 + TestPdfGenerator)
 - 筆圧非対応（JavaFX公開APIに筆圧なし）→ 0.5 固定記録
 - ズーム中心補正は MARGIN/GAP 定数がズーム倍率に乗らないため数pxのドリットがあり得る（許容）
 - 元PDFのテキスト・画像・図形はモデルに取り込まないため編集は構造的に不可（仕様6どおり）
-- スキャンPDF（文字数0ページ）は Text Select 不可、ステータスバーに「テキスト情報が存在しません」（ダイアログ無し）
+- スキャンPDF（文字数0ページ）は Text Select 不可（ダイアログ無し）
 - 未対応annotation 15種（Link/Popup/FileAttachment/Polygon/Polyline/Stamp/Caret/Underline/StrikeOut/Squiggly/Widget/Movie/Sound/Screen/RichMedia）: 表示のみ・選択不可・削除不可・保存時温存。appearance 持ちは一時ページ経由でラスタライズ表示、無しは破線枠+Subtypeラベル
 
 ## 8. 技術知見（PDFBox 3.0.7 / JavaFX）
