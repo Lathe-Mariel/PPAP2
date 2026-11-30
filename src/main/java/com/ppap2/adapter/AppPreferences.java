@@ -11,7 +11,7 @@ import com.ppap2.model.LineEnding;
 import javafx.scene.paint.Color;
 
 /**
- * アプリケーション設定（最近のファイル・ペン/ハイライト/図形設定・編集者名・
+ * アプリケーション設定（最近のファイル・ペン/ハイライト/図形設定・作成者名・
  * スプラッシュ表示・ウィンドウサイズ・右サイドパネル表示）の永続化。
  * java.util.prefs.Preferences（Windowsレジストリ）を利用する。
  *
@@ -35,6 +35,8 @@ public final class AppPreferences {
     private static final String KEY_AUTHOR = "author.name";
     /** ページ選択・ズームのフローティングパネルを常時表示するか（改修）。 */
     private static final String KEY_ALWAYS_SHOW_PAGE_PANEL = "pagePanel.alwaysShow";
+    /** アプリ全体のUI基準文字サイズ（px・改修）。 */
+    private static final String KEY_UI_FONT_SIZE = "ui.fontSize";
     private static final String KEY_WINDOW_WIDTH = "window.width";
     private static final String KEY_WINDOW_HEIGHT = "window.height";
     /** PDF表示領域と右サイドパネルの分割位置（PDF表示側の比率・改修）。 */
@@ -232,15 +234,15 @@ public final class AppPreferences {
         PREFS.putDouble(KEY_MEMO_LINE_SPACING, lineSpacing);
     }
 
-    // ------------------------------------------------------------ 編集者名
+    // ------------------------------------------------------------ 作成者名
 
-    /** 保存された編集者名（改修）。未設定・空なら fallback を返す。 */
+    /** 保存された作成者名（改修）。未設定・空なら fallback を返す。 */
     public static String loadAuthorName(String fallback) {
         String name = PREFS.get(KEY_AUTHOR, null);
         return name == null || name.isBlank() ? fallback : name;
     }
 
-    /** 編集者名を永続化する（改修）。空文字なら未設定に戻す（次回は既定名）。 */
+    /** 作成者名を永続化する（改修）。空文字なら未設定に戻す（次回は既定名）。 */
     public static void saveAuthorName(String name) {
         String trimmed = name == null ? "" : name.strip();
         if (trimmed.isEmpty()) {
@@ -270,6 +272,21 @@ public final class AppPreferences {
 
     public static void saveAlwaysShowPagePanel(boolean alwaysShow) {
         PREFS.putBoolean(KEY_ALWAYS_SHOW_PAGE_PANEL, alwaysShow);
+    }
+
+    // ------------------------------------------------ アプリ全体の文字サイズ
+
+    /** アプリ全体のUI基準文字サイズ（px）。未設定・不正なら 13。 */
+    public static int loadUiFontSize() {
+        int size = PREFS.getInt(KEY_UI_FONT_SIZE, 13);
+        return Math.max(9, Math.min(24, size));
+    }
+
+    /** アプリ全体のUI基準文字サイズを永続化する（改修）。 */
+    public static void saveUiFontSize(int size) {
+        if (size >= 9 && size <= 24) {
+            PREFS.putInt(KEY_UI_FONT_SIZE, size);
+        }
     }
 
     // ------------------------------------------------------ ウィンドウサイズ

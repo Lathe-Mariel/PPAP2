@@ -2,6 +2,8 @@
 
 .main-view {
     -fx-background-color: #3c3f41;
+    /* UI全体の基準文字サイズ。各ルールは em で相対指定し、設定で拡大縮小する（改修） */
+    -fx-font-size: 13px;
 }
 
 /* ------------------------------------------------ menu bar row */
@@ -19,7 +21,7 @@
 
 .page-zoom-indicator {
     -fx-text-fill: #333333;
-    -fx-font-size: 12px;
+    -fx-font-size: 0.923em;
     -fx-padding: 0 10 0 10;
 }
 
@@ -47,7 +49,7 @@
 
 .toolbar > .label {
     -fx-text-fill: #cccccc;
-    -fx-font-size: 13px;
+    -fx-font-size: 1.000em;
 }
 
 .toolbar-separator {
@@ -81,7 +83,7 @@
 
 .empty-label {
     -fx-text-fill: #9a9da0;
-    -fx-font-size: 16px;
+    -fx-font-size: 1.231em;
 }
 
 /* ------------------------------------------------ split view */
@@ -164,7 +166,7 @@
 
 .thumbnail-page-label {
     -fx-text-fill: #cccccc;
-    -fx-font-size: 11px;
+    -fx-font-size: 0.846em;
 }
 
 /* ------------------------------------------------ tool panel */
@@ -177,7 +179,7 @@
 
 .tool-panel .panel-label {
     -fx-text-fill: #cccccc;
-    -fx-font-size: 10px;
+    -fx-font-size: 0.769em;
     -fx-padding: 4 0 0 0;
 }
 
@@ -189,7 +191,7 @@
     -fx-border-color: #ffffff #545454 #545454 #ffffff;
     -fx-border-width: 2;
     -fx-padding: 3 3 3 3;
-    -fx-font-size: 10px;
+    -fx-font-size: 0.769em;
 }
 
 /* 押し込み（選択中）: ベベル反転して沈み込んだ見た目 */
@@ -202,6 +204,15 @@
 /* アイコン表示のツールボタン（改修: アイコン40px+パディング2pxの両端） */
 .tool-icon-button {
     -fx-padding: 2;
+}
+
+/* 選択・投げ縄・テキスト選択ツールの薄い背景（改修） */
+.tool-button.tool-button-light {
+    -fx-background-color: #dce8f5;
+}
+
+.tool-button.tool-button-light:selected {
+    -fx-background-color: #b8cfe6;
 }
 
 .tool-author-field {
@@ -239,7 +250,7 @@
 }
 
 .comment-icon-emoji {
-    -fx-font-size: 13px;
+    -fx-font-size: 1.000em;
     -fx-text-fill: #333333;
 }
 
@@ -317,7 +328,7 @@
 }
 
 .tool-width-box {
-    -fx-font-size: 12px;
+    -fx-font-size: 0.923em;
 }
 
 .unsupported-annotation-frame {
@@ -329,7 +340,7 @@
 
 .unsupported-annotation-label {
     -fx-text-fill: #ffd9a8;
-    -fx-font-size: 10px;
+    -fx-font-size: 0.769em;
     -fx-background-color: rgba(60, 63, 65, 0.7);
     -fx-padding: 0 2 0 2;
 }
@@ -357,7 +368,7 @@
     -fx-border-radius: 3;
 }
 
-/* 赤入れ一覧の編集者絞り込みコンボボックス（改修） */
+/* 赤入れ一覧の作成者絞り込みコンボボックス（改修） */
 .annotation-author-combo {
     -fx-background-color: #3c3f41;
     -fx-border-color: #5c5f62;
@@ -400,25 +411,25 @@
 
 .annotation-cell-meta {
     -fx-text-fill: #9fd0ff;
-    -fx-font-size: 11px;
+    -fx-font-size: 0.846em;
 }
 
 /* 赤入れ一覧: 編集済み（作業一覧にも表示される）項目の目印（改修） */
 .annotation-edited-mark {
     -fx-text-fill: #ffb74d;
-    -fx-font-size: 13px;
+    -fx-font-size: 1.000em;
     -fx-font-weight: bold;
 }
 
 .annotation-cell-text {
     -fx-text-fill: #dddddd;
-    -fx-font-size: 12px;
+    -fx-font-size: 0.923em;
 }
 
 /* ポップアップノート（赤入れ一覧・改修） */
 .annotation-note {
     -fx-text-fill: #d7c68b;
-    -fx-font-size: 11px;
+    -fx-font-size: 0.846em;
     -fx-padding: 1 0 0 0;
 }
 
@@ -426,7 +437,7 @@
 .annotation-copy-button {
     -fx-background-color: transparent;
     -fx-text-fill: #dddddd;
-    -fx-font-size: 13px;
+    -fx-font-size: 1.000em;
     -fx-padding: 0 3 0 3;
     -fx-cursor: hand;
 }
@@ -456,7 +467,7 @@
 
 .annotation-list-empty {
     -fx-text-fill: #999999;
-    -fx-font-size: 11px;
+    -fx-font-size: 0.846em;
 }
 
 /* 赤入れ一覧は横スクロールバーを表示しない（長い文字列は折り返す・改修） */
@@ -487,7 +498,7 @@
 
 .panel-hint {
     -fx-text-fill: #999999;
-    -fx-font-size: 10px;
+    -fx-font-size: 0.769em;
     -fx-padding: 4 0 0 0;
 }
 
@@ -509,7 +520,7 @@
 
 .comment-popup .label {
     -fx-text-fill: #333333;
-    -fx-font-size: 12px;
+    -fx-font-size: 0.923em;
 }
 
 .comment-popup-author {
@@ -579,7 +590,7 @@
 
 .search-tabs .tab .tab-label {
     -fx-text-fill: #bbbbbb;
-    -fx-font-size: 12px;
+    -fx-font-size: 0.923em;
 }
 
 .search-tabs .tab:selected {
@@ -654,12 +665,18 @@
 .search-result-label,
 .linter-count-label {
     -fx-text-fill: #9fd0ff;
-    -fx-font-size: 12px;
+    -fx-font-size: 0.923em;
 }
 
 .search-option {
     -fx-text-fill: #cccccc;
-    -fx-font-size: 12px;
+    -fx-font-size: 0.923em;
+}
+
+/* 特殊検索オプションの色の四角（改修） */
+.search-option-swatch {
+    -fx-stroke: #5c5f62;
+    -fx-stroke-width: 1;
 }
 
 .linter-word-list,
@@ -677,12 +694,12 @@
 
 .hit-context-text {
     -fx-fill: #444444;
-    -fx-font-size: 11px;
+    -fx-font-size: 0.846em;
 }
 
 .hit-match-text {
     -fx-fill: #b35900;
-    -fx-font-size: 11px;
+    -fx-font-size: 0.846em;
     -fx-font-weight: bold;
 }
 
@@ -702,7 +719,7 @@
 
 .linter-word-label {
     -fx-text-fill: #000000;
-    -fx-font-size: 12px;
+    -fx-font-size: 0.923em;
 }
 
 /* ON/OFFチェックボックス（改修。白地の一覧に合わせる） */
@@ -735,6 +752,30 @@
     -fx-stroke-width: 1.2;
 }
 
+/* 特殊タブの拡大表示ON時（改修） */
+.linter-hit-enlarged-rect {
+    -fx-stroke: rgba(0, 0, 0, 0.45);
+    -fx-stroke-width: 1.2;
+}
+
+/* 特殊タブの検索対象リスト右側の拡大ボタン（改修） */
+.special-enlarge-button {
+    -fx-background-color: #3c3f41;
+    -fx-border-color: #5c5f62;
+    -fx-border-radius: 3;
+    -fx-background-radius: 3;
+    -fx-padding: 4;
+    -fx-cursor: hand;
+}
+
+.special-enlarge-button:hover {
+    -fx-background-color: #515457;
+}
+
+.special-enlarge-button:selected {
+    -fx-background-color: #365880;
+}
+
 /* ------------------------------------------------ thumbnail D&D */
 
 .thumbnail-cell.thumbnail-drop-target .thumbnail-box {
@@ -754,7 +795,7 @@
     -fx-background-color: transparent;
     /* パネルを閉じる「×」は白で表示する（改修） */
     -fx-text-fill: #ffffff;
-    -fx-font-size: 12px;
+    -fx-font-size: 0.923em;
     -fx-padding: 1 6 1 6;
     -fx-cursor: hand;
 }
@@ -781,19 +822,19 @@
 
 .splash-title {
     -fx-text-fill: #000000;
-    -fx-font-size: 64px;
+    -fx-font-size: 4.923em;
     -fx-font-weight: bold;
 }
 
 /* PPAP（64px）の2/5程度 */
 .splash-subtitle {
     -fx-text-fill: #000000;
-    -fx-font-size: 26px;
+    -fx-font-size: 2.000em;
 }
 
 .splash-check {
     -fx-text-fill: #000000;
-    -fx-font-size: 12px;
+    -fx-font-size: 0.923em;
 }
 
 /* スプラッシュのマスコット（Tux）の白枠（改修） */
@@ -820,5 +861,5 @@
 
 /* ツールチップのテキストサイズ（改修: 既定12pxの2倍） */
 .tooltip {
-    -fx-font-size: 24px;
+    -fx-font-size: 1.846em;
 }

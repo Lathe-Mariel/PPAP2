@@ -139,6 +139,8 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     public MainViewModel() {
         // コマンド実行（Undo/Redo 含む）後に赤入れ一覧・作業一覧を更新する
         undoManager.setAfterCommandListener(this::refreshAfterCommand);
+        // 改修: 生成するオブジェクトへ設定の作成者名を付与する
+        annotations.setAuthorSupplier(toolPanel::getAuthor);
         // 改修: ツールを切り替えたら、PDF上で選択中のオブジェクトをすべて選択解除する
         // （画像ツールは配置後も選択されたままなので、手動で他ツールへ切り替えたときに解除する）
         toolPanel.selectedToolProperty().addListener((o, oldTool, newTool) -> {
@@ -682,7 +684,7 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     }
 
     /**
-     * 一覧の絞り込みに使う編集者名（改修）。
+     * 一覧の絞り込みに使う作成者名（改修）。
      *
      * <p>コメントはモデルの作成者、その他の annotation は PDF の /T（Title）を使う。</p>
      */
@@ -690,8 +692,10 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         if (annotation == null) {
             return "";
         }
-        if (annotation instanceof CommentAnnotation comment) {
-            return comment.getAuthor();
+        // モデルが保持する作成者名（コメント含む・改修）を優先する
+        String author = annotation.getAuthor();
+        if (author != null && !author.isBlank()) {
+            return author;
         }
         return annotation.getOriginal()
                 .map(original -> original.getCOSObject().getString(COSName.T))

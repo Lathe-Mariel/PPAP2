@@ -28,6 +28,8 @@ public abstract class PdfAnnotationObject {
     private boolean dirty;
     /** ポップアップノート（PDFの /Contents。ハイライト・図形用・改修）。 */
     private String popupNote = "";
+    /** 作成者名（PDFの /T。オブジェクト生成時に設定・改修）。 */
+    private String author = "";
     private final List<Runnable> changeListeners = new ArrayList<>(2);
 
     protected PdfAnnotationObject(PDAnnotation original, Rectangle2D bounds, Color color) {
@@ -143,6 +145,7 @@ public abstract class PdfAnnotationObject {
         PdfAnnotationObject copy = copyInternal();
         if (copy != null) {
             copy.popupNote = popupNote;
+            copy.author = author;
         }
         return copy;
     }
@@ -171,6 +174,25 @@ public abstract class PdfAnnotationObject {
         popupNote = note == null ? "" : note;
     }
 
+    /** 作成者名（PDFの /T）。 */
+    public String getAuthor() {
+        return author;
+    }
+
+    /** 作成者名を設定する（dirty になる）。 */
+    public void setAuthor(String author) {
+        String next = author == null ? "" : author;
+        if (!next.equals(this.author)) {
+            this.author = next;
+            markDirty();
+        }
+    }
+
+    /** 読込・生成時の作成者名初期化（dirty にしない）。 */
+    public void initAuthor(String author) {
+        this.author = author == null ? "" : author;
+    }
+
     /**
      * 指定の複製（作業前スナップショット）と同じ状態か（改修）。
      *
@@ -184,7 +206,8 @@ public abstract class PdfAnnotationObject {
         return sameRect(bounds, other.bounds)
                 && Objects.equals(color, other.color)
                 && Objects.equals(groupId, other.groupId)
-                && Objects.equals(popupNote, other.popupNote);
+                && Objects.equals(popupNote, other.popupNote)
+                && Objects.equals(author, other.author);
     }
 
     /** 矩形の値がほぼ同じか（浮動小数の誤差を許容）。 */

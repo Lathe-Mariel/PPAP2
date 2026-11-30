@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.IntPredicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.ppap2.adapter.TextRectangleExtractor;
 import com.ppap2.adapter.TextRectangleExtractor.Glyph;
@@ -30,6 +32,12 @@ public final class SpecialLintService {
     public static final Color COURIER_COLOR = Color.web("#1565C0");
     /** 上付きのハイライト色。 */
     public static final Color SUPERSCRIPT_COLOR = Color.web("#C62828");
+    /** 図写真表リストのハイライト色。 */
+    public static final Color FIGURE_TABLE_COLOR = Color.web("#2E7D32");
+
+    /** 図N・表N・写真N・リストN（1〜2桁の数字）に一致するパターン。 */
+    private static final Pattern FIGURE_TABLE_PATTERN =
+            Pattern.compile("(図|表|写真|リスト)([0-9]{1,2})(?![0-9])");
 
     /** 上付き用の Unicode 文字（書式ではなく文字自体が上付きのもの）。 */
     private static final String SUPERSCRIPT_CHARS =
@@ -43,25 +51,76 @@ public final class SpecialLintService {
 
     /** 全ページから Courier フォントの文字列を検出する。 */
     public List<SearchHit> lintCourier(PdfDocument doc) {
+        return lintCourier(doc, COURIER_COLOR);
+    }
+
+    /** 全ページから Courier フォントの文字列を指定色で検出する（改修）。 */
+    public List<SearchHit> lintCourier(PdfDocument doc, Color color) {
         List<SearchHit> hits = new ArrayList<>();
         if (doc == null) {
             return hits;
         }
+        Color hitColor = color == null ? COURIER_COLOR : color;
         for (int pageIndex = 0; pageIndex < doc.getPageCount(); pageIndex++) {
             List<Glyph> glyphs = extractor.getGlyphs(doc.getPage(pageIndex));
             TextContext context = new TextContext(TextLineLayout.lines(glyphs));
             collectRuns(glyphs, context, i -> isCourier(glyphs.get(i)), pageIndex,
-                    COURIER_COLOR, hits);
+                    hitColor, hits);
+        }
+        return hits;
+    }
+
+    /**
+     * 全ページから「図N」「表N」「写真N」「リストN」（1〜2桁の数字）を検出する。
+     */
+    public List<SearchHit> lintFigureTable(PdfDocument doc) {
+        return lintFigureTable(doc, FIGURE_TABLE_COLOR);
+    }
+
+    /** 図N・表N・写真N・リストN を指定色で検出する（改修）。 */
+    public List<SearchHit> lintFigureTable(PdfDocument doc, Color color) {
+        List<SearchHit> hits = new ArrayList<>();
+        if (doc == null) {
+            return hits;
+        }
+        Color hitColor = color == null ? FIGURE_TABLE_COLOR : color;
+        for (int pageIndex = 0; pageIndex < doc.getPageCount(); pageIndex++) {
+            List<Glyph> glyphs = extractor.getGlyphs(doc.getPage(pageIndex));
+            if (glyphs.isEmpty()) {
+                continue;
+            }
+            StringBuilder raw = new StringBuilder(glyphs.size());
+            for (Glyph glyph : glyphs) {
+                raw.append(glyph.text());
+            }
+            // 全角数字も対象にするため、長さ保存で半角へ正規化して照合する
+            String normalized = TextNormalizer.normalize(raw.toString(), true, false);
+            Matcher matcher = FIGURE_TABLE_PATTERN.matcher(normalized);
+            TextContext context = new TextContext(TextLineLayout.lines(glyphs));
+            while (matcher.find()) {
+                int from = matcher.start();
+                int to = matcher.end();
+                TextContext.Context ctx = context.around(glyphs, from, to);
+                hits.add(new SearchHit(pageIndex, textOf(glyphs, from, to),
+                        unionBounds(glyphs, from, to), hitColor,
+                        ctx.before(), ctx.after()));
+            }
         }
         return hits;
     }
 
     /** 全ページから上付き文字を検出する。 */
     public List<SearchHit> lintSuperscript(PdfDocument doc) {
+        return lintSuperscript(doc, SUPERSCRIPT_COLOR);
+    }
+
+    /** 上付き文字を指定色で検出する（改修）。 */
+    public List<SearchHit> lintSuperscript(PdfDocument doc, Color color) {
         List<SearchHit> hits = new ArrayList<>();
         if (doc == null) {
             return hits;
         }
+        Color hitColor = color == null ? SUPERSCRIPT_COLOR : color;
         for (int pageIndex = 0; pageIndex < doc.getPageCount(); pageIndex++) {
             List<Glyph> glyphs = extractor.getGlyphs(doc.getPage(pageIndex));
             if (glyphs.isEmpty()) {
@@ -70,7 +129,7 @@ public final class SpecialLintService {
             TextContext context = new TextContext(TextLineLayout.lines(glyphs));
             boolean[] superscript = detectSuperscripts(glyphs);
             collectRuns(glyphs, context, i -> superscript[i], pageIndex,
-                    SUPERSCRIPT_COLOR, hits);
+                    hitColor, hits);
         }
         return hits;
     }
@@ -254,6 +313,26 @@ public final class SpecialLintService {
         hits.add(new SearchHit(pageIndex, text.toString(),
                 unionBounds(glyphs, from, to), color,
                 hitContext.before(), hitContext.after()));
+    }
+
+    /** 区間 [from, to) の文字を連結する。 */
+    private static String textOf(List<Glyph> glyphs, int from, int to) {
+        StringBuilder text = new StringBuilder();
+        for (int i = from; i < to; i++) {
+            text.append(glyphs.get(i).text());
+        }
+        return text.toString();
+    }
+
+    /** 図N・表N・写真N・リストN（1〜2桁）の一致範囲（テスト用・改修）。 */
+    static List<int[]> findFigureTableRanges(String text) {
+        List<int[]> ranges = new ArrayList<>();
+        Matcher matcher = FIGURE_TABLE_PATTERN.matcher(
+                TextNormalizer.normalize(text, true, false));
+        while (matcher.find()) {
+            ranges.add(new int[]{matcher.start(), matcher.end()});
+        }
+        return ranges;
     }
 
     private static Rectangle2D unionBounds(List<Glyph> glyphs, int from, int to) {

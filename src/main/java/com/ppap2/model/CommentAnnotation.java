@@ -17,7 +17,6 @@ public final class CommentAnnotation extends PdfAnnotationObject {
     public static final Color DEFAULT_COLOR = Color.rgb(220, 40, 40);
 
     private String text;
-    private String author;
     private LocalDateTime createdAt;
     private CommentStatus status;
 
@@ -25,7 +24,7 @@ public final class CommentAnnotation extends PdfAnnotationObject {
             LocalDateTime createdAt, CommentStatus status, Color color) {
         super(null, iconBounds, color);
         this.text = text == null ? "" : text;
-        this.author = author == null ? "" : author;
+        initAuthor(author);
         this.createdAt = createdAt == null ? LocalDateTime.now() : createdAt;
         this.status = status == null ? CommentStatus.OPEN : status;
     }
@@ -34,7 +33,7 @@ public final class CommentAnnotation extends PdfAnnotationObject {
             String text, String author, LocalDateTime createdAt, CommentStatus status) {
         super(original, bounds, color);
         this.text = text == null ? "" : text;
-        this.author = author == null ? "" : author;
+        initAuthor(author);
         this.createdAt = createdAt;
         this.status = status == null ? CommentStatus.OPEN : status;
     }
@@ -50,15 +49,6 @@ public final class CommentAnnotation extends PdfAnnotationObject {
 
     public void setText(String text) {
         this.text = text == null ? "" : text;
-        markDirty();
-    }
-
-    public String getAuthor() {
-        return author;
-    }
-
-    public void setAuthor(String author) {
-        this.author = author == null ? "" : author;
         markDirty();
     }
 
@@ -90,7 +80,7 @@ public final class CommentAnnotation extends PdfAnnotationObject {
 
     @Override
     protected PdfAnnotationObject copyInternal() {
-        return new CommentAnnotation(getBounds(), text, author, createdAt, status,
+        return new CommentAnnotation(getBounds(), text, getAuthor(), createdAt, status,
                 getColor());
     }
 
@@ -101,7 +91,6 @@ public final class CommentAnnotation extends PdfAnnotationObject {
         }
         CommentAnnotation c = (CommentAnnotation) other;
         return java.util.Objects.equals(text, c.text)
-                && java.util.Objects.equals(author, c.author)
                 && java.util.Objects.equals(createdAt, c.createdAt)
                 && status == c.status;
     }

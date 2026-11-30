@@ -66,6 +66,29 @@ class AnnotationViewModelMultiTest {
     }
 
     @Test
+    void generatedObjectsGetCurrentEditorAsAuthor() throws IOException {
+        Path pdf = TestPdfGenerator.generateTextPdf(
+                tempDir.resolve("author.pdf"), 1);
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(pdf)) {
+            PdfPage page = doc.getPage(0);
+            AnnotationViewModel vm = vm(new UndoManager(), page);
+            vm.setAuthorSupplier(() -> " 校正者A ");
+
+            SquareAnnotation square = new SquareAnnotation(
+                    new Rectangle2D(100, 600, 80, 50), RED, 2f);
+            vm.addShape(page, square);
+            assertEquals("校正者A", square.getAuthor(),
+                    "生成時に設定の編集者名が付与される");
+
+            // 既に編集者名を持つオブジェクトは上書きしない
+            TextMemoAnnotation memo = memo();
+            memo.initAuthor("別の編集者");
+            vm.addTextMemo(page, memo);
+            assertEquals("別の編集者", memo.getAuthor());
+        }
+    }
+
+    @Test
     void changeStrokeWidthAllAppliesToShapeAndInkAsOneUndo() throws IOException {
         Path pdf = TestPdfGenerator.generateTextPdf(tempDir.resolve("width.pdf"), 1);
         try (PdfDocument doc = new PdfBoxDocumentAdapter().load(pdf)) {

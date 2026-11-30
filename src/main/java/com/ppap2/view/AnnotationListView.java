@@ -55,15 +55,15 @@ public final class AnnotationListView {
     private final ObservableList<MainViewModel.AnnotationEntry> entries;
     private final VBox root = new VBox();
     private final ListView<MainViewModel.AnnotationEntry> list;
-    /** 編集者名で絞り込んだ表示用リスト（改修）。 */
+    /** 作成者名で絞り込んだ表示用リスト（改修）。 */
     private final FilteredList<MainViewModel.AnnotationEntry> filtered;
-    /** 編集者絞り込みのコンボボックス（赤入れ一覧・改修）。 */
+    /** 作成者絞り込みのコンボボックス（赤入れ一覧・改修）。 */
     private final ComboBox<String> authorCombo = new ComboBox<>();
-    /** 編集者絞り込みがONか（改修）。 */
+    /** 作成者絞り込みがONか（改修）。 */
     private final BooleanProperty authorSearchOn = new SimpleBooleanProperty(false);
     /** コンボボックスの項目を再構築中か（選択変更でフィルタを二重適用しない）。 */
     private boolean updatingAuthorChoices;
-    /** 「すべての編集者」を表す項目。 */
+    /** 「すべての作成者」を表す項目。 */
     private static final String ALL_EDITORS = "（すべて）";
     /** 作業一覧として表示するか（右クリックの「取り消し」を出す・改修）。 */
     private final boolean workListMode;
@@ -156,12 +156,12 @@ public final class AnnotationListView {
             header.getChildren().add(header.getChildren().size() - 1,
                     buildCommentToggle());
         }
-        // 編集者絞り込みのコンボボックス（検索ONのときだけ表示・改修）
+        // 作成者絞り込みのコンボボックス（検索ONのときだけ表示・改修）
         authorCombo.getStyleClass().add("annotation-author-combo");
         authorCombo.setMaxWidth(Double.MAX_VALUE);
-        // キーボード入力でも編集者名を指定できる（改修）
+        // キーボード入力でも作成者名を指定できる（改修）
         authorCombo.setEditable(true);
-        authorCombo.setPromptText("編集者名を入力または選択");
+        authorCombo.setPromptText("作成者名を入力または選択");
         authorCombo.setVisible(false);
         authorCombo.setManaged(false);
         authorCombo.getEditor().textProperty().addListener((o, ov, nv) -> {
@@ -175,7 +175,7 @@ public final class AnnotationListView {
         // PDF上で annotation を選択したら、一覧の該当アイテムをハイライトする
         vm.getAnnotations().getSelection().addListener(
                 (ListChangeListener<PdfAnnotationObject>) c -> syncSelectionToList());
-        // 一覧はコマンド実行のたびに作り直されるため、編集者候補と選択を更新する
+        // 一覧はコマンド実行のたびに作り直されるため、作成者候補と選択を更新する
         entries.addListener((ListChangeListener<MainViewModel.AnnotationEntry>) c -> {
             refreshAuthorChoices();
             scheduleSyncSelection();
@@ -205,7 +205,7 @@ public final class AnnotationListView {
         return toggle;
     }
 
-    /** 編集者名で絞り込む検索トグル（虫眼鏡・改修）。 */
+    /** 作成者名で絞り込む検索トグル（虫眼鏡・改修）。 */
     private ToggleButton buildAuthorSearchToggle() {
         Circle lens = new Circle(6, 6, 4);
         lens.setFill(Color.TRANSPARENT);
@@ -219,12 +219,12 @@ public final class AnnotationListView {
         ToggleButton toggle = new ToggleButton();
         toggle.setGraphic(icon);
         toggle.getStyleClass().add("panel-icon-button");
-        toggle.setTooltip(new Tooltip("編集者で絞り込む"));
+        toggle.setTooltip(new Tooltip("作成者で絞り込む"));
         toggle.selectedProperty().addListener((o, ov, nv) -> setAuthorSearchActive(nv));
         return toggle;
     }
 
-    /** 編集者絞り込みのON/OFFを反映する（改修）。 */
+    /** 作成者絞り込みのON/OFFを反映する（改修）。 */
     private void setAuthorSearchActive(boolean active) {
         authorSearchOn.set(active);
         authorCombo.setVisible(active);
@@ -245,7 +245,7 @@ public final class AnnotationListView {
     }
 
     /**
-     * PDF内のオブジェクトから編集者名を収集し、コンボボックスへ並べる（改修）。
+     * PDF内のオブジェクトから作成者名を収集し、コンボボックスへ並べる（改修）。
      * 現在の選択が残っていれば維持し、無ければ「すべて」を選ぶ。
      */
     private void refreshAuthorChoices() {
@@ -271,7 +271,7 @@ public final class AnnotationListView {
     }
 
     /**
-     * 入力中／選択中の編集者名が候補にあればその表記を、無ければ入力を保持する。
+     * 入力中／選択中の作成者名が候補にあればその表記を、無ければ入力を保持する。
      * 空なら「すべて」を返す。
      */
     private static String matchingAuthor(List<String> authors, String selected) {

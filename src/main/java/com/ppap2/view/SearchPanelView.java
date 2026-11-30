@@ -11,6 +11,8 @@ import com.ppap2.viewmodel.SearchViewModel;
 
 import javafx.application.Platform;
 import javafx.beans.InvalidationListener;
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.ObjectProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ListChangeListener;
 import javafx.collections.ObservableList;
@@ -30,6 +32,7 @@ import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -37,6 +40,7 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.Circle;
+import javafx.scene.shape.Line;
 import javafx.scene.shape.Rectangle;
 import javafx.scene.shape.SVGPath;
 import javafx.scene.text.Text;
@@ -71,6 +75,8 @@ public final class SearchPanelView {
     private boolean suppressResultListScroll;
     /** 次候補/前候補などプログラム側から一覧の選択を動かしている間のフラグ（改修）。 */
     private boolean syncingResultSelection;
+    /** 特殊リストを色変更に伴って再構築している間のフラグ（改修）。 */
+    private boolean refreshingSpecialList;
 
     public SearchPanelView(MainViewModel vm, Runnable onClose) {
         this.vm = vm;
@@ -192,46 +198,29 @@ public final class SearchPanelView {
         VBox.setVgrow(wordList, Priority.ALWAYS);
 
         // ------------------------------------------------------------ 特殊
-        // 改修: クーリエ（Courier フォント）と上付き文字のリンタ。
-        // チェックボックスの右に説明文を置く（「クーリエ」「上付き」のラベルは廃止）。
-        CheckBox courierCheck = new CheckBox("Courierフォントの文字をハイライト");
-        courierCheck.getStyleClass().add("search-option");
-        courierCheck.setWrapText(true);
-        courierCheck.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(courierCheck, Priority.ALWAYS);
-        courierCheck.selectedProperty().bindBidirectional(search.courierLintOnProperty());
-        courierCheck.setOnAction(e -> {
-            if (search.isCourierLintOn()) {
-                search.lintCourier();
-            } else {
-                search.clearCourierLint();
-            }
-        });
-        Label courierCountLabel = new Label("");
-        courierCountLabel.getStyleClass().add("linter-count-label");
-        HBox courierRow = new HBox(6, courierCheck, courierCountLabel);
-        courierRow.setAlignment(Pos.CENTER_LEFT);
+        // 改修: チェックボックス＋色の四角＋ラベル（ラベルダブルクリックで色選択）。
+        SpecialOption courierOption = buildSpecialOption(
+                "Courierフォントの文字をハイライト", "ダブルクリックで色を変更",
+                search.courierLintOnProperty(), search::lintCourier,
+                search::clearCourierLint, search.courierColorProperty());
+        SpecialOption superscriptOption = buildSpecialOption(
+                "上付き文字をハイライト", "ダブルクリックで色を変更",
+                search.superscriptLintOnProperty(), search::lintSuperscript,
+                search::clearSuperscriptLint, search.superscriptColorProperty());
+        SpecialOption figureTableOption = buildSpecialOption(
+                "図写真表リスト",
+                "「図N」「表N」「写真N」「リストN」（1〜2桁）をハイライト。"
+                        + "ダブルクリックで色を変更",
+                search.figureTableLintOnProperty(), search::lintFigureTable,
+                search::clearFigureTableLint, search.figureTableColorProperty());
+        HBox courierRow = courierOption.row();
+        Label courierCountLabel = courierOption.countLabel();
+        HBox superscriptRow = superscriptOption.row();
+        Label superscriptCountLabel = superscriptOption.countLabel();
+        HBox figureTableRow = figureTableOption.row();
+        Label figureTableCountLabel = figureTableOption.countLabel();
 
-        CheckBox superscriptCheck = new CheckBox("上付き文字をハイライト");
-        superscriptCheck.getStyleClass().add("search-option");
-        superscriptCheck.setWrapText(true);
-        superscriptCheck.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(superscriptCheck, Priority.ALWAYS);
-        superscriptCheck.selectedProperty()
-                .bindBidirectional(search.superscriptLintOnProperty());
-        superscriptCheck.setOnAction(e -> {
-            if (search.isSuperscriptLintOn()) {
-                search.lintSuperscript();
-            } else {
-                search.clearSuperscriptLint();
-            }
-        });
-        Label superscriptCountLabel = new Label("");
-        superscriptCountLabel.getStyleClass().add("linter-count-label");
-        HBox superscriptRow = new HBox(6, superscriptCheck, superscriptCountLabel);
-        superscriptRow.setAlignment(Pos.CENTER_LEFT);
-
-        // 改修: 特殊リンタの検索対象リスト（クーリエ・上付きをまとめて表示）
+        // 改修: 特殊リンタの検索対象リスト（クーリエ・上付き・図写真表リストをまとめて表示）
         ObservableList<SearchHit> specialItems = FXCollections.observableArrayList();
         ListView<SearchHit> specialList = new ListView<>(specialItems);
         specialList.getStyleClass().add("search-hit-list");
@@ -240,6 +229,9 @@ public final class SearchPanelView {
         specialList.setPrefHeight(160);
         // 項目の選択（クリック・キーボード移動）で PDF ビューワへジャンプする（改修）
         specialList.getSelectionModel().selectedItemProperty().addListener((o, ov, nv) -> {
+            if (refreshingSpecialList) {
+                return;
+            }
             if (nv != null) {
                 search.focusSpecialHit(nv);
             } else {
@@ -251,11 +243,35 @@ public final class SearchPanelView {
                 (ListChangeListener<SearchHit>) c -> refreshSpecialList.run());
         search.getSuperscriptHits().addListener(
                 (ListChangeListener<SearchHit>) c -> refreshSpecialList.run());
+        search.getFigureTableHits().addListener(
+                (ListChangeListener<SearchHit>) c -> refreshSpecialList.run());
+        // 色変更時は設定色を反映して検索対象リストを再表示する（改修）。
+        // 選択中の項目は維持し、選択変更によるジャンプは抑止する。
+        Runnable refreshColors = () -> {
+            SearchHit selected = specialList.getSelectionModel().getSelectedItem();
+            refreshingSpecialList = true;
+            try {
+                specialItems.setAll(combinedSpecialHits());
+                if (selected != null && specialItems.contains(selected)) {
+                    specialList.getSelectionModel().select(selected);
+                }
+            } finally {
+                refreshingSpecialList = false;
+            }
+        };
+        search.courierColorProperty().addListener((o, ov, nv) -> refreshColors.run());
+        search.superscriptColorProperty().addListener((o, ov, nv) -> refreshColors.run());
+        search.figureTableColorProperty().addListener((o, ov, nv) -> refreshColors.run());
 
         Label specialHeader = new Label("検索対象リスト");
         specialHeader.getStyleClass().add("panel-section-header");
+        // 改修: 「検索対象リスト」ラベルの右横に「拡大」ボタン（虫眼鏡＋）を置く
+        ToggleButton enlargeButton = buildEnlargeToggle();
+        HBox specialHeaderRow = new HBox(6, specialHeader, enlargeButton);
+        specialHeaderRow.setAlignment(Pos.CENTER_LEFT);
+
         VBox specialContent = tabContent(courierRow, superscriptRow,
-                specialHeader, specialList);
+                figureTableRow, specialHeaderRow, specialList);
         specialContent.setSpacing(6);
         VBox.setVgrow(specialList, Priority.ALWAYS);
 
@@ -282,6 +298,9 @@ public final class SearchPanelView {
                 courierCountLabel.setText(countText(search.getCourierHits().size())));
         search.getSuperscriptHits().addListener((ListChangeListener<SearchHit>) c ->
                 superscriptCountLabel.setText(countText(search.getSuperscriptHits().size())));
+        search.getFigureTableHits().addListener((ListChangeListener<SearchHit>) c ->
+                figureTableCountLabel.setText(
+                        countText(search.getFigureTableHits().size())));
         updateResultLabel();
     }
 
@@ -328,6 +347,7 @@ public final class SearchPanelView {
         List<SearchHit> all = new ArrayList<>();
         all.addAll(search.getCourierHits());
         all.addAll(search.getSuperscriptHits());
+        all.addAll(search.getFigureTableHits());
         all.sort(Comparator.comparingInt(SearchHit::getPageIndex)
                 .thenComparingDouble(hit -> hit.getBounds().getMinY())
                 .thenComparingDouble(hit -> hit.getBounds().getMinX()));
@@ -377,6 +397,98 @@ public final class SearchPanelView {
         }
         int index = search.getResults().indexOf(search.getCurrentHit());
         resultLabel.setText((index < 0 ? 0 : index + 1) + " / " + total + " 件");
+    }
+
+    /** 特殊検索オプションの行（チェックボックス＋色の四角＋ラベル＋件数）。 */
+    private record SpecialOption(HBox row, Label countLabel) {
+    }
+
+    /**
+     * 特殊検索オプションの1行を生成する（改修）。
+     *
+     * <p>チェックボックスとラベルの間に色の四角を置き、ラベルのダブルクリックで
+     * ColorPicker を表示する。色は {@code colorProperty} と双方向に連動する。</p>
+     */
+    private SpecialOption buildSpecialOption(String labelText, String tooltip,
+            BooleanProperty onProperty, Runnable run, Runnable clear,
+            ObjectProperty<Color> colorProperty) {
+        CheckBox check = new CheckBox();
+        check.selectedProperty().bindBidirectional(onProperty);
+        check.setOnAction(e -> {
+            if (onProperty.get()) {
+                run.run();
+            } else {
+                clear.run();
+            }
+        });
+
+        Rectangle swatch = new Rectangle(10, 10);
+        swatch.getStyleClass().add("search-option-swatch");
+        swatch.setFill(colorProperty.get());
+        colorProperty.addListener((o, ov, nv) -> {
+            if (nv != null) {
+                swatch.setFill(nv);
+            }
+        });
+        // 色見本の位置に透明な ColorPicker を重ね、ラベル操作でパレットを開く
+        ColorPicker picker = new ColorPicker();
+        picker.setOpacity(0);
+        picker.setMouseTransparent(true);
+        picker.setFocusTraversable(false);
+        picker.setMinSize(10, 10);
+        picker.setPrefSize(10, 10);
+        picker.setMaxSize(10, 10);
+        picker.valueProperty().bindBidirectional(colorProperty);
+        StackPane swatchHolder = new StackPane(swatch, picker);
+        swatchHolder.setMinSize(10, 10);
+        swatchHolder.setPrefSize(10, 10);
+        swatchHolder.setMaxSize(10, 10);
+
+        Label label = new Label(labelText);
+        label.getStyleClass().add("search-option");
+        label.setWrapText(true);
+        label.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(label, Priority.ALWAYS);
+        if (tooltip != null && !tooltip.isBlank()) {
+            Tooltip.install(label, new Tooltip(tooltip));
+        }
+        label.setOnMouseClicked(e -> {
+            if (e.getClickCount() == 2) {
+                Platform.runLater(picker::show);
+            }
+        });
+
+        Label countLabel = new Label("");
+        countLabel.getStyleClass().add("linter-count-label");
+        HBox row = new HBox(6, check, swatchHolder, label, countLabel);
+        row.setAlignment(Pos.CENTER_LEFT);
+        return new SpecialOption(row, countLabel);
+    }
+
+    /** 検索対象のハイライトを拡大表示するトグル（虫眼鏡＋・改修）。 */
+    private ToggleButton buildEnlargeToggle() {
+        Circle lens = new Circle(6, 6, 4);
+        lens.setFill(Color.TRANSPARENT);
+        lens.setStroke(Color.web("#dddddd"));
+        lens.setStrokeWidth(1.3);
+        Line handle = new Line(9, 9, 12.5, 12.5);
+        handle.setStroke(Color.web("#dddddd"));
+        handle.setStrokeWidth(1.6);
+        Line plusH = new Line(4, 6, 8, 6);
+        plusH.setStroke(Color.web("#dddddd"));
+        plusH.setStrokeWidth(1.2);
+        Line plusV = new Line(6, 4, 6, 8);
+        plusV.setStroke(Color.web("#dddddd"));
+        plusV.setStrokeWidth(1.2);
+        Group icon = new Group(lens, handle, plusH, plusV);
+        icon.setMouseTransparent(true);
+        ToggleButton toggle = new ToggleButton();
+        toggle.setGraphic(icon);
+        toggle.getStyleClass().add("special-enlarge-button");
+        toggle.setTooltip(new Tooltip("検索対象のハイライトを拡大表示"));
+        toggle.selectedProperty()
+                .bindBidirectional(search.specialHighlightEnlargedProperty());
+        return toggle;
     }
 
     public Node getNode() {
@@ -441,9 +553,18 @@ public final class SearchPanelView {
             Color emphasis = color == null ? Color.web("#b35900") : color;
             beforeText.setText(item.getContextBefore());
             matchText.setText(item.getMatchedText());
-            matchText.setFill(emphasis);
+            // CSS の既定色ではなく、設定色をインラインで適用する（改修）
+            matchText.setStyle("-fx-fill: " + toCssColor(emphasis) + ";");
             afterText.setText(item.getContextAfter());
             setGraphic(flow);
+        }
+
+        /** JavaFX Color を CSS の #RRGGBB 表記へ変換する。 */
+        private static String toCssColor(Color c) {
+            return String.format("#%02X%02X%02X",
+                    (int) Math.round(c.getRed() * 255),
+                    (int) Math.round(c.getGreen() * 255),
+                    (int) Math.round(c.getBlue() * 255));
         }
     }
 

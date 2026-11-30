@@ -222,6 +222,11 @@ class AnnotationEntryTest {
 
         assertEquals("", MainViewModel.entryAuthor(
                 new SquareAnnotation(RECT, RED, 1f)), "作成者が無ければ空");
+
+        SquareAnnotation created = new SquareAnnotation(RECT, RED, 1f);
+        created.initAuthor("編集者C");
+        assertEquals("編集者C", MainViewModel.entryAuthor(created),
+                "モデルの編集者名を優先する");
     }
 
     @Test

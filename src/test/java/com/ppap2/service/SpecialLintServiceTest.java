@@ -93,6 +93,16 @@ class SpecialLintServiceTest {
         }
     }
 
+    @Test
+    void figureTablePatternMatchesTwoDigitLabels() {
+        String text = "図12 表03 写真45 リスト99 図123 図1 図１３";
+        List<String> matches = SpecialLintService.findFigureTableRanges(text).stream()
+                .map(range -> text.substring(range[0], range[1]))
+                .toList();
+        assertEquals(List.of("図12", "表03", "写真45", "リスト99", "図1", "図１３"), matches,
+                "図N・表N・写真N・リストN（1〜2桁）だけを検出する");
+    }
+
     private static String describe(List<SearchHit> hits) {
         StringBuilder sb = new StringBuilder();
         for (SearchHit hit : hits) {

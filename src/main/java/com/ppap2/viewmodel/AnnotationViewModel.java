@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import com.ppap2.command.AddAnnotationsCommand;
 import com.ppap2.command.AddCommentCommand;
@@ -62,6 +63,8 @@ public final class AnnotationViewModel {
     private final UndoManager undoManager;
     private final PageLookup pageLookup;
     private final Runnable modifiedNotifier;
+    /** オブジェクト生成時の作成者名（設定で永続化・改修）。 */
+    private Supplier<String> authorSupplier;
 
     private final ObservableList<PdfAnnotationObject> selection = FXCollections.observableArrayList();
     /** 選択中 annotation が属するページ。 */
@@ -72,6 +75,28 @@ public final class AnnotationViewModel {
         this.undoManager = undoManager;
         this.pageLookup = pageLookup;
         this.modifiedNotifier = modifiedNotifier;
+    }
+
+    /** オブジェクト生成時に設定する作成者名の供給元を設定する（改修）。 */
+    public void setAuthorSupplier(Supplier<String> authorSupplier) {
+        this.authorSupplier = authorSupplier;
+    }
+
+    /** 現在の作成者名（設定値）。 */
+    private String currentAuthor() {
+        String author = authorSupplier == null ? null : authorSupplier.get();
+        return author == null ? "" : author.strip();
+    }
+
+    /** 作成者名が未設定のオブジェクトへ現在の作成者名を設定する（改修）。 */
+    private void applyCurrentAuthor(PdfAnnotationObject annotation) {
+        if (annotation == null || !annotation.getAuthor().isBlank()) {
+            return;
+        }
+        String author = currentAuthor();
+        if (!author.isEmpty()) {
+            annotation.initAuthor(author);
+        }
     }
 
     // -------------------------------------------------------------- selection
@@ -172,29 +197,35 @@ public final class AnnotationViewModel {
     // ------------------------------------------------------------------- add
 
     public void addComment(PdfPage page, CommentAnnotation annotation) {
+        applyCurrentAuthor(annotation);
         execute(new AddCommentCommand(page, annotation));
         select(annotation, page);
     }
 
     public void addTextMemo(PdfPage page, TextMemoAnnotation annotation) {
+        applyCurrentAuthor(annotation);
         execute(new AddTextMemoCommand(page, annotation));
         select(annotation, page);
     }
 
     public void addHighlight(PdfPage page, HighlightAnnotation annotation) {
+        applyCurrentAuthor(annotation);
         execute(new AddHighlightCommand(page, annotation));
     }
 
     public void addInk(PdfPage page, InkAnnotation annotation) {
+        applyCurrentAuthor(annotation);
         execute(new AddInkCommand(page, annotation));
     }
 
     public void addShape(PdfPage page, ShapeAnnotation annotation) {
+        applyCurrentAuthor(annotation);
         execute(new AddShapeCommand(page, annotation));
         select(annotation, page);
     }
 
     public void addImage(PdfPage page, ImageAnnotation annotation) {
+        applyCurrentAuthor(annotation);
         execute(new AddImageCommand(page, annotation));
         select(annotation, page);
     }
@@ -223,6 +254,7 @@ public final class AnnotationViewModel {
                     PageCoordinateMapper.toUser(line.getMaxX(), y, page),
                     TORITSUME_COLOR, TORITSUME_STROKE_WIDTH,
                     LineEnding.NONE, LineEnding.NONE);
+            applyCurrentAuthor(strike);
             group.add(strike);
             members.add(strike);
         }
@@ -322,6 +354,11 @@ public final class AnnotationViewModel {
         PdfAnnotationObject copy = target.copy();
         if (page == null || copy == null) {
             return;
+        }
+        // 複製も生成物として現在の作成者名を設定する（改修）
+        String duplicateAuthor = currentAuthor();
+        if (!duplicateAuthor.isEmpty()) {
+            copy.initAuthor(duplicateAuthor);
         }
         // 表示空間で右下へのオフセットをユーザー空間へ変換（ページ回転を考慮）
         Point2D origin = PageCoordinateMapper.toUser(0, 0, page);
@@ -816,6 +853,10 @@ public final class AnnotationViewModel {
             PdfAnnotationObject copy = target.copy();
             if (page == null || copy == null) {
                 continue;
+            }
+            String duplicateAuthor = currentAuthor();
+            if (!duplicateAuthor.isEmpty()) {
+                copy.initAuthor(duplicateAuthor);
             }
             Point2D origin = PageCoordinateMapper.toUser(0, 0, page);
             Point2D offset = PageCoordinateMapper.toUser(

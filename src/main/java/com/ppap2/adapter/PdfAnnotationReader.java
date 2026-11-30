@@ -104,23 +104,30 @@ public final class PdfAnnotationReader {
 
     private PdfAnnotationObject map(PDAnnotation a) throws IOException {
         String subtype = a.getSubtype();
+        PdfAnnotationObject model;
         if (subtype == null) {
-            return new UnsupportedAnnotation(a, "Unknown", toBounds(a.getRectangle()),
+            model = new UnsupportedAnnotation(a, "Unknown", toBounds(a.getRectangle()),
                     colorOf(a, Color.GRAY));
+        } else {
+            model = switch (subtype) {
+                case "Text" -> readComment(a);
+                case "FreeText" -> readTextMemo(a);
+                case "Highlight" -> readHighlight(a);
+                case "Ink" -> readInk(a);
+                case "Line" -> readLine(a);
+                case "Square" -> readSquare(a);
+                case "Circle" -> readCircle(a);
+                case "Popup" -> null;
+                case "Stamp" -> readStamp(a);
+                default -> new UnsupportedAnnotation(a, subtype, toBounds(a.getRectangle()),
+                        colorOf(a, Color.GRAY));
+            };
         }
-        return switch (subtype) {
-            case "Text" -> readComment(a);
-            case "FreeText" -> readTextMemo(a);
-            case "Highlight" -> readHighlight(a);
-            case "Ink" -> readInk(a);
-            case "Line" -> readLine(a);
-            case "Square" -> readSquare(a);
-            case "Circle" -> readCircle(a);
-            case "Popup" -> null;
-            case "Stamp" -> readStamp(a);
-            default -> new UnsupportedAnnotation(a, subtype, toBounds(a.getRectangle()),
-                    colorOf(a, Color.GRAY));
-        };
+        // 作成者名（/T）をモデルへ読み込む（改修）
+        if (model != null) {
+            model.initAuthor(orEmpty(a.getCOSObject().getString(COSName.T)));
+        }
+        return model;
     }
 
     // ----------------------------------------------------------------- Text

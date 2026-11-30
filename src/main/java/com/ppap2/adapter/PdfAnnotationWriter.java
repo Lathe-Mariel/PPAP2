@@ -242,7 +242,19 @@ public final class PdfAnnotationWriter {
         if (model instanceof HighlightAnnotation || model instanceof ShapeAnnotation) {
             setPopupNote(target, model);
         }
+        // 改修: 作成者名（/T）を保存する
+        setAuthor(target, model);
         appearanceGenerator.generate(model, target);
+    }
+
+    /** 作成者名を /T へ反映する（空なら削除・改修）。 */
+    private static void setAuthor(PDAnnotation target, PdfAnnotationObject model) {
+        String author = model.getAuthor();
+        if (author == null || author.isBlank()) {
+            target.getCOSObject().removeItem(COSName.T);
+        } else {
+            target.getCOSObject().setString(COSName.T, author);
+        }
     }
 
     /** ポップアップノートを /Contents へ反映する（空なら削除・改修）。 */

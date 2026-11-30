@@ -2,6 +2,7 @@ package com.ppap2.view;
 
 import java.util.function.Consumer;
 
+import javafx.application.Platform;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.TextArea;
@@ -29,10 +30,12 @@ final class PopupNoteDialog {
         area.setPrefColumnCount(40);
         dialog.getDialogPane().setContent(area);
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
-        dialog.setOnShown(e -> {
+        // ダイアログ表示直後は既定ボタン等にフォーカスが移るため、
+        // 表示後に改めてテキストエリアへフォーカスを当てる（改修）。
+        dialog.setOnShown(e -> Platform.runLater(() -> Platform.runLater(() -> {
             area.requestFocus();
             area.positionCaret(area.getText().length());
-        });
+        })));
         // ContextMenu の PopupWindow ではなく、メインウィンドウ（Stage）を所有者にする
         Window owner = Window.getWindows().stream()
                 .filter(window -> window instanceof javafx.stage.Stage)

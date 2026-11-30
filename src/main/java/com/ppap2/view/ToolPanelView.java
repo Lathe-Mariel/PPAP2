@@ -75,6 +75,11 @@ public final class ToolPanelView {
                 styleWithIcon(button, "画像", "/image/picture_icon.png");
             }
             button.getStyleClass().add("tool-button");
+            // 改修: 選択・投げ縄・テキスト選択ツールは薄い色の背景にする
+            if (tool == ToolType.SELECT || tool == ToolType.LASSO
+                    || tool == ToolType.TEXT_SELECT) {
+                button.getStyleClass().add("tool-button-light");
+            }
             button.setToggleGroup(toolGroup);
             button.setUserData(tool);
             button.setMaxWidth(Double.MAX_VALUE);

@@ -99,6 +99,8 @@ public class MainView {
 
         root = new BorderPane();
         root.getStyleClass().add("main-view");
+        // 改修: アプリ全体の文字サイズを適用する（CSSは em で相対指定）
+        applyUiFontSize(AppPreferences.loadUiFontSize());
 
         pageZoom = new PageZoomIndicatorView();
 
@@ -212,6 +214,11 @@ public class MainView {
 
     public BorderPane getRoot() {
         return root;
+    }
+
+    /** アプリ全体のUI基準文字サイズ（px）を適用する（改修）。 */
+    private void applyUiFontSize(int size) {
+        root.setStyle("-fx-font-size: " + size + "px;");
     }
 
     // ---------------------------------------------------------------- menus
@@ -386,7 +393,8 @@ public class MainView {
         Menu settingsMenu = new Menu("設定");
         MenuItem settingsItem = new MenuItem("設定...");
         settingsItem.setOnAction(e ->
-                new SettingsDialog(stage, vm.getToolPanel()).showAndApply());
+                new SettingsDialog(stage, vm.getToolPanel(), this::applyUiFontSize)
+                        .showAndApply());
         settingsMenu.getItems().add(settingsItem);
 
         Menu helpMenu = new Menu("ヘルプ");

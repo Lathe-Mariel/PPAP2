@@ -1,11 +1,14 @@
 package com.ppap2.view;
 
+import java.util.function.IntConsumer;
+
 import com.ppap2.adapter.AppPreferences;
 import com.ppap2.viewmodel.ToolPanelViewModel;
 
 import javafx.geometry.Pos;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckBox;
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tab;
@@ -19,7 +22,7 @@ import javafx.stage.Window;
 /**
  * 設定ダイアログ（改修）。
  *
- * <p>タブ構成で、「その他」タブに編集者名・スプラッシュ表示設定・
+ * <p>タブ構成で、「その他」タブに作成者名・スプラッシュ表示設定・
  * ページフローティングパネルの常時表示設定を持つ。
  * OK で確定（{@link AppPreferences} へ永続化）、取消で破棄。
  * アプリケーションのフレーム内に表示する（改修）。</p>
@@ -29,27 +32,45 @@ final class SettingsDialog extends Dialog<ButtonType> {
     private final CheckBox splashCheck;
     /** ページフローティングパネルの常時表示設定（改修）。 */
     private final CheckBox floatingPanelCheck;
-    /** 編集者名の入力欄（改修。コメント作成者として使う）。 */
+    /** アプリ全体の文字サイズ（改修）。 */
+    private final ComboBox<String> fontSizeCombo;
+    /** 文字サイズ変更時に呼ぶ処理（改修）。 */
+    private final IntConsumer onFontSizeChanged;
+    /** 作成者名の入力欄（改修。コメント作成者として使う）。 */
     private final TextField authorField;
     private final ToolPanelViewModel tools;
 
-    SettingsDialog(Window owner, ToolPanelViewModel tools) {
+    /** 文字サイズの選択肢（px）。 */
+    private static final int[] UI_FONT_SIZES = {11, 13, 15, 17};
+    private static final String[] UI_FONT_LABELS = {"小", "標準", "大", "特大"};
+
+    SettingsDialog(Window owner, ToolPanelViewModel tools,
+            IntConsumer onFontSizeChanged) {
         this.tools = tools;
+        this.onFontSizeChanged = onFontSizeChanged;
         if (owner != null) {
             initOwner(owner);
         }
         setTitle("設定");
         setHeaderText(null);
 
-        // 編集者名（改修）。コメント作成者として使う名前を設定し、永続化する。
+        // 作成者名（改修）。コメント作成者として使う名前を設定し、永続化する。
         authorField = new TextField(tools.getAuthor());
         authorField.setPromptText(ToolPanelViewModel.DEFAULT_AUTHOR);
         authorField.setPrefColumnCount(16);
         HBox.setHgrow(authorField, Priority.ALWAYS);
-        Label authorLabel = new Label("編集者名:");
+        Label authorLabel = new Label("作成者名:");
         HBox authorRow = new HBox(8, authorLabel, authorField);
         authorRow.setAlignment(Pos.CENTER_LEFT);
         authorRow.getStyleClass().add("settings-author-row");
+
+        // アプリ全体の文字サイズ（改修）
+        fontSizeCombo = new ComboBox<>();
+        fontSizeCombo.getItems().addAll(UI_FONT_LABELS);
+        fontSizeCombo.setValue(labelForSize(AppPreferences.loadUiFontSize()));
+        Label fontSizeLabel = new Label("文字サイズ:");
+        HBox fontSizeRow = new HBox(8, fontSizeLabel, fontSizeCombo);
+        fontSizeRow.setAlignment(Pos.CENTER_LEFT);
 
         splashCheck = new CheckBox("スプラッシュを表示");
         splashCheck.setSelected(AppPreferences.loadShowSplash());
@@ -62,21 +83,22 @@ final class SettingsDialog extends Dialog<ButtonType> {
         tabs.getStyleClass().add("settings-tabs");
         Tab otherTab = new Tab("その他");
         otherTab.setClosable(false);
-        VBox box = new VBox(10, authorRow, splashCheck, floatingPanelCheck);
+        VBox box = new VBox(10, authorRow, fontSizeRow, splashCheck,
+                floatingPanelCheck);
         box.getStyleClass().add("settings-box");
         otherTab.setContent(box);
         tabs.getTabs().add(otherTab);
 
         getDialogPane().setContent(tabs);
-        getDialogPane().setPrefWidth(440);
-        getDialogPane().setPrefHeight(280);
+        getDialogPane().setPrefWidth(460);
+        getDialogPane().setPrefHeight(310);
         getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
     }
 
     /** 表示し、OK のときだけ設定を永続化する。 */
     void showAndApply() {
         showAndWait().filter(button -> button == ButtonType.OK).ifPresent(button -> {
-            // 空欄は既定の編集者名に正規化してから永続化する（改修）
+            // 空欄は既定の作成者名に正規化してから永続化する（改修）
             tools.setAuthor(authorField.getText());
             AppPreferences.saveAuthorName(tools.getAuthor());
             AppPreferences.saveShowSplash(splashCheck.isSelected());
@@ -84,6 +106,36 @@ final class SettingsDialog extends Dialog<ButtonType> {
             tools.setAlwaysShowPagePanel(floatingPanelCheck.isSelected());
             AppPreferences.saveAlwaysShowPagePanel(
                     floatingPanelCheck.isSelected());
+            // 改修: アプリ全体の文字サイズ
+            int fontSize = sizeForLabel(fontSizeCombo.getValue());
+            AppPreferences.saveUiFontSize(fontSize);
+            if (onFontSizeChanged != null) {
+                onFontSizeChanged.accept(fontSize);
+            }
         });
+    }
+
+    /** 保存値に最も近い選択肢のラベルを返す。 */
+    private static String labelForSize(int size) {
+        int index = 1; // 既定は「標準」
+        int best = Integer.MAX_VALUE;
+        for (int i = 0; i < UI_FONT_SIZES.length; i++) {
+            int diff = Math.abs(UI_FONT_SIZES[i] - size);
+            if (diff < best) {
+                best = diff;
+                index = i;
+            }
+        }
+        return UI_FONT_LABELS[index];
+    }
+
+    /** ラベルに対応する px を返す（不明なら標準=13）。 */
+    private static int sizeForLabel(String label) {
+        for (int i = 0; i < UI_FONT_LABELS.length; i++) {
+            if (UI_FONT_LABELS[i].equals(label)) {
+                return UI_FONT_SIZES[i];
+            }
+        }
+        return 13;
     }
 }

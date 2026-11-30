@@ -21,6 +21,7 @@ import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+import javafx.scene.paint.Color;
 
 /**
  * 検索・リンタ検索の ViewModel（仕様3 検索 / 仕様16 リンタ検索）。
@@ -61,8 +62,21 @@ public final class SearchViewModel implements AutoCloseable {
     // ---- 特殊リンタ（改修: 検索パネル「特殊」タブ） ----
     private final ObservableList<SearchHit> courierHits = FXCollections.observableArrayList();
     private final ObservableList<SearchHit> superscriptHits = FXCollections.observableArrayList();
+    /** 図写真表リスト（「図N」「表N」「写真N」「リストN」1〜2桁）のヒット一覧（改修）。 */
+    private final ObservableList<SearchHit> figureTableHits =
+            FXCollections.observableArrayList();
     private final BooleanProperty courierLintOn = new SimpleBooleanProperty(false);
     private final BooleanProperty superscriptLintOn = new SimpleBooleanProperty(false);
+    private final BooleanProperty figureTableLintOn = new SimpleBooleanProperty(false);
+    /** 特殊オプションのハイライト色（設定可能・改修）。 */
+    private final ObjectProperty<Color> courierColor =
+            new SimpleObjectProperty<>(SpecialLintService.COURIER_COLOR);
+    private final ObjectProperty<Color> superscriptColor =
+            new SimpleObjectProperty<>(SpecialLintService.SUPERSCRIPT_COLOR);
+    private final ObjectProperty<Color> figureTableColor =
+            new SimpleObjectProperty<>(SpecialLintService.FIGURE_TABLE_COLOR);
+    /** 特殊リンタのヒットを拡大表示するか（改修: 特殊タブの拡大ボタン）。 */
+    private final BooleanProperty specialHighlightEnlarged = new SimpleBooleanProperty(false);
     /** 特殊タブの検索対象リストで選択中のヒット（オーバーレイ色の変更用・改修）。 */
     private final ObjectProperty<SearchHit> selectedSpecialHit = new SimpleObjectProperty<>();
 
@@ -71,12 +85,26 @@ public final class SearchViewModel implements AutoCloseable {
     private int lintToken;
     private int courierToken;
     private int superscriptToken;
+    private int figureTableToken;
 
     public SearchViewModel(PdfViewerViewModel viewer, TextRectangleExtractor extractor) {
         this.viewer = viewer;
         this.searchService = new SearchService(extractor);
         this.linterService = new LinterService(extractor);
         this.specialLintService = new SpecialLintService(extractor);
+        // 色変更を既存ヒットへ即時反映する（リスト・オーバーレイの再描画はView側）
+        courierColor.addListener((o, ov, nv) -> applyColor(courierHits, nv));
+        superscriptColor.addListener((o, ov, nv) -> applyColor(superscriptHits, nv));
+        figureTableColor.addListener((o, ov, nv) -> applyColor(figureTableHits, nv));
+    }
+
+    private static void applyColor(List<SearchHit> hits, Color color) {
+        if (color == null) {
+            return;
+        }
+        for (SearchHit hit : hits) {
+            hit.setHighlightColor(color);
+        }
     }
 
     // ----------------------------------------------------------- properties
@@ -161,6 +189,44 @@ public final class SearchViewModel implements AutoCloseable {
 
     public boolean isSuperscriptLintOn() {
         return superscriptLintOn.get();
+    }
+
+    /** クーリエのハイライト色（設定可能・改修）。 */
+    public ObjectProperty<Color> courierColorProperty() {
+        return courierColor;
+    }
+
+    /** 上付きのハイライト色（設定可能・改修）。 */
+    public ObjectProperty<Color> superscriptColorProperty() {
+        return superscriptColor;
+    }
+
+    /** 図写真表リストのハイライト色（設定可能・改修）。 */
+    public ObjectProperty<Color> figureTableColorProperty() {
+        return figureTableColor;
+    }
+
+    /** 図写真表リストのヒット一覧。 */
+    public ObservableList<SearchHit> getFigureTableHits() {
+        return figureTableHits;
+    }
+
+    /** 図写真表リストの検索がONか。 */
+    public BooleanProperty figureTableLintOnProperty() {
+        return figureTableLintOn;
+    }
+
+    public boolean isFigureTableLintOn() {
+        return figureTableLintOn.get();
+    }
+
+    /** 特殊リンタのヒットを拡大表示するか（改修）。 */
+    public BooleanProperty specialHighlightEnlargedProperty() {
+        return specialHighlightEnlarged;
+    }
+
+    public boolean isSpecialHighlightEnlarged() {
+        return specialHighlightEnlarged.get();
     }
 
     /** 特殊タブの検索対象リストで選択中のヒット。 */
@@ -314,7 +380,7 @@ public final class SearchViewModel implements AutoCloseable {
         }
         int token = ++courierToken;
         executor.execute(() -> {
-            List<SearchHit> found = specialLintService.lintCourier(doc);
+            List<SearchHit> found = specialLintService.lintCourier(doc, courierColor.get());
             Platform.runLater(() -> {
                 if (token != courierToken) {
                     return;
@@ -343,7 +409,7 @@ public final class SearchViewModel implements AutoCloseable {
         }
         int token = ++superscriptToken;
         executor.execute(() -> {
-            List<SearchHit> found = specialLintService.lintSuperscript(doc);
+            List<SearchHit> found = specialLintService.lintSuperscript(doc, superscriptColor.get());
             Platform.runLater(() -> {
                 if (token != superscriptToken) {
                     return;
@@ -362,11 +428,41 @@ public final class SearchViewModel implements AutoCloseable {
         clearSelectedSpecialIfMissing();
     }
 
+    /** 図写真表リストの検索を実行する（改修）。 */
+    public void lintFigureTable() {
+        PdfDocument doc = viewer.getDocument();
+        figureTableLintOn.set(true);
+        if (doc == null) {
+            figureTableHits.clear();
+            return;
+        }
+        int token = ++figureTableToken;
+        executor.execute(() -> {
+            List<SearchHit> found = specialLintService.lintFigureTable(doc, figureTableColor.get());
+            Platform.runLater(() -> {
+                if (token != figureTableToken) {
+                    return;
+                }
+                figureTableHits.setAll(found);
+                clearSelectedSpecialIfMissing();
+            });
+        });
+    }
+
+    /** 図写真表リストのハイライトを消す（改修）。 */
+    public void clearFigureTableLint() {
+        figureTableToken++;
+        figureTableHits.clear();
+        figureTableLintOn.set(false);
+        clearSelectedSpecialIfMissing();
+    }
+
     /** 選択中の特殊ヒットが一覧から消えていたら選択を解除する。 */
     private void clearSelectedSpecialIfMissing() {
         SearchHit selected = selectedSpecialHit.get();
         if (selected != null && !courierHits.contains(selected)
-                && !superscriptHits.contains(selected)) {
+                && !superscriptHits.contains(selected)
+                && !figureTableHits.contains(selected)) {
             selectedSpecialHit.set(null);
         }
     }
@@ -377,6 +473,7 @@ public final class SearchViewModel implements AutoCloseable {
         clearLint();
         clearCourierLint();
         clearSuperscriptLint();
+        clearFigureTableLint();
         clearSelectedSpecialHit();
         focusedHit.set(null);
     }

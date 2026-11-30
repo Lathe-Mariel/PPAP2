@@ -26,8 +26,8 @@ public final class ToolPanelViewModel {
     /** コメント・テキストメモの色。 */
     private final ObjectProperty<Color> color =
             new SimpleObjectProperty<>(CommentAnnotation.DEFAULT_COLOR);
-    /** 編集者名（コメント作成者）の既定値。 */
-    public static final String DEFAULT_AUTHOR = "編集者";
+    /** 作成者名（コメント作成者）の既定値。 */
+    public static final String DEFAULT_AUTHOR = "作成者";
     /** コメント作成者（設定ダイアログで変更・永続化。改修）。 */
     private final StringProperty author =
             new SimpleStringProperty(AppPreferences.loadAuthorName(DEFAULT_AUTHOR));
@@ -159,7 +159,7 @@ public final class ToolPanelViewModel {
         return author.get();
     }
 
-    /** 編集者名を設定する（設定ダイアログから。改修）。空なら既定名にする。 */
+    /** 作成者名を設定する（設定ダイアログから。改修）。空なら既定名にする。 */
     public void setAuthor(String name) {
         author.set(name == null || name.isBlank() ? DEFAULT_AUTHOR : name.strip());
     }
