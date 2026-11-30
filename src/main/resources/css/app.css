@@ -112,7 +112,8 @@
     -fx-background-radius: 3;
 }
 
-.pdf-split > .split-pane-divider {
+.pdf-split > .split-pane-divider,
+.main-split > .split-pane-divider {
     -fx-background-color: #2b2b2b;
     -fx-padding: 2;
 }
@@ -525,6 +526,49 @@
     -fx-pref-width: 250;
 }
 
+/* 検索パネルのタブ（検索 / リンタ検索 / 特殊・改修） */
+.search-tabs {
+    -fx-tab-min-height: 24;
+    -fx-tab-max-height: 24;
+    -fx-background-color: transparent;
+}
+
+.search-tabs .tab-header-area {
+    -fx-padding: 0;
+}
+
+.search-tabs .tab-header-area .tab-header-background {
+    -fx-background-color: transparent;
+}
+
+.search-tabs .tab {
+    -fx-background-color: #3c3f41;
+    -fx-background-radius: 3 3 0 0;
+    -fx-padding: 1 8 1 8;
+}
+
+.search-tabs .tab .tab-label {
+    -fx-text-fill: #bbbbbb;
+    -fx-font-size: 12px;
+}
+
+.search-tabs .tab:selected {
+    -fx-background-color: #5c5f62;
+}
+
+.search-tabs .tab:selected .tab-label {
+    -fx-text-fill: #ffffff;
+}
+
+.search-tabs .tab-content-area {
+    -fx-background-color: transparent;
+    -fx-padding: 6 0 0 0;
+}
+
+.search-tab-content {
+    -fx-spacing: 4;
+}
+
 .search-section {
     -fx-spacing: 2;
 }
@@ -588,11 +632,38 @@
     -fx-font-size: 12px;
 }
 
-.linter-word-list {
+.linter-word-list,
+.search-hit-list {
     /* 黒文字を読めるように白地にする（改修） */
     -fx-background-color: #ffffff;
     -fx-border-color: #5c5f62;
     -fx-border-radius: 3;
+}
+
+/* 検索対象リスト（一致語＋前後10文字・改修） */
+.search-hit-cell {
+    -fx-padding: 3 4 3 4;
+}
+
+.hit-context-text {
+    -fx-fill: #444444;
+    -fx-font-size: 11px;
+}
+
+.hit-match-text {
+    -fx-fill: #b35900;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+}
+
+/* 選択中は背景を青にし、文字を白にして読めるようにする */
+.search-hit-list .list-cell:filled:selected {
+    -fx-background-color: #3f6ea8;
+}
+
+.search-hit-list .list-cell:filled:selected .hit-context-text,
+.search-hit-list .list-cell:filled:selected .hit-match-text {
+    -fx-fill: #ffffff;
 }
 
 .linter-word-cell {
@@ -626,6 +697,12 @@
 .linter-hit-rect {
     -fx-stroke: rgba(0, 0, 0, 0.3);
     -fx-stroke-width: 0.6;
+}
+
+/* 特殊タブで選択中のヒット（非選択と区別する・改修） */
+.linter-hit-selected-rect {
+    -fx-stroke: #ff8c00;
+    -fx-stroke-width: 1.2;
 }
 
 /* ------------------------------------------------ thumbnail D&D */

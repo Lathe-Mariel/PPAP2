@@ -51,6 +51,8 @@ public final class SearchService {
         if (glyphs.isEmpty()) {
             return;
         }
+        // 段組を考慮した行（前後の文脈取得・改修）を1ページにつき1回だけ求める
+        TextContext context = new TextContext(TextLineLayout.lines(glyphs));
         StringBuilder raw = new StringBuilder(glyphs.size());
         for (Glyph g : glyphs) {
             raw.append(g.text());
@@ -68,8 +70,11 @@ public final class SearchService {
                 break;
             }
             int to = at + normalizedWord.length();   // exclusive
+            // 検索対象リスト用に前後10文字を添える（段組を考慮・改修）
+            TextContext.Context hitContext = context.around(glyphs, at, to);
             hits.add(new SearchHit(pageIndex, text.substring(at, to),
-                    unionBounds(glyphs, at, to)));
+                    unionBounds(glyphs, at, to),
+                    hitContext.before(), hitContext.after()));
             from = to;
         }
     }

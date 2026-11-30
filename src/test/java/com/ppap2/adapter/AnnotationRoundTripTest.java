@@ -27,6 +27,7 @@ import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationFreeText;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationHighlight;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLine;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationStrikeout;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationText;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationTextMarkup;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream;
@@ -118,6 +119,19 @@ class AnnotationRoundTripTest {
             assertEquals(72, comment.getBounds().getMinX(), 0.01);
             assertEquals(700, comment.getBounds().getMinY(), 0.01);
             assertEquals(22, comment.getBounds().getWidth(), 0.01);
+            // 改修: コメントツールで生成したコメントはアイコン（/Name）が Comment になる
+            PDAnnotationText savedComment = null;
+            for (PDAnnotation annotation : page.getPdPage().getAnnotations()) {
+                if (annotation instanceof PDAnnotationText text) {
+                    savedComment = text;
+                    break;
+                }
+            }
+            assertNotNull(savedComment, "Text annotation が保存されていること");
+            assertEquals(PDAnnotationText.NAME_COMMENT, savedComment.getName(),
+                    "Acrobat Reader でコメントアイコンが表示されるよう /Name=Comment にする");
+            assertNull(savedComment.getCOSObject().getDictionaryObject(COSName.AP),
+                    "独自appearanceを持たせず、Acrobat標準のコメントアイコンで表示させる");
 
             TextMemoAnnotation memo = find(models, TextMemoAnnotation.class);
             assertEquals("ここ全角スペース", memo.getText());

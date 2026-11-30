@@ -68,6 +68,77 @@ public final class TestPdfGenerator {
     }
 
     /**
+     * 特殊リンタ（クーリエ・上付き）検証用のPDFを生成する（改修）。
+     *
+     * <ul>
+     *   <li>1行目: Helvetica の文章の間に Courier の "Courier" を混在</li>
+     *   <li>2行目: "E=mc" のあとに上付き（7pt・5pt持ち上げ）の "2"</li>
+     *   <li>3行目: 小さな文字（7pt）を通常のベースラインで配置（上付きではない）</li>
+     * </ul>
+     */
+    public static Path generateSpecialLintPdf(Path file) throws IOException {
+        try (PDDocument doc = new PDDocument()) {
+            PDPage page = new PDPage(PDRectangle.A4);
+            doc.addPage(page);
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                // Courier の混在
+                cs.beginText();
+                cs.setFont(new PDType1Font(FontName.HELVETICA), 12);
+                cs.newLineAtOffset(72, 720);
+                cs.showText("Normal ");
+                cs.setFont(new PDType1Font(FontName.COURIER), 12);
+                cs.showText("Courier");
+                cs.setFont(new PDType1Font(FontName.HELVETICA), 12);
+                cs.showText(" text");
+                cs.endText();
+                // 上付き（E=mc²）
+                cs.beginText();
+                cs.setFont(new PDType1Font(FontName.HELVETICA), 12);
+                cs.newLineAtOffset(72, 690);
+                cs.showText("E=mc");
+                cs.setFont(new PDType1Font(FontName.HELVETICA), 7);
+                cs.setTextRise(5);
+                cs.showText("2");
+                cs.setTextRise(0);
+                cs.endText();
+                // 小さな文字（上付きではない。ベースラインは同じ）
+                cs.beginText();
+                cs.setFont(new PDType1Font(FontName.HELVETICA), 7);
+                cs.newLineAtOffset(72, 660);
+                cs.showText("small");
+                cs.endText();
+            }
+            doc.save(file.toFile());
+        }
+        return file;
+    }
+
+    /**
+     * 見出し行の下に大きい文字の本文行を置いたPDFを生成する（特殊リンタの回帰用）。
+     * 見出し行を上付き文字と誤判定しないことを確認する。
+     */
+    public static Path generateHeadingOverBodyPdf(Path file) throws IOException {
+        try (PDDocument doc = new PDDocument()) {
+            PDPage page = new PDPage(PDRectangle.A4);
+            doc.addPage(page);
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                cs.beginText();
+                cs.setFont(new PDType1Font(FontName.HELVETICA), 14);
+                cs.newLineAtOffset(72, 750);
+                cs.showText("Heading line");
+                cs.endText();
+                cs.beginText();
+                cs.setFont(new PDType1Font(FontName.HELVETICA), 17);
+                cs.newLineAtOffset(72, 741);
+                cs.showText("BODY TEXT");
+                cs.endText();
+            }
+            doc.save(file.toFile());
+        }
+        return file;
+    }
+
+    /**
      * 2段組テキストPDFを生成する（Text Select の段対応テスト用）。
      * 左段は "left line N alpha beta gamma"、右段は "right line N delta epsilon zeta"。
      */

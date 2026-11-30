@@ -1,6 +1,8 @@
 package com.ppap2.view;
 
 import javafx.animation.PauseTransition;
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.SimpleBooleanProperty;
 import javafx.event.EventHandler;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -28,6 +30,8 @@ public final class FloatingPanelView {
 
     private final HBox panel = new HBox(8);
     private final PauseTransition hideTimer = new PauseTransition(HIDE_DELAY);
+    /** 常時表示設定（改修。設定ダイアログの「ページフローティングパネルを常時表示」）。 */
+    private final BooleanProperty alwaysShow = new SimpleBooleanProperty(false);
     /** パネル内コントロール操作中（表示を維持する）か。 */
     private boolean pinned;
     /** シーンへ付けた外クリック検出フィルタ（attach で 1回だけ設定する）。 */
@@ -49,12 +53,25 @@ public final class FloatingPanelView {
                 hideTimer.stop();
             } else {
                 pinned = false;
-                if (panel.isVisible()) {
+                if (panel.isVisible() && !alwaysShow.get()) {
                     // フォーカスが離れたら改めて4秒のカウントをやり直す
                     hideTimer.playFromStart();
                 }
             }
         });
+        // 常時表示のON/OFFを即座に反映する（改修）
+        alwaysShow.addListener((o, ov, show) -> {
+            if (show) {
+                showAlways();
+            } else {
+                hide();
+            }
+        });
+    }
+
+    /** 常時表示設定へ連動させる（改修）。 */
+    public BooleanProperty alwaysShowProperty() {
+        return alwaysShow;
     }
 
     public Node getNode() {
@@ -67,7 +84,7 @@ public final class FloatingPanelView {
             return;
         }
         outsidePressFilter = e -> {
-            if (panel.isVisible() && !contains(e.getTarget())) {
+            if (panel.isVisible() && !alwaysShow.get() && !contains(e.getTarget())) {
                 hide();
             }
         };
@@ -79,6 +96,10 @@ public final class FloatingPanelView {
      * 4秒後の自動非表示タイマーをやり直す。
      */
     public void showTransient() {
+        if (alwaysShow.get()) {
+            showAlways();
+            return;
+        }
         panel.setVisible(true);
         panel.setMouseTransparent(false);
         if (!pinned) {
@@ -86,12 +107,24 @@ public final class FloatingPanelView {
         }
     }
 
-    /** パネルを直ちに非表示にする。 */
+    /** パネルを直ちに非表示にする（常時表示設定中は表示を維持する）。 */
     public void hide() {
+        if (alwaysShow.get()) {
+            showAlways();
+            return;
+        }
         hideTimer.stop();
         pinned = false;
         panel.setVisible(false);
         panel.setMouseTransparent(true);
+    }
+
+    /** 常時表示状態にする（自動非表示タイマーを止める・改修）。 */
+    private void showAlways() {
+        hideTimer.stop();
+        pinned = false;
+        panel.setVisible(true);
+        panel.setMouseTransparent(false);
     }
 
     /** 表示中か。 */

@@ -19,13 +19,16 @@ import javafx.stage.Window;
 /**
  * 設定ダイアログ（改修）。
  *
- * <p>タブ構成で、「その他」タブに編集者名とスプラッシュ表示設定を持つ。
+ * <p>タブ構成で、「その他」タブに編集者名・スプラッシュ表示設定・
+ * ページフローティングパネルの常時表示設定を持つ。
  * OK で確定（{@link AppPreferences} へ永続化）、取消で破棄。
  * アプリケーションのフレーム内に表示する（改修）。</p>
  */
 final class SettingsDialog extends Dialog<ButtonType> {
 
     private final CheckBox splashCheck;
+    /** ページフローティングパネルの常時表示設定（改修）。 */
+    private final CheckBox floatingPanelCheck;
     /** 編集者名の入力欄（改修。コメント作成者として使う）。 */
     private final TextField authorField;
     private final ToolPanelViewModel tools;
@@ -51,18 +54,22 @@ final class SettingsDialog extends Dialog<ButtonType> {
         splashCheck = new CheckBox("スプラッシュを表示");
         splashCheck.setSelected(AppPreferences.loadShowSplash());
 
+        // 改修: ページ選択・ズームのフローティングパネルを常時表示する
+        floatingPanelCheck = new CheckBox("ページフローティングパネルを常時表示");
+        floatingPanelCheck.setSelected(tools.isAlwaysShowPagePanel());
+
         TabPane tabs = new TabPane();
         tabs.getStyleClass().add("settings-tabs");
         Tab otherTab = new Tab("その他");
         otherTab.setClosable(false);
-        VBox box = new VBox(10, authorRow, splashCheck);
+        VBox box = new VBox(10, authorRow, splashCheck, floatingPanelCheck);
         box.getStyleClass().add("settings-box");
         otherTab.setContent(box);
         tabs.getTabs().add(otherTab);
 
         getDialogPane().setContent(tabs);
         getDialogPane().setPrefWidth(440);
-        getDialogPane().setPrefHeight(260);
+        getDialogPane().setPrefHeight(280);
         getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
     }
 
@@ -73,6 +80,10 @@ final class SettingsDialog extends Dialog<ButtonType> {
             tools.setAuthor(authorField.getText());
             AppPreferences.saveAuthorName(tools.getAuthor());
             AppPreferences.saveShowSplash(splashCheck.isSelected());
+            // 改修: ページフローティングパネルの常時表示
+            tools.setAlwaysShowPagePanel(floatingPanelCheck.isSelected());
+            AppPreferences.saveAlwaysShowPagePanel(
+                    floatingPanelCheck.isSelected());
         });
     }
 }

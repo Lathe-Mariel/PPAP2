@@ -142,6 +142,9 @@ public final class PdfViewerView {
         stylePageControls();
         floatingPanel = new FloatingPanelView(prevButton, pageField, pageCountLabel,
                 nextButton, buildFloatingSeparator(), zoomCombo);
+        // 改修: 設定ダイアログの「ページフローティングパネルを常時表示」に連動する
+        floatingPanel.alwaysShowProperty().bind(
+                mainVm.getToolPanel().alwaysShowPagePanelProperty());
         Region panelRegion = (Region) floatingPanel.getNode();
         panelRegion.setPrefHeight(PANEL_HEIGHT);
         panelRegion.setMinHeight(PANEL_HEIGHT);
@@ -381,6 +384,10 @@ public final class PdfViewerView {
         mainVm.getSearch().currentHitProperty().addListener((o, ov, nv) ->
                 Platform.runLater(() -> Platform.runLater(
                         () -> ensureSearchHitVisible(nv))));
+        // 検索対象リストのクリック（改修）: ズームに関係なく対象までスクロールする
+        mainVm.getSearch().focusedHitProperty().addListener((o, ov, nv) ->
+                Platform.runLater(() -> Platform.runLater(
+                        () -> ensureSearchHitVisible(nv, true))));
     }
 
     private void handlePageChange(int page1based) {
@@ -924,8 +931,16 @@ public final class PdfViewerView {
      * 座標系を用いて判定する。画面内に既にある場合はスクロールしない。</p>
      */
     private void ensureSearchHitVisible(SearchHit hit) {
+        ensureSearchHitVisible(hit, false);
+    }
+
+    /**
+     * @param always true ならズーム100%以下でも対象が見えるようスクロールする
+     *               （検索対象リストのクリック・改修）
+     */
+    private void ensureSearchHitVisible(SearchHit hit, boolean always) {
         PdfDocument doc = vm.getDocument();
-        if (hit == null || doc == null || state.getZoom() <= 1.0) {
+        if (hit == null || doc == null || (!always && state.getZoom() <= 1.0)) {
             return;
         }
         if (hit.getPageIndex() < 0 || hit.getPageIndex() >= doc.getPageCount()) {

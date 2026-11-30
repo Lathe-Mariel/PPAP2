@@ -73,6 +73,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     /** リンタ検索ヒット矩形の上側へのずらし量（元の高さに対する比率。改修）。 */
     private static final double LINTER_HIT_UP_SHIFT = 0.2;
 
+    /** 特殊タブで選択中のヒットのハイライト色（非選択と区別する・改修）。 */
+    private static final Color SPECIAL_SELECTED_HIT_COLOR = Color.web("#FF8C00");
+
     private final PdfViewerView owner;
     private final PageNode pageNode;
     private final PdfPage page;
@@ -117,6 +120,13 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             c -> updateSearchOverlay();
     private final ListChangeListener<SearchHit> linterHitsListener =
             c -> updateSearchOverlay();
+    private final ListChangeListener<SearchHit> courierHitsListener =
+            c -> updateSearchOverlay();
+    private final ListChangeListener<SearchHit> superscriptHitsListener =
+            c -> updateSearchOverlay();
+    /** 特殊タブの検索対象リストの選択変更（オーバーレイ色の変更・改修）。 */
+    private final javafx.beans.value.ChangeListener<SearchHit> selectedSpecialHitListener =
+            (o, ov, nv) -> updateSearchOverlay();
     private final javafx.beans.value.ChangeListener<SearchHit> currentHitListener =
             (o, ov, nv) -> updateSearchOverlay();
 
@@ -241,6 +251,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         SearchViewModel searchVm = owner.getMainVm().getSearch();
         searchVm.getResults().addListener(searchResultsListener);
         searchVm.getLinterHits().addListener(linterHitsListener);
+        searchVm.getCourierHits().addListener(courierHitsListener);
+        searchVm.getSuperscriptHits().addListener(superscriptHitsListener);
+        searchVm.selectedSpecialHitProperty().addListener(selectedSpecialHitListener);
         searchVm.currentHitProperty().addListener(currentHitListener);
 
         page.getAnnotations().addListener(
@@ -275,6 +288,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         SearchViewModel searchVm = owner.getMainVm().getSearch();
         searchVm.getResults().removeListener(searchResultsListener);
         searchVm.getLinterHits().removeListener(linterHitsListener);
+        searchVm.getCourierHits().removeListener(courierHitsListener);
+        searchVm.getSuperscriptHits().removeListener(superscriptHitsListener);
+        searchVm.selectedSpecialHitProperty().removeListener(selectedSpecialHitListener);
         searchVm.currentHitProperty().removeListener(currentHitListener);
     }
 
@@ -319,7 +335,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
     }
 
-    /** ツールに応じてページのカーソルを切り替える（改修: テキスト選択時は「I」、
+    /** ツールに応じてページのカーソルを切り替える（改修: テキスト選択・ハイライトは「I」、
      *  投げ縄は十字。XeyesボタンON中は実カーソルを隠し、XeyesCursor が描く
      *  2倍矢印がマウスへ追従する）。 */
     private void updateCursor() {
@@ -327,7 +343,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             pageNode.setCursor(XeyesCursor.hiddenCursor());
             return;
         }
-        pageNode.setCursor(switch (tools.getSelectedTool()) {
+        ToolType tool = tools.getSelectedTool();
+        // ハイライトはテキスト行をなぞって作成するため「I」カーソルにする（改修）
+        pageNode.setCursor(tool.isHighlightTool() ? Cursor.TEXT : switch (tool) {
             case TEXT_SELECT -> Cursor.TEXT;
             case LASSO -> Cursor.CROSSHAIR;
             default -> Cursor.DEFAULT;
@@ -346,22 +364,23 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
         SearchViewModel searchVm = owner.getMainVm().getSearch();
         for (SearchHit hit : searchVm.getLinterHits()) {
-            if (hit.getPageIndex() != pageIndex || hit.getLinterWord() == null) {
-                continue;
+            addLintHit(hit, pageIndex, false);
+        }
+        // 特殊リンタ（クーリエ・上付き・改修）もワードリンタと同じ見た目で描く。
+        // 選択中のヒットは色を変え、最後に描いて最前面に出す。
+        SearchHit selectedSpecial = searchVm.getSelectedSpecialHit();
+        for (SearchHit hit : searchVm.getCourierHits()) {
+            if (hit != selectedSpecial) {
+                addLintHit(hit, pageIndex, false);
             }
-            Rectangle node = hitRect(hit);
-            // 高さを1.5倍に拡大（改修）。グリフ密着の矩形は見づらいため上下対称に広げ、
-            // さらに元の高さの0.2倍だけ上側へずらす。
-            double baseHeight = node.getHeight();
-            double extra = baseHeight * (LINTER_HIT_HEIGHT_SCALE - 1);
-            node.setY(node.getY() - extra / 2 - baseHeight * LINTER_HIT_UP_SHIFT);
-            node.setHeight(baseHeight + extra);
-            node.getStyleClass().add("linter-hit-rect");
-            // ハイライトの塗りは不透明度30%（改修）。輪郭線はCSSのまま。
-            Color wordColor = hit.getLinterWord().getColor();
-            node.setFill(Color.color(wordColor.getRed(), wordColor.getGreen(),
-                    wordColor.getBlue(), 0.3));
-            searchOverlay.getChildren().add(node);
+        }
+        for (SearchHit hit : searchVm.getSuperscriptHits()) {
+            if (hit != selectedSpecial) {
+                addLintHit(hit, pageIndex, false);
+            }
+        }
+        if (selectedSpecial != null) {
+            addLintHit(selectedSpecial, pageIndex, true);
         }
         for (SearchHit hit : searchVm.getResults()) {
             if (hit.getPageIndex() != pageIndex) {
@@ -373,6 +392,32 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                     ? "search-current-rect" : "search-hit-rect");
             searchOverlay.getChildren().add(node);
         }
+    }
+
+    /**
+     * リンタ（ワード・特殊）の1件をハイライト矩形として描く。
+     *
+     * @param selected 特殊タブで選択中のヒットなら true（色を変える・改修）
+     */
+    private void addLintHit(SearchHit hit, int pageIndex, boolean selected) {
+        Color highlight = selected ? SPECIAL_SELECTED_HIT_COLOR : hit.getHighlightColor();
+        if (hit.getPageIndex() != pageIndex || highlight == null) {
+            return;
+        }
+        Rectangle node = hitRect(hit);
+        // 高さを1.5倍に拡大（改修）。グリフ密着の矩形は見づらいため上下対称に広げ、
+        // さらに元の高さの0.2倍だけ上側へずらす。
+        double baseHeight = node.getHeight();
+        double extra = baseHeight * (LINTER_HIT_HEIGHT_SCALE - 1);
+        node.setY(node.getY() - extra / 2 - baseHeight * LINTER_HIT_UP_SHIFT);
+        node.setHeight(baseHeight + extra);
+        node.getStyleClass().add(selected
+                ? "linter-hit-selected-rect" : "linter-hit-rect");
+        // ハイライトの塗りは不透明度30%（選択中は45%・改修）。輪郭線はCSS。
+        double opacity = selected ? 0.45 : 0.3;
+        node.setFill(Color.color(highlight.getRed(), highlight.getGreen(),
+                highlight.getBlue(), opacity));
+        searchOverlay.getChildren().add(node);
     }
 
     private static Rectangle hitRect(SearchHit hit) {

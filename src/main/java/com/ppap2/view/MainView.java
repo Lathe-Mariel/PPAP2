@@ -14,6 +14,8 @@ import com.ppap2.viewmodel.ThumbnailViewModel;
 import com.ppap2.viewmodel.ViewerState;
 
 import javafx.beans.binding.Bindings;
+import javafx.beans.value.ChangeListener;
+import javafx.beans.value.ObservableValue;
 import javafx.collections.ListChangeListener;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
@@ -47,6 +49,7 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
+import javafx.stage.WindowEvent;
 
 /**
  * アプリケーションのメインウィンドウ。
@@ -55,6 +58,12 @@ import javafx.stage.Stage;
 public class MainView {
 
     private static final double[] ZOOM_PRESETS = {0.25, 0.5, 1.0, 1.5, 2.0, 4.0};
+
+    /** 右サイドパネルの幅（PDF表示側の分割比率の既定値・改修）。 */
+    private static final double DEFAULT_MAIN_DIVIDER = 0.78;
+    /** 右サイドパネルの初期幅として許容する範囲（px・改修）。 */
+    private static final double MIN_RIGHT_PANEL_WIDTH = 260;
+    private static final double MAX_RIGHT_PANEL_WIDTH = 380;
 
     private final Stage stage;
     private final MainViewModel vm;
@@ -73,6 +82,10 @@ public class MainView {
     private final AnnotationListView redlineList;
     /** 右サイドのパネルを束ねる SplitPane（表示切替で項目を増減）。 */
     private final SplitPane rightPanel;
+    /** PDF表示領域と右サイドパネルの幅を調整する横方向 SplitPane（改修）。 */
+    private final SplitPane mainSplit;
+    /** メイン領域の分割位置（PDF表示側の比率。0〜1、未設定は -1）。 */
+    private double mainDividerPosition;
     private CheckMenuItem searchPanelItem;
     private CheckMenuItem workListItem;
     private CheckMenuItem redlineListItem;
@@ -125,17 +138,40 @@ public class MainView {
         centerHolder.getStyleClass().add("center-holder");
         HBox.setHgrow(centerBox, Priority.ALWAYS);
 
+        // 改修: PDF表示領域と右サイドパネルの幅をディバイダーのドラッグで調整できるようにする。
+        // 右パネルの幅はウィンドウのリサイズに追従させず（ビューア側を伸縮）、
+        // 分割位置は終了時に永続化して次回起動時に復元する。
+        mainDividerPosition = AppPreferences.loadMainDividerPosition();
+        mainSplit = new SplitPane();
+        mainSplit.getStyleClass().add("main-split");
+        mainSplit.setOrientation(javafx.geometry.Orientation.HORIZONTAL);
+        mainSplit.getItems().addAll(centerHolder, rightPanel);
+        SplitPane.setResizableWithParent(rightPanel, Boolean.FALSE);
+        // レイアウト確定前は保存値（未設定なら既定比率）で初期化しておく
+        mainSplit.setDividerPositions(mainDividerPosition > 0
+                ? mainDividerPosition : DEFAULT_MAIN_DIVIDER);
+        // 実際の幅が決まったら、右パネルの推奨幅に合う分割位置を適用する
+        mainSplit.widthProperty().addListener(new ChangeListener<Number>() {
+            @Override
+            public void changed(ObservableValue<? extends Number> observable,
+                    Number oldWidth, Number newWidth) {
+                if (newWidth.doubleValue() > 0) {
+                    mainSplit.widthProperty().removeListener(this);
+                    applyMainDivider();
+                }
+            }
+        });
+
         thumbnailPanel = new ThumbnailPanelView(vm, thumbnailVm);
         recentMenu = new Menu("最近開いたファイル");
 
         root.setTop(new VBox(buildMenuBar()));
-        root.setCenter(centerHolder);
+        root.setCenter(mainSplit);
         root.setBottom(statusBar.getNode());
         // デフォルトでサムネイル表示はOFF（managed も落として領域をビューアへ譲る）
         thumbnailPanel.getNode().setVisible(false);
         thumbnailPanel.getNode().setManaged(false);
         root.setLeft(thumbnailPanel.getNode());
-        root.setRight(rightPanel);
 
         // メニュー構築（CheckMenuItem 生成）後の初期パネル構成を反映する
         updateRightPanel();
@@ -161,6 +197,10 @@ public class MainView {
             }
             vm.close();
         });
+        // 改修: PDF表示領域と右サイドパネルの分割位置を終了時に永続化する
+        // （閉じる確認でキャンセルした場合は WINDOW_HIDING が発火しない）
+        stage.addEventHandler(WindowEvent.WINDOW_HIDING,
+                e -> saveMainDividerPosition());
     }
 
     public BorderPane getRoot() {
@@ -655,10 +695,58 @@ public class MainView {
             }
             rightPanel.setDividerPositions(positions);
         }
-        // 全パネル非表示のときは BorderPane の右領域自体を畳んでビューアへ譲る
+        // 全パネル非表示のときは右領域自体を畳んでビューアへ譲る
         boolean anyVisible = count > 0;
         rightPanel.setVisible(anyVisible);
         rightPanel.setManaged(anyVisible);
+        // 横方向 SplitPane の項目も更新する（全パネル非表示なら右領域を外す）
+        boolean inMainSplit = mainSplit.getItems().contains(rightPanel);
+        if (anyVisible && !inMainSplit) {
+            mainSplit.getItems().add(rightPanel);
+            applyMainDivider();
+        } else if (!anyVisible && inMainSplit) {
+            // 畳む前の分割位置を控え、次に表示したときに復元する
+            captureMainDivider();
+            mainSplit.getItems().remove(rightPanel);
+        }
+    }
+
+    /** メイン領域（PDF表示と右サイドパネル）の分割位置を適用する（改修）。 */
+    private void applyMainDivider() {
+        if (mainSplit.getItems().size() < 2 || mainSplit.getWidth() <= 0) {
+            return;
+        }
+        double position = mainDividerPosition;
+        if (position <= 0 || position >= 1) {
+            // 未設定なら右パネルの推奨幅から決める（広すぎ・狭すぎを抑える）
+            double preferred = rightPanel.prefWidth(-1);
+            if (!Double.isFinite(preferred) || preferred <= 0) {
+                preferred = MIN_RIGHT_PANEL_WIDTH;
+            }
+            double rightWidth = Math.max(MIN_RIGHT_PANEL_WIDTH,
+                    Math.min(MAX_RIGHT_PANEL_WIDTH, preferred));
+            position = 1 - rightWidth / mainSplit.getWidth();
+            position = Math.max(0.55, Math.min(0.9, position));
+        }
+        mainSplit.setDividerPositions(position);
+    }
+
+    /** 現在の分割位置を控える（右パネルを畳む前・終了時に使う）。 */
+    private void captureMainDivider() {
+        if (mainSplit.getItems().size() == 2) {
+            double[] positions = mainSplit.getDividerPositions();
+            if (positions.length > 0 && positions[0] > 0 && positions[0] < 1) {
+                mainDividerPosition = positions[0];
+            }
+        }
+    }
+
+    /** 分割位置を永続化する（改修）。 */
+    private void saveMainDividerPosition() {
+        captureMainDivider();
+        if (mainDividerPosition > 0 && mainDividerPosition < 1) {
+            AppPreferences.saveMainDividerPosition(mainDividerPosition);
+        }
     }
 
     /** 右サイドパネル（検索・作業一覧・赤入れ一覧）の表示状態を永続化する（改修）。 */

@@ -10,6 +10,7 @@ import com.ppap2.model.PdfDocument;
 import com.ppap2.model.SearchHit;
 import com.ppap2.service.LinterService;
 import com.ppap2.service.SearchService;
+import com.ppap2.service.SpecialLintService;
 
 import javafx.application.Platform;
 import javafx.beans.property.BooleanProperty;
@@ -34,6 +35,7 @@ public final class SearchViewModel implements AutoCloseable {
     private final PdfViewerViewModel viewer;
     private final SearchService searchService;
     private final LinterService linterService;
+    private final SpecialLintService specialLintService;
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "ppap2-search");
         t.setDaemon(true);
@@ -47,18 +49,34 @@ public final class SearchViewModel implements AutoCloseable {
     private final ObservableList<SearchHit> results = FXCollections.observableArrayList();
     /** 現在フォーカス中の検索結果（次候補/前候補で移動）。 */
     private final ObjectProperty<SearchHit> currentHit = new SimpleObjectProperty<>();
+    /**
+     * 検索対象リストのクリックで指定されたヒット（改修）。
+     * 通常検索・特殊リンタの両方からビューワへ「ここへジャンプ」を伝える。
+     */
+    private final ObjectProperty<SearchHit> focusedHit = new SimpleObjectProperty<>();
     private final ObservableList<SearchHit> linterHits = FXCollections.observableArrayList();
     /** リンタ検索のON/OFF（改修: ボタンでトグルする）。 */
     private final BooleanProperty linterOn = new SimpleBooleanProperty(false);
 
+    // ---- 特殊リンタ（改修: 検索パネル「特殊」タブ） ----
+    private final ObservableList<SearchHit> courierHits = FXCollections.observableArrayList();
+    private final ObservableList<SearchHit> superscriptHits = FXCollections.observableArrayList();
+    private final BooleanProperty courierLintOn = new SimpleBooleanProperty(false);
+    private final BooleanProperty superscriptLintOn = new SimpleBooleanProperty(false);
+    /** 特殊タブの検索対象リストで選択中のヒット（オーバーレイ色の変更用・改修）。 */
+    private final ObjectProperty<SearchHit> selectedSpecialHit = new SimpleObjectProperty<>();
+
     /** 古い検索結果の反映を破棄するためのリクエスト識別子。 */
     private int searchToken;
     private int lintToken;
+    private int courierToken;
+    private int superscriptToken;
 
     public SearchViewModel(PdfViewerViewModel viewer, TextRectangleExtractor extractor) {
         this.viewer = viewer;
         this.searchService = new SearchService(extractor);
         this.linterService = new LinterService(extractor);
+        this.specialLintService = new SpecialLintService(extractor);
     }
 
     // ----------------------------------------------------------- properties
@@ -98,6 +116,11 @@ public final class SearchViewModel implements AutoCloseable {
         return currentHit.get();
     }
 
+    /** 検索対象リストのクリックで指定されたヒット（改修）。 */
+    public ObjectProperty<SearchHit> focusedHitProperty() {
+        return focusedHit;
+    }
+
     /** リンタ検索のハイライト一覧（ワード色は SearchHit.linterWord 参照）。 */
     public ObservableList<SearchHit> getLinterHits() {
         return linterHits;
@@ -110,6 +133,48 @@ public final class SearchViewModel implements AutoCloseable {
 
     public boolean isLinterOn() {
         return linterOn.get();
+    }
+
+    /** クーリエ（Courier フォント）リンタのヒット一覧。 */
+    public ObservableList<SearchHit> getCourierHits() {
+        return courierHits;
+    }
+
+    /** クーリエリンタがONか。 */
+    public BooleanProperty courierLintOnProperty() {
+        return courierLintOn;
+    }
+
+    public boolean isCourierLintOn() {
+        return courierLintOn.get();
+    }
+
+    /** 上付き文字リンタのヒット一覧。 */
+    public ObservableList<SearchHit> getSuperscriptHits() {
+        return superscriptHits;
+    }
+
+    /** 上付きリンタがONか。 */
+    public BooleanProperty superscriptLintOnProperty() {
+        return superscriptLintOn;
+    }
+
+    public boolean isSuperscriptLintOn() {
+        return superscriptLintOn.get();
+    }
+
+    /** 特殊タブの検索対象リストで選択中のヒット。 */
+    public ObjectProperty<SearchHit> selectedSpecialHitProperty() {
+        return selectedSpecialHit;
+    }
+
+    public SearchHit getSelectedSpecialHit() {
+        return selectedSpecialHit.get();
+    }
+
+    /** 特殊タブの検索対象リストの選択を解除する。 */
+    public void clearSelectedSpecialHit() {
+        selectedSpecialHit.set(null);
     }
 
     // --------------------------------------------------------------- search
@@ -170,6 +235,35 @@ public final class SearchViewModel implements AutoCloseable {
         viewer.goToPage(hit.getPageIndex() + 1);
     }
 
+    /**
+     * 検索対象リストのクリック: 該当候補へ移動する（改修）。
+     * 現在候補の強調表示と、ビューワのスクロールを行う。
+     */
+    public void selectResult(SearchHit hit) {
+        if (hit == null) {
+            return;
+        }
+        currentHit.set(hit);
+        focusHit(hit);
+    }
+
+    /** 特殊リンタの検索対象リストの選択: 該当箇所へジャンプする（改修）。 */
+    public void focusSpecialHit(SearchHit hit) {
+        selectedSpecialHit.set(hit);
+        focusHit(hit);
+    }
+
+    /** 対象ページへ移動し、ビューワへ「ここへジャンプ」を通知する。 */
+    private void focusHit(SearchHit hit) {
+        if (hit == null) {
+            return;
+        }
+        viewer.goToPage(hit.getPageIndex() + 1);
+        // 同じヒットを再クリックしても再スクロールできるよう一度クリアする
+        focusedHit.set(null);
+        focusedHit.set(hit);
+    }
+
     /** 検索状態をクリアする（文書読込時等）。 */
     public void clearSearch() {
         searchToken++;
@@ -208,10 +302,83 @@ public final class SearchViewModel implements AutoCloseable {
         linterOn.set(false);
     }
 
+    // ------------------------------------------------------- special lint
+
+    /** クーリエ（Courier フォント）のハイライトを実行する（改修）。 */
+    public void lintCourier() {
+        PdfDocument doc = viewer.getDocument();
+        courierLintOn.set(true);
+        if (doc == null) {
+            courierHits.clear();
+            return;
+        }
+        int token = ++courierToken;
+        executor.execute(() -> {
+            List<SearchHit> found = specialLintService.lintCourier(doc);
+            Platform.runLater(() -> {
+                if (token != courierToken) {
+                    return;
+                }
+                courierHits.setAll(found);
+                clearSelectedSpecialIfMissing();
+            });
+        });
+    }
+
+    /** クーリエのハイライトを消す（改修）。 */
+    public void clearCourierLint() {
+        courierToken++;
+        courierHits.clear();
+        courierLintOn.set(false);
+        clearSelectedSpecialIfMissing();
+    }
+
+    /** 上付き文字のハイライトを実行する（改修）。 */
+    public void lintSuperscript() {
+        PdfDocument doc = viewer.getDocument();
+        superscriptLintOn.set(true);
+        if (doc == null) {
+            superscriptHits.clear();
+            return;
+        }
+        int token = ++superscriptToken;
+        executor.execute(() -> {
+            List<SearchHit> found = specialLintService.lintSuperscript(doc);
+            Platform.runLater(() -> {
+                if (token != superscriptToken) {
+                    return;
+                }
+                superscriptHits.setAll(found);
+                clearSelectedSpecialIfMissing();
+            });
+        });
+    }
+
+    /** 上付き文字のハイライトを消す（改修）。 */
+    public void clearSuperscriptLint() {
+        superscriptToken++;
+        superscriptHits.clear();
+        superscriptLintOn.set(false);
+        clearSelectedSpecialIfMissing();
+    }
+
+    /** 選択中の特殊ヒットが一覧から消えていたら選択を解除する。 */
+    private void clearSelectedSpecialIfMissing() {
+        SearchHit selected = selectedSpecialHit.get();
+        if (selected != null && !courierHits.contains(selected)
+                && !superscriptHits.contains(selected)) {
+            selectedSpecialHit.set(null);
+        }
+    }
+
     /** 検索・リンタの状態を全て消す（文書読込時）。 */
     public void clearAll() {
         clearSearch();
         clearLint();
+        clearCourierLint();
+        clearSuperscriptLint();
+        clearSelectedSpecialHit();
+        focusedHit.set(null);
     }
 
     @Override

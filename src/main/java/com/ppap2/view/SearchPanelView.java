@@ -1,5 +1,9 @@
 package com.ppap2.view;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
 import com.ppap2.model.LinterWord;
 import com.ppap2.model.SearchHit;
 import com.ppap2.viewmodel.MainViewModel;
@@ -7,8 +11,9 @@ import com.ppap2.viewmodel.SearchViewModel;
 
 import javafx.application.Platform;
 import javafx.beans.InvalidationListener;
+import javafx.collections.FXCollections;
 import javafx.collections.ListChangeListener;
-import javafx.geometry.Insets;
+import javafx.collections.ObservableList;
 import javafx.geometry.Pos;
 import javafx.scene.Group;
 import javafx.scene.Node;
@@ -21,6 +26,8 @@ import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.SeparatorMenuItem;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.layout.HBox;
@@ -32,15 +39,20 @@ import javafx.scene.paint.Color;
 import javafx.scene.shape.Circle;
 import javafx.scene.shape.Rectangle;
 import javafx.scene.shape.SVGPath;
+import javafx.scene.text.Text;
+import javafx.scene.text.TextFlow;
 
 /**
  * 検索・リンタ検索パネル（仕様3 検索 / 仕様16 リンタ検索）。
  *
- * <p>通常検索（検索語入力・次候補・前候補・オプション）と
- * リンタワード管理（追加・右クリックメニューで削除・ワード色設定・リンタ実行）を行う。
- * リンタのハイライトはPDFへ保存されない（アプリ設定のみ）。</p>
+ * <p>「検索」「リンタ検索」「特殊」の3タブで構成する（改修）。
+ * 通常検索（検索語入力・次候補・前候補・オプション）、
+ * リンタワード管理（追加・右クリックメニューで削除・ワード色設定・リンタ実行）、
+ * 特殊リンタ（クーリエ／上付き）を行う。
+ * リンタ・特殊リンタのハイライトはPDFへ保存されない（アプリ設定のみ）。</p>
  *
- * <p>改修: パネル右上の「×」ボタンでパネルを非表示にする。</p>
+ * <p>改修: パネル右上の「×」ボタンはタブグループ全体に1つだけ置き、
+ * 押すとパネルを非表示にする。</p>
  */
 public final class SearchPanelView {
 
@@ -52,16 +64,23 @@ public final class SearchPanelView {
     private final TextField searchField;
     private final Label resultLabel;
     private final Label lintCountLabel;
+    /**
+     * 検索対象リストの項目クリック中は、リスト自体の scrollTo を行わない（改修）。
+     * クリックした項目が見えているのに一覧が勝手にスクロールするのを防ぐ。
+     */
+    private boolean suppressResultListScroll;
+    /** 次候補/前候補などプログラム側から一覧の選択を動かしている間のフラグ（改修）。 */
+    private boolean syncingResultSelection;
 
     public SearchPanelView(MainViewModel vm, Runnable onClose) {
         this.vm = vm;
         this.search = vm.getSearch();
-        this.node = new VBox(6);
+        this.node = new VBox(4);
         node.getStyleClass().add("search-panel");
-        // パネル右上の「×」閉じボタン（改修）
+        // パネル右上の「×」閉じボタン（タブグループ全体に1つ・改修）
         node.getChildren().add(PanelHeader.closeRow(onClose));
 
-        // ----------------------------------------------------------- 検索
+        // ------------------------------------------------------------ 検索
         searchField = new TextField();
         searchField.setPromptText("検索ワード");
         searchField.getStyleClass().add("search-field");
@@ -89,7 +108,7 @@ public final class SearchPanelView {
         CheckBox widthBox = new CheckBox("全角半角を区別");
         widthBox.getStyleClass().add("search-option");
         widthBox.selectedProperty().bindBidirectional(search.widthSensitiveProperty());
-        // オプション変更時は即座に検索し直す（リンタはONのときのみ）
+        // オプション変更時は即座に検索し直す（リンタ類はONのときのみ）
         InvalidationListener optionListener = obs -> {
             search.search();
             if (search.isLinterOn()) {
@@ -99,9 +118,35 @@ public final class SearchPanelView {
         caseBox.selectedProperty().addListener(optionListener);
         widthBox.selectedProperty().addListener(optionListener);
 
-        VBox searchSection = section("検索", searchField, searchRow, caseBox, widthBox);
+        // 改修: 検索対象リスト（一致語＋前後10文字）。項目の選択でビューワへジャンプ
+        ListView<SearchHit> resultsList = new ListView<>(search.getResults());
+        resultsList.getStyleClass().add("search-hit-list");
+        resultsList.setCellFactory(v -> new SearchHitCell());
+        resultsList.setMinHeight(100);
+        resultsList.setPrefHeight(160);
+        // 次候補/前候補の移動を一覧の選択へ反映する
+        search.currentHitProperty().addListener((o, ov, nv) -> {
+            syncingResultSelection = true;
+            try {
+                syncResultSelection(resultsList, nv);
+            } finally {
+                syncingResultSelection = false;
+            }
+        });
+        // 項目の選択（クリック・キーボード移動）で PDF ビューワへジャンプする（改修）
+        resultsList.getSelectionModel().selectedItemProperty().addListener((o, ov, nv) -> {
+            if (nv != null && !syncingResultSelection) {
+                activateResult(nv);
+            }
+        });
 
-        // ---------------------------------------------------------- リンタ
+        Label resultsHeader = new Label("検索対象リスト");
+        resultsHeader.getStyleClass().add("panel-section-header");
+        VBox searchContent = tabContent(searchField, searchRow, caseBox, widthBox,
+                resultsHeader, resultsList);
+        VBox.setVgrow(resultsList, Priority.ALWAYS);
+
+        // ------------------------------------------------------ リンタ検索
         ListView<LinterWord> wordList = new ListView<>();
         wordList.getStyleClass().add("linter-word-list");
         wordList.setPrefHeight(LINT_LIST_ROWS * 26);
@@ -143,18 +188,150 @@ public final class SearchPanelView {
         lintCountLabel = new Label("");
         lintCountLabel.getStyleClass().add("linter-count-label");
 
-        VBox lintSection = section("リンタ検索対象",
-                wordList, addRow, lintButton, lintCountLabel);
+        VBox lintContent = tabContent(wordList, addRow, lintButton, lintCountLabel);
+        VBox.setVgrow(wordList, Priority.ALWAYS);
 
-        node.getChildren().addAll(searchSection, lintSection);
+        // ------------------------------------------------------------ 特殊
+        // 改修: クーリエ（Courier フォント）と上付き文字のリンタ。
+        // チェックボックスの右に説明文を置く（「クーリエ」「上付き」のラベルは廃止）。
+        CheckBox courierCheck = new CheckBox("Courierフォントの文字をハイライト");
+        courierCheck.getStyleClass().add("search-option");
+        courierCheck.setWrapText(true);
+        courierCheck.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(courierCheck, Priority.ALWAYS);
+        courierCheck.selectedProperty().bindBidirectional(search.courierLintOnProperty());
+        courierCheck.setOnAction(e -> {
+            if (search.isCourierLintOn()) {
+                search.lintCourier();
+            } else {
+                search.clearCourierLint();
+            }
+        });
+        Label courierCountLabel = new Label("");
+        courierCountLabel.getStyleClass().add("linter-count-label");
+        HBox courierRow = new HBox(6, courierCheck, courierCountLabel);
+        courierRow.setAlignment(Pos.CENTER_LEFT);
+
+        CheckBox superscriptCheck = new CheckBox("上付き文字をハイライト");
+        superscriptCheck.getStyleClass().add("search-option");
+        superscriptCheck.setWrapText(true);
+        superscriptCheck.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(superscriptCheck, Priority.ALWAYS);
+        superscriptCheck.selectedProperty()
+                .bindBidirectional(search.superscriptLintOnProperty());
+        superscriptCheck.setOnAction(e -> {
+            if (search.isSuperscriptLintOn()) {
+                search.lintSuperscript();
+            } else {
+                search.clearSuperscriptLint();
+            }
+        });
+        Label superscriptCountLabel = new Label("");
+        superscriptCountLabel.getStyleClass().add("linter-count-label");
+        HBox superscriptRow = new HBox(6, superscriptCheck, superscriptCountLabel);
+        superscriptRow.setAlignment(Pos.CENTER_LEFT);
+
+        // 改修: 特殊リンタの検索対象リスト（クーリエ・上付きをまとめて表示）
+        ObservableList<SearchHit> specialItems = FXCollections.observableArrayList();
+        ListView<SearchHit> specialList = new ListView<>(specialItems);
+        specialList.getStyleClass().add("search-hit-list");
+        specialList.setCellFactory(v -> new SearchHitCell());
+        specialList.setMinHeight(100);
+        specialList.setPrefHeight(160);
+        // 項目の選択（クリック・キーボード移動）で PDF ビューワへジャンプする（改修）
+        specialList.getSelectionModel().selectedItemProperty().addListener((o, ov, nv) -> {
+            if (nv != null) {
+                search.focusSpecialHit(nv);
+            } else {
+                search.clearSelectedSpecialHit();
+            }
+        });
+        Runnable refreshSpecialList = () -> specialItems.setAll(combinedSpecialHits());
+        search.getCourierHits().addListener(
+                (ListChangeListener<SearchHit>) c -> refreshSpecialList.run());
+        search.getSuperscriptHits().addListener(
+                (ListChangeListener<SearchHit>) c -> refreshSpecialList.run());
+
+        Label specialHeader = new Label("検索対象リスト");
+        specialHeader.getStyleClass().add("panel-section-header");
+        VBox specialContent = tabContent(courierRow, superscriptRow,
+                specialHeader, specialList);
+        specialContent.setSpacing(6);
+        VBox.setVgrow(specialList, Priority.ALWAYS);
+
+        // ---------------------------------------------------------- タブ
+        TabPane tabs = new TabPane();
+        tabs.getStyleClass().add("search-tabs");
+        tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+        Tab searchTab = new Tab("検索", searchContent);
+        Tab lintTab = new Tab("リンタ検索", lintContent);
+        Tab specialTab = new Tab("特殊", specialContent);
+        searchTab.setClosable(false);
+        lintTab.setClosable(false);
+        specialTab.setClosable(false);
+        tabs.getTabs().addAll(searchTab, lintTab, specialTab);
+        VBox.setVgrow(tabs, Priority.ALWAYS);
+        node.getChildren().add(tabs);
 
         // 結果件数・ヒット数の表示更新
         search.getResults().addListener((ListChangeListener<SearchHit>) c -> updateResultLabel());
         search.currentHitProperty().addListener((o, ov, nv) -> updateResultLabel());
         search.getLinterHits().addListener((ListChangeListener<SearchHit>) c ->
-                lintCountLabel.setText(search.getLinterHits().size() + " 件"));
-        // ワード一覧の変化（Preferences再読込による置換）でセルの選択を維持する
+                lintCountLabel.setText(countText(search.getLinterHits().size())));
+        search.getCourierHits().addListener((ListChangeListener<SearchHit>) c ->
+                courierCountLabel.setText(countText(search.getCourierHits().size())));
+        search.getSuperscriptHits().addListener((ListChangeListener<SearchHit>) c ->
+                superscriptCountLabel.setText(countText(search.getSuperscriptHits().size())));
         updateResultLabel();
+    }
+
+    /** タブ内の共通レイアウト（縦並び）。 */
+    private static VBox tabContent(Node... children) {
+        VBox box = new VBox(4, children);
+        box.getStyleClass().add("search-tab-content");
+        return box;
+    }
+
+    /** ヒット件数の表示（0件なら空欄）。 */
+    private static String countText(int count) {
+        return count == 0 ? "" : count + " 件";
+    }
+
+    /** 検索対象リストの項目選択: 一覧をスクロールせずに該当箇所へジャンプする。 */
+    private void activateResult(SearchHit hit) {
+        suppressResultListScroll = true;
+        try {
+            search.selectResult(hit);
+        } finally {
+            suppressResultListScroll = false;
+        }
+    }
+
+    /** 現在の検索候補を一覧の選択状態へ反映する（改修）。 */
+    private void syncResultSelection(ListView<SearchHit> list, SearchHit hit) {
+        if (hit == null) {
+            list.getSelectionModel().clearSelection();
+            return;
+        }
+        int index = list.getItems().indexOf(hit);
+        if (index >= 0) {
+            list.getSelectionModel().select(index);
+            // 利用者が一覧の項目を選択したときはスクロールしない（選択項目は見えている）
+            if (!suppressResultListScroll) {
+                list.scrollTo(index);
+            }
+        }
+    }
+
+    /** クーリエ・上付きのヒットをページ・位置順にまとめる（改修）。 */
+    private List<SearchHit> combinedSpecialHits() {
+        List<SearchHit> all = new ArrayList<>();
+        all.addAll(search.getCourierHits());
+        all.addAll(search.getSuperscriptHits());
+        all.sort(Comparator.comparingInt(SearchHit::getPageIndex)
+                .thenComparingDouble(hit -> hit.getBounds().getMinY())
+                .thenComparingDouble(hit -> hit.getBounds().getMinX()));
+        return all;
     }
 
     /** イベント対象がチェックボックスの内側か（ダブルクリックの色選択を抑止）。 */
@@ -202,16 +379,6 @@ public final class SearchPanelView {
         resultLabel.setText((index < 0 ? 0 : index + 1) + " / " + total + " 件");
     }
 
-    private static VBox section(String title, Node... children) {
-        Label header = new Label(title);
-        header.getStyleClass().add("panel-section-header");
-        VBox box = new VBox(4, header);
-        box.getStyleClass().add("search-section");
-        box.getChildren().addAll(children);
-        VBox.setMargin(box, new Insets(0, 0, 4, 0));
-        return box;
-    }
-
     public Node getNode() {
         return node;
     }
@@ -231,6 +398,53 @@ public final class SearchPanelView {
         Group eye = new Group(outline, pupil);
         eye.setMouseTransparent(true);
         return eye;
+    }
+
+    /**
+     * 検索対象リストのセル（改修）。
+     * 「一致語の前10文字＋一致語＋後10文字」を1行（折り返しあり）で表示する。
+     */
+    private static final class SearchHitCell extends ListCell<SearchHit> {
+
+        private final TextFlow flow = new TextFlow();
+        private final Text beforeText = new Text();
+        private final Text matchText = new Text();
+        private final Text afterText = new Text();
+
+        SearchHitCell() {
+            getStyleClass().add("search-hit-cell");
+            beforeText.getStyleClass().add("hit-context-text");
+            afterText.getStyleClass().add("hit-context-text");
+            matchText.getStyleClass().add("hit-match-text");
+            flow.getChildren().addAll(beforeText, matchText, afterText);
+            flow.setLineSpacing(1);
+            setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
+            // 一覧の幅に合わせて折り返す
+            listViewProperty().addListener((o, ov, nv) -> {
+                if (ov != null) {
+                    flow.prefWidthProperty().unbind();
+                }
+                if (nv != null) {
+                    flow.prefWidthProperty().bind(nv.widthProperty().subtract(28));
+                }
+            });
+        }
+
+        @Override
+        protected void updateItem(SearchHit item, boolean empty) {
+            super.updateItem(item, empty);
+            if (empty || item == null) {
+                setGraphic(null);
+                return;
+            }
+            Color color = item.getHighlightColor();
+            Color emphasis = color == null ? Color.web("#b35900") : color;
+            beforeText.setText(item.getContextBefore());
+            matchText.setText(item.getMatchedText());
+            matchText.setFill(emphasis);
+            afterText.setText(item.getContextAfter());
+            setGraphic(flow);
+        }
     }
 
     /**

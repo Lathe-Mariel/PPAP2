@@ -31,8 +31,18 @@ public final class TextRectangleExtractor {
     /**
      * 1文字分の情報。bounds はページ表示空間
      * （CropBox左上原点・Y下向き・回転適用済み・PDFポイント単位）。
+     *
+     * <p>{@code fontName} / {@code fontSizePt} / {@code baselineY} は
+     * 特殊リンタ（クーリエ・上付き）の判定用メタデータ（改修）。
+     * 既存の利用箇所のために、これらを省略するコンストラクタも用意する。</p>
      */
-    public record Glyph(String text, Rectangle2D bounds) {
+    public record Glyph(String text, Rectangle2D bounds, String fontName,
+            float fontSizePt, float baselineY) {
+
+        /** メタデータ無しの文字（テスト・既存コード用）。 */
+        public Glyph(String text, Rectangle2D bounds) {
+            this(text, bounds, null, 0f, 0f);
+        }
 
         public double getCenterX() {
             return bounds.getMinX() + bounds.getWidth() / 2;
@@ -130,7 +140,10 @@ public final class TextRectangleExtractor {
                     h = pos.getFontSizeInPt() * 0.8f;
                 }
                 Rectangle2D bounds = new Rectangle2D(x, baselineY - h * 0.85, w, h);
-                glyphs.add(new Glyph(unicode, bounds));
+                // フォント名・サイズ・ベースラインは特殊リンタ（改修）で使う
+                String fontName = pos.getFont() == null ? null : pos.getFont().getName();
+                glyphs.add(new Glyph(unicode, bounds, fontName,
+                        pos.getFontSizeInPt(), baselineY));
             }
         }
     }

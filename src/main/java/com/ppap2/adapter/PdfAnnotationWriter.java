@@ -172,7 +172,13 @@ public final class PdfAnnotationWriter {
     /** モデルに対応する新規 PDAnnotation を作成する。 */
     private PDAnnotation createAnnotation(PdfAnnotationObject model) throws IOException {
         return switch (model) {
-            case CommentAnnotation a -> new PDAnnotationText();
+            case CommentAnnotation a -> {
+                PDAnnotationText text = new PDAnnotationText();
+                // 改修: Acrobat Reader でコメントアイコン（吹き出し）を表示するため、
+                // アイコン（/Name）を「Comment」に設定する。ツールで生成したコメントのみ対象。
+                text.setName(PDAnnotationText.NAME_COMMENT);
+                yield text;
+            }
             case TextMemoAnnotation a -> new PDAnnotationFreeText();
             case HighlightAnnotation a -> new PDAnnotationHighlight();
             case InkAnnotation a -> new PDAnnotationInk();

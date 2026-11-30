@@ -56,8 +56,16 @@ public final class TextLineLayout {
     private static final double GUTTER_PEAK_WINDOW_RATIO = 2.0;
     private static final double GUTTER_PEAK_WINDOW_WIDTH_RATIO = 0.2;
 
-    /** 1つの視覚行（同一段内）。glyphs はX昇順、bounds は表示空間。 */
-    public record Line(List<Glyph> glyphs, Rectangle2D bounds) {
+    /**
+     * 1つの視覚行（同一段内）。glyphs はX昇順、bounds は表示空間。
+     * {@code column} は左から数えた段番号（0＝左段・改修）。
+     */
+    public record Line(List<Glyph> glyphs, Rectangle2D bounds, int column) {
+
+        /** 段番号を意識しない既存利用向けのコンストラクタ。 */
+        public Line(List<Glyph> glyphs, Rectangle2D bounds) {
+            this(glyphs, bounds, 0);
+        }
     }
 
     private TextLineLayout() {
@@ -83,7 +91,8 @@ public final class TextLineLayout {
                 .thenComparingDouble(s -> s.minX));
         List<Line> result = new ArrayList<>(segments.size());
         for (Segment segment : segments) {
-            result.add(new Line(segment.glyphs, segment.bounds()));
+            result.add(new Line(segment.glyphs, segment.bounds(),
+                    columnIndex(segment, gutters)));
         }
         return result;
     }

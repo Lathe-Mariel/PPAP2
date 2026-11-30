@@ -6,7 +6,9 @@ import com.ppap2.model.HighlightAnnotation;
 import com.ppap2.model.LineEnding;
 import com.ppap2.model.TextMemoAnnotation;
 
+import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.ObjectProperty;
+import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
@@ -29,6 +31,12 @@ public final class ToolPanelViewModel {
     /** コメント作成者（設定ダイアログで変更・永続化。改修）。 */
     private final StringProperty author =
             new SimpleStringProperty(AppPreferences.loadAuthorName(DEFAULT_AUTHOR));
+    /**
+     * ページ選択・ズームのフローティングパネルを常時表示するか（改修）。
+     * 設定ダイアログで変更・永続化し、各ビューアのパネルへ反映する。
+     */
+    private final BooleanProperty alwaysShowPagePanel =
+            new SimpleBooleanProperty(AppPreferences.loadAlwaysShowPagePanel());
     /** テキストメモの既定フォントサイズ（pt）。 */
     public static final float DEFAULT_MEMO_FONT_SIZE = 12f;
     /** テキストメモの既定行間（行の高さ＝フォントサイズ×倍率）。 */
@@ -154,6 +162,19 @@ public final class ToolPanelViewModel {
     /** 編集者名を設定する（設定ダイアログから。改修）。空なら既定名にする。 */
     public void setAuthor(String name) {
         author.set(name == null || name.isBlank() ? DEFAULT_AUTHOR : name.strip());
+    }
+
+    /** ページフローティングパネルの常時表示設定（改修）。 */
+    public BooleanProperty alwaysShowPagePanelProperty() {
+        return alwaysShowPagePanel;
+    }
+
+    public boolean isAlwaysShowPagePanel() {
+        return alwaysShowPagePanel.get();
+    }
+
+    public void setAlwaysShowPagePanel(boolean alwaysShow) {
+        alwaysShowPagePanel.set(alwaysShow);
     }
 
     public ObjectProperty<String> memoFontFamilyProperty() {

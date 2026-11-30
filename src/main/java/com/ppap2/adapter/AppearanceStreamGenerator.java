@@ -70,7 +70,12 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
     /** モデルの内容から normal appearance を生成して annotation へ設定する。 */
     public void generate(PdfAnnotationObject model, PDAnnotation annotation) throws IOException {
         switch (model) {
-            case CommentAnnotation comment -> generateCommentIcon(comment, annotation);
+            case CommentAnnotation comment -> {
+                // 改修: Acrobat 標準の「コメント」アイコン（/Name=Comment）で表示させるため、
+                // 独自の appearance stream は生成せず、既存の /AP も取り除く。
+                // /AP が無い注釈は Acrobat が /Name に応じた標準アイコンを生成する。
+                annotation.getCOSObject().removeItem(COSName.AP);
+            }
             case TextMemoAnnotation memo -> generateFreeText(memo, annotation);
             case HighlightAnnotation highlight -> generateHighlight(highlight, annotation);
             case InkAnnotation ink -> generateInk(ink, annotation);
@@ -84,41 +89,6 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
 
     // PDFBox 標準のサブセット埋め込みは showText 時に使用文字を追跡するため、
     // 事前の文字収集は不要。
-
-    // ------------------------------------------------------------ Text icon
-
-    private void generateCommentIcon(CommentAnnotation model, PDAnnotation annotation)
-            throws IOException {
-        double w = Math.max(8, model.getBounds().getWidth());
-        double h = Math.max(8, model.getBounds().getHeight());
-        PDAppearanceStream form = createForm(annotation, (float) w, (float) h);
-        try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
-            Color color = model.getColor();
-            cs.setNonStrokingColor((float) color.getRed(), (float) color.getGreen(),
-                    (float) color.getBlue());
-            // 吹き出し本体
-            cs.moveTo((float) (w * 0.25), 3.5f);
-            cs.lineTo((float) (w * 0.75), 3.5f);
-            cs.lineTo((float) (w - 2.5), (float) (h * 0.3));
-            cs.lineTo((float) (w - 2.5), (float) (h - 2.5));
-            cs.lineTo((float) (w * 0.75), (float) (h - 2.5));
-            cs.lineTo((float) (w * 0.25), (float) (h - 2.5));
-            cs.lineTo(2.5f, (float) (h - 2.5));
-            cs.lineTo(2.5f, (float) (h * 0.3));
-            cs.closePath();
-            cs.fill();
-            // 尻尾（左下）
-            cs.moveTo((float) (w * 0.25), 3.5f);
-            cs.lineTo((float) (w * 0.10), 0.5f);
-            cs.lineTo((float) (w * 0.45), 3.5f);
-            cs.closePath();
-            cs.fill();
-            // 中央の白点（コメントアイコンらしさ）
-            cs.setNonStrokingColor(1f, 1f, 1f);
-            cs.addRect((float) (w * 0.5 - 1.5), (float) (h * 0.62), 3f, 3f);
-            cs.fill();
-        }
-    }
 
     // --------------------------------------------------------------- FreeText
 

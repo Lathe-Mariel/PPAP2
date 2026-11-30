@@ -33,8 +33,12 @@ public final class AppPreferences {
     private static final String KEY_SHAPE_END_ENDING = "shape.endEnding.";
     private static final String KEY_SHOW_SPLASH = "splash.show";
     private static final String KEY_AUTHOR = "author.name";
+    /** ページ選択・ズームのフローティングパネルを常時表示するか（改修）。 */
+    private static final String KEY_ALWAYS_SHOW_PAGE_PANEL = "pagePanel.alwaysShow";
     private static final String KEY_WINDOW_WIDTH = "window.width";
     private static final String KEY_WINDOW_HEIGHT = "window.height";
+    /** PDF表示領域と右サイドパネルの分割位置（PDF表示側の比率・改修）。 */
+    private static final String KEY_MAIN_DIVIDER = "layout.mainDivider";
     private static final String KEY_SHOW_SEARCH_PANEL = "panel.search.visible";
     private static final String KEY_SHOW_WORK_LIST = "panel.workList.visible";
     private static final String KEY_SHOW_REDLINE_LIST = "panel.redlineList.visible";
@@ -257,6 +261,17 @@ public final class AppPreferences {
         PREFS.putBoolean(KEY_SHOW_SPLASH, show);
     }
 
+    // -------------------------------------- ページフローティングパネル
+
+    /** ページ選択・ズームのフローティングパネルを常時表示するか（改修）。未設定なら false。 */
+    public static boolean loadAlwaysShowPagePanel() {
+        return PREFS.getBoolean(KEY_ALWAYS_SHOW_PAGE_PANEL, false);
+    }
+
+    public static void saveAlwaysShowPagePanel(boolean alwaysShow) {
+        PREFS.putBoolean(KEY_ALWAYS_SHOW_PAGE_PANEL, alwaysShow);
+    }
+
     // ------------------------------------------------------ ウィンドウサイズ
 
     /** 前回終了時のメインウィンドウ幅。未設定・不正なら fallback を返す。 */
@@ -291,6 +306,21 @@ public final class AppPreferences {
 
     private static boolean isValidWindowSize(double value) {
         return Double.isFinite(value) && value > 0;
+    }
+
+    // ------------------------------------------ PDF表示／右パネルの幅比率
+
+    /** 前回終了時のメイン領域の分割位置（PDF表示側の比率）。未設定・不正なら -1。 */
+    public static double loadMainDividerPosition() {
+        double value = PREFS.getDouble(KEY_MAIN_DIVIDER, -1);
+        return Double.isFinite(value) && value > 0 && value < 1 ? value : -1;
+    }
+
+    /** メイン領域の分割位置（PDF表示側の比率）を永続化する（改修）。 */
+    public static void saveMainDividerPosition(double position) {
+        if (Double.isFinite(position) && position > 0 && position < 1) {
+            PREFS.putDouble(KEY_MAIN_DIVIDER, position);
+        }
     }
 
     // --------------------------------------------------- 右サイドパネル表示

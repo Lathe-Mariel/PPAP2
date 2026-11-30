@@ -52,6 +52,68 @@ class SearchServiceTest {
     }
 
     @Test
+    void carriesTenCharsOfContextAroundHit() throws IOException {
+        try (PdfDocument doc = loadTextPdf(1)) {
+            SearchHit hit = service.search(doc, "quick", false, false).get(0);
+            // タイトル行と本文行の境目には区切り空白が入る（"Page 1" + " The "）。
+            assertEquals("Page 1 The ", hit.getContextBefore(),
+                    "一致語の前10文字（行をまたぐ箇所は区切り空白付き）が取得できること");
+            assertEquals(" brown fox", hit.getContextAfter(),
+                    "一致語の後10文字が取得できること");
+        }
+    }
+
+    @Test
+    void contextDoesNotCrossColumns() throws IOException {
+        Path pdf = TestPdfGenerator.generateTwoColumnTextPdf(
+                tempDir.resolve("two-column-context.pdf"), 8);
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(pdf)) {
+            List<SearchHit> hits = service.search(doc, "beta", true, true);
+            assertEquals(8, hits.size(), "段ごとに1行1ヒット");
+            for (SearchHit hit : hits) {
+                String before = hit.getContextBefore();
+                String after = hit.getContextAfter();
+                assertTrue(before.contains("alpha"),
+                        "左段の前の文脈を取得すること: " + before);
+                assertFalse(before.contains("right")
+                                || before.contains("delta")
+                                || before.contains("epsilon")
+                                || before.contains("zeta"),
+                        "前の文脈に隣の段の文字が混ざらないこと: " + before);
+                assertFalse(after.contains("right")
+                                || after.contains("delta")
+                                || after.contains("epsilon")
+                                || after.contains("zeta"),
+                        "後の文脈に隣の段の文字が混ざらないこと: " + after);
+                assertTrue(after.contains("gamma"),
+                        "左段の後の文脈を取得すること: " + after);
+            }
+
+            // 右段でも同様に、左段の文字が混ざらないこと
+            List<SearchHit> rightHits = service.search(doc, "delta", true, true);
+            assertEquals(8, rightHits.size());
+            for (SearchHit hit : rightHits) {
+                String before = hit.getContextBefore();
+                String after = hit.getContextAfter();
+                assertTrue(before.contains("line"),
+                        "右段の前の文脈を取得すること: " + before);
+                assertFalse(before.contains("left")
+                                || before.contains("alpha")
+                                || before.contains("beta")
+                                || before.contains("gamma"),
+                        "前の文脈に左段の文字が混ざらないこと: " + before);
+                assertFalse(after.contains("left")
+                                || after.contains("alpha")
+                                || after.contains("beta")
+                                || after.contains("gamma"),
+                        "後の文脈に左段の文字が混ざらないこと: " + after);
+                assertTrue(after.contains("epsilon"),
+                        "右段の後の文脈を取得すること: " + after);
+            }
+        }
+    }
+
+    @Test
     void caseInsensitiveOption() throws IOException {
         try (PdfDocument doc = loadTextPdf(1)) {
             assertEquals(1, service.search(doc, "QUICK", false, true).size(),
