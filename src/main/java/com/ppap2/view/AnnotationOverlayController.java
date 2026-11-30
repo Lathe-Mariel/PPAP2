@@ -743,7 +743,13 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 }
             }
             case PEN_1, PEN_2, PEN_3 -> beginPen(display);
-            case IMAGE -> placeImage(display);
+            case IMAGE -> {
+                // 改修: 生成済み画像が選択されている状態では、新規画像を生成せず
+                // 選択解除だけを行う（解除後のクリックで新しい画像を生成できる）。
+                if (!deselectSelectedImage()) {
+                    placeImage(display);
+                }
+            }
             case TEXT_SELECT -> {
                 // ドラッグ選択 / ダブルクリック=単語 / トリプルクリック=行 / Shift選択（仕様10）
                 if (e.getClickCount() >= 3) {
@@ -1099,7 +1105,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         Rectangle2D userRect = PageCoordinateMapper.rectToUser(
                 new Rectangle2D(x, y, w, h), page);
         annotations.addImage(page, new ImageAnnotation(image, format, userRect));
-        tools.setSelectedTool(ToolType.SELECT);
+        // 改修: 画像の配置後も画像ツールを選択したままにする（自動でツールを切り替えない）
     }
 
     // ---------------------------------------------------------- annotation add
@@ -1127,6 +1133,17 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private boolean deselectSelectedComment() {
         for (PdfAnnotationObject selected : annotations.getSelection()) {
             if (selected instanceof CommentAnnotation) {
+                annotations.select(null, null);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 選択中の画像を選択解除する（画像ツール・改修）。解除したら true。 */
+    private boolean deselectSelectedImage() {
+        for (PdfAnnotationObject selected : annotations.getSelection()) {
+            if (selected instanceof ImageAnnotation) {
                 annotations.select(null, null);
                 return true;
             }
@@ -1243,6 +1260,20 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                     totalUserDy = 0;
                     dragMoved = false;
                 }
+                e.consume();
+                return;
+            }
+            // 改修: 画像ツール選択中でも、選択中の画像はドラッグで移動できる
+            // （生成直後の画像をそのまま位置調整できる）。
+            if (tools.getSelectedTool() == ToolType.IMAGE
+                    && model instanceof ImageAnnotation
+                    && e.getButton() == MouseButton.PRIMARY
+                    && annotations.isSelected(model) && isMoveable(model)) {
+                moveTargets = List.copyOf(annotations.getSelection());
+                lastDisplay = toDisplay(e);
+                totalUserDx = 0;
+                totalUserDy = 0;
+                dragMoved = false;
                 e.consume();
                 return;
             }
@@ -1396,9 +1427,12 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         // リサイズを開始する（他の操作・オブジェクトは投げ縄のまま）
         boolean lassoMemoResize = tool == ToolType.LASSO
                 && model instanceof TextMemoAnnotation;
+        // 改修: 画像ツール選択中でも、選択中の画像のハンドルでサイズ変更できる
+        boolean imageToolResize = tool == ToolType.IMAGE
+                && model instanceof ImageAnnotation;
         if (tool != ToolType.SELECT && tool != ToolType.SQUARE
                 && tool != ToolType.CIRCLE && tool != ToolType.LINE
-                && !lassoMemoResize) {
+                && !lassoMemoResize && !imageToolResize) {
             // その他の作成ツールではハンドル上でもページ操作（作成）を行う
             handlePagePressed(e);
             return true;

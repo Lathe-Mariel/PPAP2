@@ -317,7 +317,9 @@ public final class PdfAnnotationReader {
             color = Color.color(color.getRed(), color.getGreen(), color.getBlue(),
                     highlightOpacityOf(a));
         }
-        return new HighlightAnnotation(a, color, quads);
+        HighlightAnnotation highlight = new HighlightAnnotation(a, color, quads);
+        highlight.initPopupNote(orEmpty(a.getContents()));
+        return highlight;
     }
 
     /**
@@ -391,21 +393,28 @@ public final class PdfAnnotationReader {
                 ? new Point2D(pts[0], pts[1]) : new Point2D(0, 0);
         Point2D end = pts != null && pts.length >= 4
                 ? new Point2D(pts[2], pts[3]) : new Point2D(0, 0);
-        return new LineAnnotation(a, start, end, colorOf(a, Color.RED), borderWidthOf(a),
+        LineAnnotation result = new LineAnnotation(a, start, end, colorOf(a, Color.RED),
+                borderWidthOf(a),
                 LineEnding.ofPdf(line.getStartPointEndingStyle()),
                 LineEnding.ofPdf(line.getEndPointEndingStyle()), opacityOf(a));
+        result.initPopupNote(orEmpty(a.getContents()));
+        return result;
     }
 
     // ---------------------------------------------------------- Square/Circle
 
     private SquareAnnotation readSquare(PDAnnotation a) {
-        return new SquareAnnotation(a, toBounds(a.getRectangle()),
+        SquareAnnotation square = new SquareAnnotation(a, toBounds(a.getRectangle()),
                 colorOf(a, Color.RED), borderWidthOf(a), opacityOf(a));
+        square.initPopupNote(orEmpty(a.getContents()));
+        return square;
     }
 
     private CircleAnnotation readCircle(PDAnnotation a) {
-        return new CircleAnnotation(a, toBounds(a.getRectangle()),
+        CircleAnnotation circle = new CircleAnnotation(a, toBounds(a.getRectangle()),
                 colorOf(a, Color.RED), borderWidthOf(a), opacityOf(a));
+        circle.initPopupNote(orEmpty(a.getContents()));
+        return circle;
     }
 
     // ----------------------------------------------------------------- Stamp

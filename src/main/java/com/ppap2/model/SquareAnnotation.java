@@ -27,7 +27,7 @@ public final class SquareAnnotation extends ShapeAnnotation {
     }
 
     @Override
-    public PdfAnnotationObject copy() {
+    protected PdfAnnotationObject copyInternal() {
         return new SquareAnnotation(null, getBounds(), getColor(), getStrokeWidth(),
                 getOpacity());
     }

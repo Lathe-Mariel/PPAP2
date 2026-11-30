@@ -248,7 +248,7 @@ public final class TextMemoAnnotation extends PdfAnnotationObject {
     }
 
     @Override
-    public PdfAnnotationObject copy() {
+    protected PdfAnnotationObject copyInternal() {
         return new TextMemoAnnotation(null, getBounds(), getColor(), text, fontFamily,
                 fontSize, rotation, opacity, fillColor, borderColor, borderStyle,
                 lineSpacing);

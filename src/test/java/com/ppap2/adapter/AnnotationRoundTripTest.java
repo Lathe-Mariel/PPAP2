@@ -86,17 +86,21 @@ class AnnotationRoundTripTest {
             page.getAnnotations().add(new TextMemoAnnotation(null,
                     new Rectangle2D(80, 640, 160, 30), Color.rgb(30, 90, 220),
                     "ここ全角スペース", TextMemoAnnotation.FONT_MINCHO, 14, 90));
-            page.getAnnotations().add(new HighlightAnnotation(
+            HighlightAnnotation highlightToAdd = new HighlightAnnotation(
                     List.of(new Rectangle2D(72, 500, 200, 12),
                             new Rectangle2D(72, 486, 150, 12)),
-                    HighlightAnnotation.YELLOW));
+                    HighlightAnnotation.YELLOW);
+            highlightToAdd.setPopupNote("ハイライト注記");
+            page.getAnnotations().add(highlightToAdd);
             page.getAnnotations().add(ink());
             page.getAnnotations().add(new LineAnnotation(null,
                     new Point2D(100, 300), new Point2D(300, 350),
                     Color.rgb(220, 40, 40), 2f,
                     LineEnding.NONE, LineEnding.CLOSED_ARROW));
-            page.getAnnotations().add(new SquareAnnotation(null,
-                    new Rectangle2D(350, 200, 80, 50), Color.rgb(30, 90, 220), 3f, 0.6));
+            SquareAnnotation squareToAdd = new SquareAnnotation(null,
+                    new Rectangle2D(350, 200, 80, 50), Color.rgb(30, 90, 220), 3f, 0.6);
+            squareToAdd.setPopupNote("四角注記");
+            page.getAnnotations().add(squareToAdd);
             page.getAnnotations().add(new CircleAnnotation(
                     new Rectangle2D(450, 200, 60, 60), Color.rgb(40, 40, 40), 1f));
 
@@ -156,6 +160,8 @@ class AnnotationRoundTripTest {
             assertEquals(HighlightAnnotation.YELLOW.getOpacity(),
                     highlight.getColor().getOpacity(), 0.001,
                     "ハイライトの不透明度も /CA で保存・復元される（改修）");
+            assertEquals("ハイライト注記", highlight.getPopupNote(),
+                    "ポップアップノートが /Contents で保存・復元される（改修）");
 
             InkAnnotation ink = find(models, InkAnnotation.class);
             assertEquals(2, ink.getStrokes().size());
@@ -177,6 +183,8 @@ class AnnotationRoundTripTest {
             SquareAnnotation square = find(models, SquareAnnotation.class);
             assertEquals(350, square.getBounds().getMinX(), 0.01);
             assertEquals(80, square.getBounds().getWidth(), 0.01);
+            assertEquals("四角注記", square.getPopupNote(),
+                    "図形のポップアップノートも /Contents で保存・復元される（改修）");
             assertEquals(3f, square.getStrokeWidth(), 0.01);
             assertEquals(0.6, square.getOpacity(), 0.01, "図形の不透明度も /CA で保存される");
 

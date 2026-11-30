@@ -27,7 +27,7 @@ public final class CircleAnnotation extends ShapeAnnotation {
     }
 
     @Override
-    public PdfAnnotationObject copy() {
+    protected PdfAnnotationObject copyInternal() {
         return new CircleAnnotation(null, getBounds(), getColor(), getStrokeWidth(),
                 getOpacity());
     }

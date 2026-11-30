@@ -169,34 +169,6 @@ public final class AnnotationViewModel {
         }
     }
 
-    /**
-     * 選択中の画像オブジェクトを選択解除する（改修: 画像ツールで生成後、他のツールへ
-     * 切り替えたとき）。画像以外が同時に選択されている場合は、それらの選択は維持する。
-     */
-    public void deselectImages() {
-        boolean hasImage = false;
-        for (PdfAnnotationObject annotation : selection) {
-            if (annotation instanceof ImageAnnotation) {
-                hasImage = true;
-                break;
-            }
-        }
-        if (!hasImage) {
-            return;
-        }
-        List<PdfAnnotationObject> remaining = new ArrayList<>();
-        for (PdfAnnotationObject annotation : selection) {
-            if (!(annotation instanceof ImageAnnotation)) {
-                remaining.add(annotation);
-            }
-        }
-        if (remaining.isEmpty()) {
-            select(null, null);
-        } else {
-            selectMultiple(remaining, selectionPage.get());
-        }
-    }
-
     // ------------------------------------------------------------------- add
 
     public void addComment(PdfPage page, CommentAnnotation annotation) {
@@ -609,6 +581,21 @@ public final class AnnotationViewModel {
                 () -> highlight.setQuads(newQuads),
                 () -> highlight.setQuads(oldUserQuads)));
         notifyModified();
+    }
+
+    /** ポップアップノートを変更する（ハイライト・図形のコンテキストメニュー・改修）。 */
+    public void changePopupNote(PdfAnnotationObject target, String note) {
+        if (target == null) {
+            return;
+        }
+        String oldText = target.getPopupNote();
+        String newText = note == null ? "" : note;
+        if (oldText.equals(newText)) {
+            return;
+        }
+        execute(new PropertyChangeCommand("ポップアップノート",
+                () -> target.setPopupNote(newText),
+                () -> target.setPopupNote(oldText)));
     }
 
     /** 注釈を最前面へ移動する（画像のコンテキストメニュー・改修）。 */

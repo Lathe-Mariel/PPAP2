@@ -227,6 +227,8 @@ class AnnotationEntryTest {
         original.setContents("  ハイライトへの注記  ");
         HighlightAnnotation highlight = new HighlightAnnotation(
                 original, HighlightAnnotation.YELLOW, List.of(RECT));
+        // 改修: ハイライト・図形はモデルが保持するポップアップノートを表示する
+        highlight.initPopupNote(original.getContents());
         assertEquals("ハイライトへの注記", MainViewModel.entryPopupNote(highlight));
 
         // FreeText の本文・コメント本文はポップアップノート扱いしない

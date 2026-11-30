@@ -121,7 +121,7 @@ public final class LineAnnotation extends ShapeAnnotation {
     }
 
     @Override
-    public PdfAnnotationObject copy() {
+    protected PdfAnnotationObject copyInternal() {
         return new LineAnnotation(null, start, end, getColor(), getStrokeWidth(),
                 startEnding, endEnding, getOpacity());
     }

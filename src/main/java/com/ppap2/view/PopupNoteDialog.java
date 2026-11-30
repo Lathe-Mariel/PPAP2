@@ -1,0 +1,49 @@
+package com.ppap2.view;
+
+import java.util.function.Consumer;
+
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.Dialog;
+import javafx.scene.control.TextArea;
+import javafx.stage.Window;
+
+/**
+ * ポップアップノートの編集ダイアログ（改修）。
+ *
+ * <p>ハイライト・直線・四角・円のコンテキストメニュー「ポップアップノート」から開き、
+ * OK で入力内容を反映する（呼び出し側で 1 Undo のコマンドとして登録する）。</p>
+ */
+final class PopupNoteDialog {
+
+    private PopupNoteDialog() {
+    }
+
+    /** 現在のノートを編集し、OK のときだけ {@code onApply} を呼ぶ。 */
+    static void show(String note, Consumer<String> onApply) {
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.setTitle("ポップアップノート");
+        dialog.setHeaderText(null);
+        TextArea area = new TextArea(note == null ? "" : note);
+        area.setWrapText(true);
+        area.setPrefRowCount(6);
+        area.setPrefColumnCount(40);
+        dialog.getDialogPane().setContent(area);
+        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+        dialog.setOnShown(e -> {
+            area.requestFocus();
+            area.positionCaret(area.getText().length());
+        });
+        // ContextMenu の PopupWindow ではなく、メインウィンドウ（Stage）を所有者にする
+        Window owner = Window.getWindows().stream()
+                .filter(window -> window instanceof javafx.stage.Stage)
+                .filter(Window::isFocused)
+                .findFirst()
+                .orElse(null);
+        if (owner != null) {
+            dialog.initOwner(owner);
+        }
+        dialog.showAndWait()
+                .filter(button -> button == ButtonType.OK)
+                .ifPresent(button -> onApply.accept(area.getText()));
+    }
+}

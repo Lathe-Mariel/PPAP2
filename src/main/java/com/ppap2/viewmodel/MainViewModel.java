@@ -138,11 +138,11 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     public MainViewModel() {
         // コマンド実行（Undo/Redo 含む）後に赤入れ一覧・作業一覧を更新する
         undoManager.setAfterCommandListener(this::refreshAfterCommand);
-        // 改修: テキストメモ・画像の選択中に他のツールへ切り替えたら、選択を解除する
+        // 改修: ツールを切り替えたら、PDF上で選択中のオブジェクトをすべて選択解除する
+        // （画像ツールは配置後も選択されたままなので、手動で他ツールへ切り替えたときに解除する）
         toolPanel.selectedToolProperty().addListener((o, oldTool, newTool) -> {
-            if (newTool != null && newTool != ToolType.SELECT) {
-                annotations.deselectTextMemos();
-                annotations.deselectImages();
+            if (newTool != null) {
+                annotations.select(null, null);
             }
         });
     }
@@ -689,6 +689,11 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         if (annotation == null || annotation instanceof TextMemoAnnotation
                 || annotation instanceof CommentAnnotation) {
             return "";
+        }
+        // 改修: ハイライト・図形はモデルが保持するポップアップノートを使う
+        if (annotation instanceof HighlightAnnotation
+                || annotation instanceof com.ppap2.model.ShapeAnnotation) {
+            return annotation.getPopupNote().strip();
         }
         return annotation.getOriginal()
                 .map(PDAnnotation::getContents)

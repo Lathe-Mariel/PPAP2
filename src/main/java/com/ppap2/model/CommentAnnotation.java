@@ -89,7 +89,7 @@ public final class CommentAnnotation extends PdfAnnotationObject {
     }
 
     @Override
-    public PdfAnnotationObject copy() {
+    protected PdfAnnotationObject copyInternal() {
         return new CommentAnnotation(getBounds(), text, author, createdAt, status,
                 getColor());
     }

@@ -78,7 +78,7 @@ public final class InkAnnotation extends PdfAnnotationObject {
     }
 
     @Override
-    public PdfAnnotationObject copy() {
+    protected PdfAnnotationObject copyInternal() {
         InkAnnotation copy = new InkAnnotation(getColor(), strokeWidth, opacity);
         for (InkStroke stroke : strokes) {
             InkStroke copied = new InkStroke();

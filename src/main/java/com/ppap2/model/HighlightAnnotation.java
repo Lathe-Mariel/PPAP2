@@ -69,7 +69,7 @@ public final class HighlightAnnotation extends PdfAnnotationObject {
     }
 
     @Override
-    public PdfAnnotationObject copy() {
+    protected PdfAnnotationObject copyInternal() {
         return new HighlightAnnotation(new ArrayList<>(quads), getColor());
     }
 

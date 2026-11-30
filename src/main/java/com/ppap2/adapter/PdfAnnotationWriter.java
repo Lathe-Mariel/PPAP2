@@ -42,6 +42,7 @@ import com.ppap2.model.LineAnnotation;
 import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.model.PdfDocument;
 import com.ppap2.model.PdfPage;
+import com.ppap2.model.ShapeAnnotation;
 import com.ppap2.model.SquareAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
 
@@ -237,7 +238,21 @@ public final class PdfAnnotationWriter {
             case ImageAnnotation image -> populateImage(target, image);
             default -> throw new IOException("保存未対応のannotation: " + model.getSubtype());
         }
+        // 改修: ハイライト・図形（直線/四角/円）のポップアップノートを /Contents へ保存する
+        if (model instanceof HighlightAnnotation || model instanceof ShapeAnnotation) {
+            setPopupNote(target, model);
+        }
         appearanceGenerator.generate(model, target);
+    }
+
+    /** ポップアップノートを /Contents へ反映する（空なら削除・改修）。 */
+    private static void setPopupNote(PDAnnotation target, PdfAnnotationObject model) {
+        String note = model.getPopupNote();
+        if (note == null || note.isBlank()) {
+            target.getCOSObject().removeItem(COSName.CONTENTS);
+        } else {
+            target.setContents(note);
+        }
     }
 
     /**

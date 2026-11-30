@@ -125,6 +125,9 @@ public final class AnnotationListView {
         if (workListMode) {
             // 作業一覧のタイトルに説明をツールチップ表示する（改修）
             titleLabel.setTooltip(new Tooltip("現在のPDFファイルを開いてから行った作業"));
+        } else if (withCommentToggle) {
+            // 赤入れ一覧のタイトルに説明をツールチップ表示する（改修）
+            titleLabel.setTooltip(new Tooltip("PDFファイル全体の追記・修正（累積）"));
         }
         header.getChildren().add(0, titleLabel);
         if (withCommentToggle) {

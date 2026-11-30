@@ -26,6 +26,8 @@ public abstract class PdfAnnotationObject {
     private Color color;
     private UUID groupId;
     private boolean dirty;
+    /** ポップアップノート（PDFの /Contents。ハイライト・図形用・改修）。 */
+    private String popupNote = "";
     private final List<Runnable> changeListeners = new ArrayList<>(2);
 
     protected PdfAnnotationObject(PDAnnotation original, Rectangle2D bounds, Color color) {
@@ -137,8 +139,36 @@ public abstract class PdfAnnotationObject {
      * （グループには参加しない）、位置は元と同一。呼び出し側で translate
      * して配置する。複製できない（編集不可の）annotation は null を返す。</p>
      */
-    public PdfAnnotationObject copy() {
+    public final PdfAnnotationObject copy() {
+        PdfAnnotationObject copy = copyInternal();
+        if (copy != null) {
+            copy.popupNote = popupNote;
+        }
+        return copy;
+    }
+
+    /** サブクラスが編集用の複製を生成する。{@link #copy()} がポップアップノートを引き継ぐ。 */
+    protected PdfAnnotationObject copyInternal() {
         return null;
+    }
+
+    /** ポップアップノート（PDFの /Contents）。 */
+    public String getPopupNote() {
+        return popupNote;
+    }
+
+    /** ポップアップノートを設定する（編集。dirty になる）。 */
+    public void setPopupNote(String note) {
+        String next = note == null ? "" : note;
+        if (!next.equals(popupNote)) {
+            popupNote = next;
+            markDirty();
+        }
+    }
+
+    /** 読込時のポップアップノート初期化（dirty にしない）。 */
+    public void initPopupNote(String note) {
+        popupNote = note == null ? "" : note;
     }
 
     /**
@@ -153,7 +183,8 @@ public abstract class PdfAnnotationObject {
         }
         return sameRect(bounds, other.bounds)
                 && Objects.equals(color, other.color)
-                && Objects.equals(groupId, other.groupId);
+                && Objects.equals(groupId, other.groupId)
+                && Objects.equals(popupNote, other.popupNote);
     }
 
     /** 矩形の値がほぼ同じか（浮動小数の誤差を許容）。 */

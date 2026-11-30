@@ -85,7 +85,7 @@ public final class ImageAnnotation extends PdfAnnotationObject {
     }
 
     @Override
-    public PdfAnnotationObject copy() {
+    protected PdfAnnotationObject copyInternal() {
         ImageAnnotation copy = new ImageAnnotation(image, format, getBounds());
         copy.setRotation(rotation);
         return copy;

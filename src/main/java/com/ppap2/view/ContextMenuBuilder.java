@@ -124,7 +124,7 @@ final class ContextMenuBuilder {
         colorMenu.getItems().addAll(yellow, green, blue, pink);
         // 改修: ハイライトは「複製」を表示しない
         MenuItem delete = deleteItem(highlight, vm);
-        menu.getItems().addAll(colorMenu, delete);
+        menu.getItems().addAll(colorMenu, popupNoteItem(highlight, vm), delete);
     }
 
     private static void buildShape(ContextMenu menu, PdfAnnotationObject shape,
@@ -146,9 +146,10 @@ final class ContextMenuBuilder {
             bothArrow.setOnAction(e -> vm.changeLineEndings(
                     line, LineEnding.CLOSED_ARROW, LineEnding.CLOSED_ARROW));
             menu.getItems().addAll(colorMenu, widthMenu, rotate, noArrow, addArrow,
-                    bothArrow, duplicate, deleteItem(shape, vm));
+                    bothArrow, popupNoteItem(shape, vm), duplicate, deleteItem(shape, vm));
         } else {
-            menu.getItems().addAll(colorMenu, widthMenu, duplicate, deleteItem(shape, vm));
+            menu.getItems().addAll(colorMenu, widthMenu, popupNoteItem(shape, vm),
+                    duplicate, deleteItem(shape, vm));
         }
     }
 
@@ -409,6 +410,15 @@ final class ContextMenuBuilder {
             menu.getItems().add(item);
         }
         return menu;
+    }
+
+    /** ポップアップノート編集メニュー（ハイライト・図形・改修）。 */
+    private static MenuItem popupNoteItem(PdfAnnotationObject target,
+            AnnotationViewModel vm) {
+        MenuItem item = new MenuItem("ポップアップノート");
+        item.setOnAction(e -> PopupNoteDialog.show(target.getPopupNote(),
+                note -> vm.changePopupNote(target, note)));
+        return item;
     }
 
     private static MenuItem deleteItem(PdfAnnotationObject target, AnnotationViewModel vm) {

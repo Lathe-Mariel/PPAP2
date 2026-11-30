@@ -14,12 +14,12 @@ import javafx.geometry.Rectangle2D;
 import javafx.scene.paint.Color;
 
 /**
- * テキストメモ選択中に他のツールへ切り替えたときの選択解除（改修）を検証する。
+ * オブジェクト選択中にツールを切り替えたときの選択解除（改修）を検証する。
  */
 class TextMemoToolDeselectionTest {
 
     @Test
-    void switchingToAnotherToolDeselectsTextMemo() {
+    void switchingToolDeselectsSelectedObject() {
         MainViewModel vm = new MainViewModel();
         try {
             PdfPage page = new PdfPage(new PDPage(new PDRectangle(600, 800)));
@@ -30,16 +30,17 @@ class TextMemoToolDeselectionTest {
             vm.getAnnotations().select(memo, page);
             assertEquals(1, vm.getAnnotations().getSelection().size());
 
-            // 他のツールへ切り替えるとテキストメモの選択が解除される
+            // 他のツールへ切り替えると選択が解除される
             vm.getToolPanel().setSelectedTool(ToolType.PEN_1);
             assertTrue(vm.getAnnotations().getSelection().isEmpty());
 
-            // 選択ツールへ戻すだけでは解除しない
+            // 選択ツールへ切り替えた場合も解除される（改修: ツール切替時は全解除）
             vm.getAnnotations().select(memo, page);
             vm.getToolPanel().setSelectedTool(ToolType.SELECT);
-            assertEquals(1, vm.getAnnotations().getSelection().size());
+            assertTrue(vm.getAnnotations().getSelection().isEmpty());
 
             // 別のツール（テキスト選択）でも解除される
+            vm.getAnnotations().select(memo, page);
             vm.getToolPanel().setSelectedTool(ToolType.TEXT_SELECT);
             assertTrue(vm.getAnnotations().getSelection().isEmpty());
         } finally {
