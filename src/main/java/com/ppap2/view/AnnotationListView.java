@@ -23,6 +23,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
 import javafx.scene.control.MenuItem;
+import javafx.scene.control.SelectionMode;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.Tooltip;
@@ -75,6 +76,8 @@ public final class AnnotationListView {
     private boolean syncScheduled;
     /** 一覧のクリック起点のジャンプ中は、この一覧をスクロールしない（改修）。 */
     private boolean suppressScroll;
+    /** 複数アイテムを選択できる一覧か（赤入れ一覧・改修）。 */
+    private final boolean multiSelect;
 
     public AnnotationListView(MainViewModel vm,
             ObservableList<MainViewModel.AnnotationEntry> entries,
@@ -105,6 +108,8 @@ public final class AnnotationListView {
         this.vm = vm;
         this.entries = entries;
         this.workListMode = workListMode;
+        // 赤入れ一覧（コメント表示トグルあり）は複数アイテムを選択できる（改修）
+        this.multiSelect = withCommentToggle;
         root.getStyleClass().add("annotation-list-panel");
 
         filtered = new FilteredList<>(entries, entry -> true);
@@ -115,22 +120,32 @@ public final class AnnotationListView {
             list.getStyleClass().add("annotation-list-redline");
         }
         list.setCellFactory(lv -> new EntryCell());
+        // 赤入れ一覧は Ctrl/Shift クリックで複数選択できる（改修）
+        list.getSelectionModel().setSelectionMode(multiSelect
+                ? SelectionMode.MULTIPLE : SelectionMode.SINGLE);
         Label empty = new Label(emptyHint);
         empty.getStyleClass().add("annotation-list-empty");
         list.setPlaceholder(empty);
         VBox.setVgrow(list, Priority.ALWAYS);
-        list.getSelectionModel().selectedItemProperty().addListener((o, ov, nv) -> {
-            // 一覧側のプログラム選択（PDF側の選択同期）ではジャンプしない
-            if (nv != null && !syncing) {
-                jumpFromList(nv);
-            }
-        });
+        // 一覧側の選択（単体・複数）を PDF 側の選択へ反映する。
+        // プログラム選択（PDF側からの同期）ではジャンプしない。
+        list.getSelectionModel().getSelectedItems().addListener(
+                (ListChangeListener<MainViewModel.AnnotationEntry>) c -> {
+                    // 一覧再構築・絞り込みで選択が一時的に空になることがあるため、
+                    // 空選択では PDF 側の選択を解除しない（改修）
+                    if (!syncing && !c.getList().isEmpty()) {
+                        jumpFromList();
+                    }
+                });
         // 既に選択中の行を再クリックしてもジャンプできるようにする
         list.setOnMouseClicked(e -> {
             MainViewModel.AnnotationEntry selected = list.getSelectionModel().getSelectedItem();
             // 右クリックはコンテキストメニュー（取り消し）用なのでジャンプしない（改修）
+            // 複数選択中は選択を崩さないよう、1件だけのときのみ再クリックジャンプする
             if (e.getButton() == javafx.scene.input.MouseButton.PRIMARY
-                    && e.getClickCount() == 1 && selected != null) {
+                    && e.getClickCount() == 1 && selected != null
+                    && (!multiSelect
+                            || list.getSelectionModel().getSelectedItems().size() == 1)) {
                 jumpFromList(selected);
             }
         });
@@ -293,12 +308,19 @@ public final class AnnotationListView {
         String normalized = query == null ? "" : query.strip();
         boolean active = authorSearchOn.get() && !normalized.isEmpty()
                 && !ALL_EDITORS.equals(normalized);
-        if (!active) {
-            filtered.setPredicate(entry -> true);
-        } else {
-            String lower = normalized.toLowerCase(java.util.Locale.ROOT);
-            filtered.setPredicate(entry -> MainViewModel.entryAuthor(entry.annotation())
-                    .strip().toLowerCase(java.util.Locale.ROOT).contains(lower));
+        // 絞り込みで非表示になった行の選択解除を「一覧からの選択変更」として
+        // PDF 側へ反映しない（PDF の選択はそのまま維持し、後段で表示行のみ同期する）
+        syncing = true;
+        try {
+            if (!active) {
+                filtered.setPredicate(entry -> true);
+            } else {
+                String lower = normalized.toLowerCase(java.util.Locale.ROOT);
+                filtered.setPredicate(entry -> MainViewModel.entryAuthor(entry.annotation())
+                        .strip().toLowerCase(java.util.Locale.ROOT).contains(lower));
+            }
+        } finally {
+            syncing = false;
         }
         scheduleSyncSelection();
     }
@@ -331,8 +353,13 @@ public final class AnnotationListView {
     /**
      * PDF上で選択されている annotation に対応する一覧の行を選択
      * （ハイライト）する。対応する行が無ければ一覧の選択を解除する。
+     * 赤入れ一覧（複数選択）では、対応する行をすべて選択する（改修）。
      */
     private void syncSelectionToList() {
+        if (multiSelect) {
+            syncMultipleSelectionToList();
+            return;
+        }
         MainViewModel.AnnotationEntry current = list.getSelectionModel().getSelectedItem();
         MainViewModel.AnnotationEntry target = MainViewModel.findEntryForSelection(
                 list.getItems(), vm.getAnnotations().getSelection(), current);
@@ -341,6 +368,48 @@ public final class AnnotationListView {
             return;
         }
         setListSelection(target);
+    }
+
+    /**
+     * PDF上で複数選択されている annotation に対応する行をすべて選択する（改修）。
+     * 現在のフォーカス行が選択対象に残っていれば維持し、一覧のスクロール位置を
+     * 大きく動かさない。
+     */
+    private void syncMultipleSelectionToList() {
+        List<MainViewModel.AnnotationEntry> matches = MainViewModel.findEntriesForSelection(
+                list.getItems(), vm.getAnnotations().getSelection());
+        javafx.scene.control.MultipleSelectionModel<MainViewModel.AnnotationEntry> selection =
+                list.getSelectionModel();
+        if (sameEntries(selection.getSelectedItems(), matches)) {
+            return;
+        }
+        MainViewModel.AnnotationEntry current = selection.getSelectedItem();
+        MainViewModel.AnnotationEntry anchor = current != null && matches.contains(current)
+                ? current : (matches.isEmpty() ? null : matches.get(0));
+        syncing = true;
+        try {
+            selection.clearSelection();
+            for (MainViewModel.AnnotationEntry entry : matches) {
+                if (entry != anchor) {
+                    selection.select(entry);
+                }
+            }
+            if (anchor != null) {
+                // 最後に選択してフォーカス行にする（選択枠・スクロール基準）
+                selection.select(anchor);
+            }
+            // 一覧クリック起点のジャンプではスクロールしない（改修）
+            if (!suppressScroll && anchor != null) {
+                list.scrollTo(anchor);
+            }
+        } finally {
+            syncing = false;
+        }
+    }
+
+    /** 2つの選択リストが同じ内容（順序不同）か。 */
+    private static boolean sameEntries(List<?> a, List<?> b) {
+        return a.size() == b.size() && a.containsAll(b) && b.containsAll(a);
     }
 
     /** 一覧の選択をプログラム的に切り替える（ジャンプの再入を抑止する）。 */
@@ -361,14 +430,29 @@ public final class AnnotationListView {
         }
     }
 
+    /** 現在の一覧の選択（複数可）を PDF 側へ反映してジャンプする（改修）。 */
+    private void jumpFromList() {
+        jumpFromList(List.copyOf(list.getSelectionModel().getSelectedItems()),
+                list.getSelectionModel().getSelectedItem());
+    }
+
     /**
      * 一覧の行クリックによるジャンプ（改修）。
      * ジャンプ中に発生する選択同期では、この一覧をスクロールしない。
      */
     private void jumpFromList(MainViewModel.AnnotationEntry entry) {
+        jumpFromList(List.of(entry), entry);
+    }
+
+    private void jumpFromList(List<MainViewModel.AnnotationEntry> selectedEntries,
+            MainViewModel.AnnotationEntry anchor) {
+        MainViewModel.AnnotationEntry effectiveAnchor = anchor;
+        if (effectiveAnchor == null && !selectedEntries.isEmpty()) {
+            effectiveAnchor = selectedEntries.get(selectedEntries.size() - 1);
+        }
         suppressScroll = true;
         try {
-            vm.jumpToEntry(entry);
+            vm.jumpToEntries(selectedEntries, effectiveAnchor);
         } finally {
             suppressScroll = false;
         }

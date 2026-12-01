@@ -15,6 +15,7 @@ import com.ppap2.model.PdfPage;
 import com.ppap2.service.PageCoordinateMapper;
 
 import javafx.geometry.Rectangle2D;
+import javafx.scene.effect.BlendMode;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.shape.MoveTo;
@@ -62,6 +63,11 @@ public final class InkNode extends AnnotationNode {
         InkAnnotation ink = getModel();
         content.getChildren().removeAll(paths);
         paths.clear();
+        // 改修: Acrobat のハイライト色ペンは appearance を Multiply 合成で描く。
+        // 保存済み外観を通常合成（SRC_OVER）で重ねると不透明な色で下の文字が
+        // 隠れてしまうため、appearance の /BM に合わせて表示側でも合成する。
+        BlendMode blendMode = ink.isMultiplyBlend() ? BlendMode.MULTIPLY : BlendMode.SRC_OVER;
+        appearanceView.setBlendMode(blendMode);
         showingAppearance = !ink.isDirty() && loadAppearance(ink);
         appearanceView.setVisible(showingAppearance);
         if (showingAppearance) {
@@ -96,6 +102,8 @@ public final class InkNode extends AnnotationNode {
             path.setStrokeLineJoin(StrokeLineJoin.ROUND);
             path.setFill(null);
             path.setOpacity(ink.getOpacity());
+            // ベクター描画（編集中）も Acrobat と同じ合成モードにする
+            path.setBlendMode(blendMode);
             paths.add(path);
         }
         content.getChildren().addAll(0, paths);

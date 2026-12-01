@@ -7,9 +7,10 @@ import javafx.scene.paint.Color;
 
 /**
  * 未対応annotation（Link/Popup/FileAttachment/Polygon/Polyline/他ツール製Stamp/
- * Caret/Underline/StrikeOut/Squiggly/Widget/Movie/Sound/Screen/RichMedia）。
+ * Caret/Underline/Squiggly/Widget/Movie/Sound/Screen/RichMedia）。
  *
- * <p>表示のみ。選択・編集・削除は不可。保存時は元の annotation を変更せず温存する。</p>
+ * <p>表示のみ。選択・編集・削除は不可。保存時は元の annotation を変更せず温存する。
+ * 取消し線（StrikeOut）は {@link StrikeoutAnnotation} として選択・編集できる。</p>
  */
 public final class UnsupportedAnnotation extends PdfAnnotationObject {
 

@@ -105,6 +105,11 @@ public final class AnnotationViewModel {
         return selection;
     }
 
+    /** annotation が属するページ（未所属なら null・プロパティ表示用）。 */
+    public PdfPage pageOf(PdfAnnotationObject annotation) {
+        return annotation == null ? null : pageLookup.pageOf(annotation);
+    }
+
     public ObjectProperty<PdfPage> selectionPageProperty() {
         return selectionPage;
     }

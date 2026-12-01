@@ -14,6 +14,7 @@ import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.model.PdfPage;
 import com.ppap2.model.PdfSelection;
 import com.ppap2.model.ShapeAnnotation;
+import com.ppap2.model.StrikeoutAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
 import com.ppap2.service.PageCoordinateMapper;
 import com.ppap2.service.WebSearchService;
@@ -33,20 +34,30 @@ import javafx.scene.paint.Color;
  */
 final class ContextMenuBuilder {
 
+    /** 色メニューの基本色（塗りつぶし色・境界線色用）。 */
     private static final Color[] INK_COLORS = {
             Color.rgb(220, 40, 40), Color.rgb(30, 90, 220), Color.rgb(20, 130, 60),
             Color.rgb(40, 40, 40)};
+
+    /** 「色」メニューのラベル（改修: 黄を追加）。 */
+    private static final String[] COLOR_LABELS = {"赤", "青", "緑", "黄", "黒"};
+
+    /** 「色」メニューの色（改修: 黄を追加）。 */
+    private static final Color[] COLOR_VALUES = {
+            INK_COLORS[0], INK_COLORS[1], INK_COLORS[2],
+            Color.web("#FFFF00"), INK_COLORS[3]};
 
     private ContextMenuBuilder() {
     }
 
     static ContextMenu build(PdfAnnotationObject model, AnnotationViewModel vm,
-            Runnable openCommentPopup) {
+            Runnable openCommentPopup, boolean showProperties) {
         ContextMenu menu = new ContextMenu();
         switch (model) {
             case CommentAnnotation comment -> buildComment(menu, comment, vm, openCommentPopup);
             case TextMemoAnnotation memo -> buildMemo(menu, memo, vm);
             case HighlightAnnotation highlight -> buildHighlight(menu, highlight, vm);
+            case StrikeoutAnnotation strikeout -> buildStrikeout(menu, strikeout, vm);
             case LineAnnotation line -> buildShape(menu, line, vm, true);
             case ShapeAnnotation shape -> buildShape(menu, shape, vm, false);
             case InkAnnotation ink -> buildInk(menu, ink, vm);
@@ -57,7 +68,20 @@ final class ContextMenuBuilder {
         if (menu.getItems().isEmpty()) {
             return null;
         }
+        // 改修: 設定で有効なときは、全オブジェクトのメニュー末尾に「プロパティ」を追加する
+        if (showProperties) {
+            menu.getItems().addAll(new javafx.scene.control.SeparatorMenuItem(),
+                    propertiesItem(model, vm));
+        }
         return menu;
+    }
+
+    /** 「プロパティ」メニュー項目（設定で表示を切り替える・改修）。 */
+    private static MenuItem propertiesItem(PdfAnnotationObject model,
+            AnnotationViewModel vm) {
+        MenuItem item = new MenuItem("プロパティ...");
+        item.setOnAction(e -> PropertiesDialog.show(model, vm));
+        return item;
     }
 
     private static void buildComment(ContextMenu menu, CommentAnnotation comment,
@@ -127,6 +151,17 @@ final class ContextMenuBuilder {
         menu.getItems().addAll(colorMenu, popupNoteItem(highlight, vm), delete);
     }
 
+    /**
+     * 取消し線（Subtype=StrikeOut）のメニュー（改修）。テキストマークアップのため
+     * 移動・複製は持たず、色変更・ポップアップノート・削除のみを提供する。
+     */
+    private static void buildStrikeout(ContextMenu menu, StrikeoutAnnotation strikeout,
+            AnnotationViewModel vm) {
+        Menu colorMenu = colorMenu("色", color -> vm.changeColor(strikeout, color));
+        MenuItem delete = deleteItem(strikeout, vm);
+        menu.getItems().addAll(colorMenu, popupNoteItem(strikeout, vm), delete);
+    }
+
     private static void buildShape(ContextMenu menu, PdfAnnotationObject shape,
             AnnotationViewModel vm, boolean withRotate) {
         Menu colorMenu = colorMenu("色", color -> vm.changeColor(shape, color));
@@ -193,12 +228,12 @@ final class ContextMenuBuilder {
      * 各操作は選択全体へ適用する（1操作 = 1 Undo）。</p>
      */
     static ContextMenu buildForSelection(List<PdfAnnotationObject> targets,
-            AnnotationViewModel vm, Runnable openCommentPopup) {
+            AnnotationViewModel vm, Runnable openCommentPopup, boolean showProperties) {
         if (targets == null || targets.isEmpty()) {
             return null;
         }
         if (targets.size() == 1) {
-            return build(targets.get(0), vm, openCommentPopup);
+            return build(targets.get(0), vm, openCommentPopup, showProperties);
         }
         ContextMenu menu = new ContextMenu();
 
@@ -299,21 +334,30 @@ final class ContextMenuBuilder {
         // 削除は全type共通
         MenuItem delete = new MenuItem("削除");
         delete.setOnAction(e -> vm.delete(targets));
-        // 改修: ハイライトは「複製」を持たないため、選択に含まれる場合は表示しない
-        boolean hasHighlight = false;
+        // 改修: ハイライト・取消し線は「複製」を持たないため、
+        // 選択に含まれる場合は表示しない
+        boolean hasDuplicateDisabled = false;
         for (PdfAnnotationObject target : targets) {
-            if (target instanceof HighlightAnnotation) {
-                hasHighlight = true;
+            if (target instanceof HighlightAnnotation
+                    || target instanceof StrikeoutAnnotation) {
+                hasDuplicateDisabled = true;
                 break;
             }
         }
-        if (!hasHighlight) {
+        if (!hasDuplicateDisabled) {
             MenuItem duplicate = new MenuItem("複製");
             duplicate.setOnAction(e -> vm.duplicateAll(targets));
             menu.getItems().add(duplicate);
         }
         menu.getItems().add(delete);
 
+        // 改修: 設定で有効なときは複数選択にも「プロパティ」を追加する
+        if (showProperties) {
+            MenuItem properties = new MenuItem("プロパティ...");
+            properties.setOnAction(e -> PropertiesDialog.showAll(targets, vm));
+            menu.getItems().addAll(new javafx.scene.control.SeparatorMenuItem(),
+                    properties);
+        }
         return menu;
     }
 
@@ -338,9 +382,10 @@ final class ContextMenuBuilder {
         return true;
     }
 
-    /** 色変更メニューを持てる型（テキストメモ・ハイライト・図形・手書き）。 */
+    /** 色変更メニューを持てる型（テキストメモ・ハイライト・取消し線・図形・手書き）。 */
     private static boolean supportsColor(PdfAnnotationObject a) {
         return a instanceof TextMemoAnnotation || a instanceof HighlightAnnotation
+                || a instanceof StrikeoutAnnotation
                 || a instanceof ShapeAnnotation || a instanceof InkAnnotation;
     }
 
@@ -354,9 +399,8 @@ final class ContextMenuBuilder {
             addColorItem(menu, "青", HighlightAnnotation.BLUE, targets, vm);
             addColorItem(menu, "ピンク", HighlightAnnotation.PINK, targets, vm);
         } else {
-            String[] names = {"赤", "青", "緑", "黒"};
-            for (int i = 0; i < names.length; i++) {
-                addColorItem(menu, names[i], INK_COLORS[i], targets, vm);
+            for (int i = 0; i < COLOR_LABELS.length; i++) {
+                addColorItem(menu, COLOR_LABELS[i], COLOR_VALUES[i], targets, vm);
             }
         }
         return menu;
@@ -371,10 +415,9 @@ final class ContextMenuBuilder {
 
     private static Menu colorMenu(String label, java.util.function.Consumer<Color> action) {
         Menu menu = new Menu(label);
-        String[] names = {"赤", "青", "緑", "黒"};
-        for (int i = 0; i < names.length; i++) {
-            Color color = INK_COLORS[i];
-            MenuItem item = new MenuItem(names[i]);
+        for (int i = 0; i < COLOR_LABELS.length; i++) {
+            Color color = COLOR_VALUES[i];
+            MenuItem item = new MenuItem(COLOR_LABELS[i]);
             item.setOnAction(e -> action.accept(color));
             menu.getItems().add(item);
         }

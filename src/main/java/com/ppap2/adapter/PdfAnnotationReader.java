@@ -39,6 +39,7 @@ import com.ppap2.model.PdfDocument;
 import com.ppap2.model.PdfPage;
 import com.ppap2.model.SquareAnnotation;
 import com.ppap2.model.CircleAnnotation;
+import com.ppap2.model.StrikeoutAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
 import com.ppap2.model.UnsupportedAnnotation;
 
@@ -51,9 +52,10 @@ import javafx.scene.paint.Color;
 /**
  * PDF内の annotation をメモリモデルへ読み込む。
  *
- * <p>対応7種（Text/FreeText/Highlight/Ink/Line/Square/Circle）はモデル化し、
- * Popup は温存リストへ、その他は {@link UnsupportedAnnotation}（表示のみ）として
- * モデル化する。未編集の annotation は保存時に元の PDAnnotation が温存される。</p>
+ * <p>対応8種（Text/FreeText/Highlight/StrikeOut/Ink/Line/Square/Circle）は
+ * モデル化し、Popup は温存リストへ、その他は {@link UnsupportedAnnotation}
+ * （表示のみ）としてモデル化する。未編集の annotation は保存時に元の
+ * PDAnnotation が温存される。</p>
  */
 public final class PdfAnnotationReader {
 
@@ -113,6 +115,7 @@ public final class PdfAnnotationReader {
                 case "Text" -> readComment(a);
                 case "FreeText" -> readTextMemo(a);
                 case "Highlight" -> readHighlight(a);
+                case "StrikeOut" -> readStrikeout(a);
                 case "Ink" -> readInk(a);
                 case "Line" -> readLine(a);
                 case "Square" -> readSquare(a);
@@ -297,22 +300,6 @@ public final class PdfAnnotationReader {
 
     private HighlightAnnotation readHighlight(PDAnnotation a) {
         PDAnnotationTextMarkup markup = (PDAnnotationTextMarkup) a;
-        List<Rectangle2D> quads = new ArrayList<>();
-        float[] quadPoints = markup.getQuadPoints();
-        if (quadPoints != null) {
-            for (int i = 0; i + 7 < quadPoints.length; i += 8) {
-                // 仕様19通り: [xUL yUL xUR yUR xLL yLL xLR yLR]
-                double minX = Math.min(Math.min(quadPoints[i], quadPoints[i + 4]),
-                        Math.min(quadPoints[i + 2], quadPoints[i + 6]));
-                double maxX = Math.max(Math.max(quadPoints[i], quadPoints[i + 4]),
-                        Math.max(quadPoints[i + 2], quadPoints[i + 6]));
-                double minY = Math.min(Math.min(quadPoints[i + 1], quadPoints[i + 5]),
-                        Math.min(quadPoints[i + 3], quadPoints[i + 7]));
-                double maxY = Math.max(Math.max(quadPoints[i + 1], quadPoints[i + 5]),
-                        Math.max(quadPoints[i + 3], quadPoints[i + 7]));
-                quads.add(new Rectangle2D(minX, minY, maxX - minX, maxY - minY));
-            }
-        }
         // 改修: Acrobat等のハイライトは /CA（annotationの不透明度）で半透明にし、
         // 描画時に Multiply 合成する。PPAP2 側も同じ見た目になるよう /CA を
         // 色の不透明度として保持する（/C が無い場合は代替色の不透明度をそのまま使う）。
@@ -324,9 +311,71 @@ public final class PdfAnnotationReader {
             color = Color.color(color.getRed(), color.getGreen(), color.getBlue(),
                     highlightOpacityOf(a));
         }
-        HighlightAnnotation highlight = new HighlightAnnotation(a, color, quads);
+        HighlightAnnotation highlight = new HighlightAnnotation(a, color, quadsOf(markup));
         highlight.initPopupNote(orEmpty(a.getContents()));
         return highlight;
+    }
+
+    // -------------------------------------------------------------- StrikeOut
+
+    /**
+     * 取消し線（Subtype=StrikeOut・改修）。テキストマークアップとして QuadPoints を
+     * 行矩形群で保持し、選択・色変更・削除を可能にする。
+     */
+    private StrikeoutAnnotation readStrikeout(PDAnnotation a) {
+        PDAnnotationTextMarkup markup = (PDAnnotationTextMarkup) a;
+        StrikeoutAnnotation strikeout = new StrikeoutAnnotation(a,
+                colorOf(a, StrikeoutAnnotation.DEFAULT_COLOR),
+                drawnStrokeWidthOf(a), opacityOf(a), quadsOf(markup));
+        strikeout.initPopupNote(orEmpty(a.getContents()));
+        return strikeout;
+    }
+
+    /**
+     * テキストマークアップの QuadPoints を矩形群へ変換する。
+     * 仕様19通り [xUL yUL xUR yUR xLL yLL xLR yLR]（4点1組）。
+     */
+    private static List<Rectangle2D> quadsOf(PDAnnotationTextMarkup markup) {
+        List<Rectangle2D> quads = new ArrayList<>();
+        float[] quadPoints = markup.getQuadPoints();
+        if (quadPoints != null) {
+            for (int i = 0; i + 7 < quadPoints.length; i += 8) {
+                double minX = Math.min(Math.min(quadPoints[i], quadPoints[i + 4]),
+                        Math.min(quadPoints[i + 2], quadPoints[i + 6]));
+                double maxX = Math.max(Math.max(quadPoints[i], quadPoints[i + 4]),
+                        Math.max(quadPoints[i + 2], quadPoints[i + 6]));
+                double minY = Math.min(Math.min(quadPoints[i + 1], quadPoints[i + 5]),
+                        Math.min(quadPoints[i + 3], quadPoints[i + 7]));
+                double maxY = Math.max(Math.max(quadPoints[i + 1], quadPoints[i + 5]),
+                        Math.max(quadPoints[i + 3], quadPoints[i + 7]));
+                quads.add(new Rectangle2D(minX, minY, maxX - minX, maxY - minY));
+            }
+        }
+        return quads;
+    }
+
+    /**
+     * 他ツール製テキストマークアップの、appearance が実際に描く線幅。
+     * appearance に正のストローク幅があればそれを優先し、無ければ /BS /W、
+     * それも無ければ PDF 既定の 1pt を使う。
+     */
+    private static float drawnStrokeWidthOf(PDAnnotation a) {
+        Float drawn = UnsupportedAppearanceRenderer.appearanceStrokeWidth(a);
+        if (drawn != null) {
+            return drawn;
+        }
+        COSBase bsBase = a.getCOSObject().getDictionaryObject(COSName.BS);
+        if (bsBase instanceof COSDictionary bs) {
+            float width = new PDBorderStyleDictionary(bs).getWidth();
+            if (width > 0) {
+                return width;
+            }
+        }
+        COSArray border = a.getBorder();
+        if (border != null && border.getObject(0) instanceof COSNumber w && w.floatValue() > 0) {
+            return w.floatValue();
+        }
+        return StrikeoutAnnotation.DEFAULT_STROKE_WIDTH;
     }
 
     /**
@@ -386,9 +435,37 @@ public final class PdfAnnotationReader {
                 strokes.add(stroke);
             }
         }
-        float width = borderWidthOf(a);
+        float width = inkStrokeWidthOf(a);
         float opacity = opacityOf(a);
-        return new InkAnnotation(a, colorOf(a, Color.RED), width, opacity, strokes);
+        InkAnnotation model = new InkAnnotation(a, colorOf(a, Color.RED), width, opacity, strokes);
+        // 改修: Acrobat のハイライト色ペンは appearance を Multiply 合成で描く。
+        // 表示・保存（appearance 再生成）でも同じ合成になるよう読み込む。
+        model.initMultiplyBlend(UnsupportedAppearanceRenderer.appearanceBlendMode(a)
+                == javafx.scene.effect.BlendMode.MULTIPLY);
+        return model;
+    }
+
+    /**
+     * Ink の実際の描画線幅を求める（改修: 他のツール製インクを編集しても太くしない）。
+     *
+     * <p>/BS /W は他ツールでは外観の描画幅と一致しないことがある。
+     * Acrobat のハイライト色ペンは、外観が塗りつぶしポリゴンで、/BS /W が
+     * 描画幅の2倍になっている（例: /W 12 のハイライトは実幅6pt）。
+     * そのため、外観に正のストローク幅があればそれを優先し、無い場合は
+     * Multiply 合成（ハイライト）に限り /W の半分を使う。</p>
+     */
+    private static float inkStrokeWidthOf(PDAnnotation a) {
+        float borderWidth = borderWidthOf(a);
+        Float drawnWidth = UnsupportedAppearanceRenderer.appearanceStrokeWidth(a);
+        if (drawnWidth != null) {
+            return drawnWidth;
+        }
+        boolean highlight = UnsupportedAppearanceRenderer.appearanceBlendMode(a)
+                == javafx.scene.effect.BlendMode.MULTIPLY;
+        if (highlight && borderWidth > 0) {
+            return borderWidth / 2f;
+        }
+        return borderWidth;
     }
 
     // ------------------------------------------------------------------- Line

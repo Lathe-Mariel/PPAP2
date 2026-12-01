@@ -23,7 +23,8 @@ import javafx.stage.Window;
  * 設定ダイアログ（改修）。
  *
  * <p>タブ構成で、「その他」タブに作成者名・スプラッシュ表示設定・
- * ページフローティングパネルの常時表示設定を持つ。
+ * ページフローティングパネルの常時表示設定・コンテキストメニューの
+ * プロパティ表示設定を持つ。
  * OK で確定（{@link AppPreferences} へ永続化）、取消で破棄。
  * アプリケーションのフレーム内に表示する（改修）。</p>
  */
@@ -32,6 +33,8 @@ final class SettingsDialog extends Dialog<ButtonType> {
     private final CheckBox splashCheck;
     /** ページフローティングパネルの常時表示設定（改修）。 */
     private final CheckBox floatingPanelCheck;
+    /** コンテキストメニューにプロパティを表示する設定（改修）。 */
+    private final CheckBox propertiesCheck;
     /** アプリ全体の文字サイズ（改修）。 */
     private final ComboBox<String> fontSizeCombo;
     /** 文字サイズ変更時に呼ぶ処理（改修）。 */
@@ -79,19 +82,23 @@ final class SettingsDialog extends Dialog<ButtonType> {
         floatingPanelCheck = new CheckBox("ページフローティングパネルを常時表示");
         floatingPanelCheck.setSelected(tools.isAlwaysShowPagePanel());
 
+        // 改修: 全オブジェクトのコンテキストメニューに「プロパティ」を表示する
+        propertiesCheck = new CheckBox("コンテキストメニューにプロパティを表示する");
+        propertiesCheck.setSelected(tools.isShowContextMenuProperties());
+
         TabPane tabs = new TabPane();
         tabs.getStyleClass().add("settings-tabs");
         Tab otherTab = new Tab("その他");
         otherTab.setClosable(false);
         VBox box = new VBox(10, authorRow, fontSizeRow, splashCheck,
-                floatingPanelCheck);
+                floatingPanelCheck, propertiesCheck);
         box.getStyleClass().add("settings-box");
         otherTab.setContent(box);
         tabs.getTabs().add(otherTab);
 
         getDialogPane().setContent(tabs);
         getDialogPane().setPrefWidth(460);
-        getDialogPane().setPrefHeight(310);
+        getDialogPane().setPrefHeight(360);
         getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
     }
 
@@ -106,6 +113,10 @@ final class SettingsDialog extends Dialog<ButtonType> {
             tools.setAlwaysShowPagePanel(floatingPanelCheck.isSelected());
             AppPreferences.saveAlwaysShowPagePanel(
                     floatingPanelCheck.isSelected());
+            // 改修: コンテキストメニューのプロパティ表示
+            tools.setShowContextMenuProperties(propertiesCheck.isSelected());
+            AppPreferences.saveShowContextMenuProperties(
+                    propertiesCheck.isSelected());
             // 改修: アプリ全体の文字サイズ
             int fontSize = sizeForLabel(fontSizeCombo.getValue());
             AppPreferences.saveUiFontSize(fontSize);

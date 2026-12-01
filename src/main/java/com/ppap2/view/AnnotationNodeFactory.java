@@ -9,6 +9,7 @@ import com.ppap2.model.LineAnnotation;
 import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.model.PdfPage;
 import com.ppap2.model.SquareAnnotation;
+import com.ppap2.model.StrikeoutAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
 import com.ppap2.model.UnsupportedAnnotation;
 
@@ -23,6 +24,7 @@ public final class AnnotationNodeFactory {
             case CommentAnnotation a -> new CommentIconNode(a, page);
             case TextMemoAnnotation a -> new TextMemoNode(a, page);
             case HighlightAnnotation a -> new HighlightNode(a, page);
+            case StrikeoutAnnotation a -> new StrikeoutNode(a, page);
             case InkAnnotation a -> new InkNode(a, page);
             case LineAnnotation a -> new ShapeNode(a, page);
             case SquareAnnotation a -> new ShapeNode(a, page);

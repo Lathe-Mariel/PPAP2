@@ -37,6 +37,12 @@ public final class ToolPanelViewModel {
      */
     private final BooleanProperty alwaysShowPagePanel =
             new SimpleBooleanProperty(AppPreferences.loadAlwaysShowPagePanel());
+    /**
+     * オブジェクトのコンテキストメニューに「プロパティ」を表示するか（改修）。
+     * 設定ダイアログで変更・永続化する。
+     */
+    private final BooleanProperty showContextMenuProperties =
+            new SimpleBooleanProperty(AppPreferences.loadShowContextMenuProperties());
     /** テキストメモの既定フォントサイズ（pt）。 */
     public static final float DEFAULT_MEMO_FONT_SIZE = 12f;
     /** テキストメモの既定行間（行の高さ＝フォントサイズ×倍率）。 */
@@ -175,6 +181,15 @@ public final class ToolPanelViewModel {
 
     public void setAlwaysShowPagePanel(boolean alwaysShow) {
         alwaysShowPagePanel.set(alwaysShow);
+    }
+
+    /** コンテキストメニューに「プロパティ」を表示するか（改修）。 */
+    public boolean isShowContextMenuProperties() {
+        return showContextMenuProperties.get();
+    }
+
+    public void setShowContextMenuProperties(boolean show) {
+        showContextMenuProperties.set(show);
     }
 
     public ObjectProperty<String> memoFontFamilyProperty() {

@@ -498,7 +498,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
         annotations.select(model, page);
         ContextMenu menu = ContextMenuBuilder.build(model, annotations,
-                () -> owner.showCommentPopup((CommentAnnotation) model, node));
+                () -> owner.showCommentPopup((CommentAnnotation) model, node),
+                tools.isShowContextMenuProperties());
         if (menu != null) {
             ContextMenuTracker.show(menu, node, screenX, screenY);
         }
@@ -514,7 +515,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private void showSelectionContextMenu(List<PdfAnnotationObject> targets,
             Node anchor, double screenX, double screenY) {
         ContextMenu menu = ContextMenuBuilder.buildForSelection(
-                targets, annotations, () -> { });
+                targets, annotations, () -> { }, tools.isShowContextMenuProperties());
         if (menu != null) {
             ContextMenuTracker.show(menu, anchor, screenX, screenY);
         }
@@ -900,7 +901,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             return;
         }
         if (lassoing) {
-            finishLasso();
+            // 改修: Ctrl 押下中の投げ縄は外接矩形ではなくオブジェクトの実形状で判定する
+            finishLasso(e.isControlDown());
             e.consume();
             return;
         }
@@ -1234,14 +1236,19 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         lassoPreview.getElements().add(new LineTo(display.getX(), display.getY()));
     }
 
-    /** 投げ縄の確定: 閉領域が触れた annotation を全て選択する。 */
-    private void finishLasso() {
+    /**
+     * 投げ縄の確定: 閉領域が触れた annotation を全て選択する。
+     *
+     * @param objectGeometry true のとき外接矩形ではなくオブジェクト自身の形状で
+     *        判定する（Ctrl 押下中の投げ縄・改修）
+     */
+    private void finishLasso(boolean objectGeometry) {
         lassoPreview.setVisible(false);
         List<Point2D> polygon = List.copyOf(lassoPoints);
         lassoPoints.clear();
         lassoing = false;
         annotations.selectMultiple(
-                hitTest.lassoHits(page.getAnnotations(), page, polygon), page);
+                hitTest.lassoHits(page.getAnnotations(), page, polygon, objectGeometry), page);
     }
 
     /** 直線・四角・円・矢印ツールか（改修: 選択中 annotation のドラッグ移動・選択解除に対応）。 */
@@ -1692,8 +1699,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     }
 
     private boolean isMoveable(PdfAnnotationObject model) {
-        // Highlight は移動不可（仕様8: 色変更・削除のみ）
-        return !(model instanceof HighlightAnnotation);
+        // ハイライト・取消し線はテキストへのマークアップで移動不可（選択・色変更・削除のみ）
+        return !(model instanceof HighlightAnnotation
+                || model instanceof com.ppap2.model.StrikeoutAnnotation);
     }
 
     /** 編集中のテキストメモノードがあるか（改修: 入力範囲外クリックの確定判定用）。 */

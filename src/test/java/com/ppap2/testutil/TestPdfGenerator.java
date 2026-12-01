@@ -22,7 +22,7 @@ import org.apache.pdfbox.pdmodel.graphics.color.PDDeviceRGB;
 import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink;
-import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationStrikeout;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationUnderline;
 
 /**
  * テスト用PDFを生成するユーティリティ。
@@ -218,10 +218,13 @@ public final class TestPdfGenerator {
      * 他ツール製annotationを含むPDFを生成する。
      *
      * <ul>
-     *   <li>ページ1: appearance付き StrikeOut（Acrobat等は保存時に /AP を生成する）
+     *   <li>ページ1: appearance付き Underline（Acrobat等は保存時に /AP を生成する）
      *       + appearance無し Link（フォールバック表示対象）</li>
-     *   <li>ページ2: 90度回転したページ + appearance付き StrikeOut</li>
+     *   <li>ページ2: 90度回転したページ + appearance付き Underline</li>
      * </ul>
+     *
+     * <p>StrikeOut は PPAP2 の対応型になったため、未対応annotationの検証には
+     * 引き続き未対応の Underline を使う（改修）。</p>
      */
     public static Path generateForeignAnnotationPdf(Path file) throws IOException {
         try (PDDocument doc = new PDDocument()) {
@@ -234,7 +237,7 @@ public final class TestPdfGenerator {
                 cs.showText("Foreign annotations page 1");
                 cs.endText();
             }
-            page.getAnnotations().add(strikeOut(72, 690, 300, 14, doc));
+            page.getAnnotations().add(underline(72, 690, 300, 14, doc));
             PDAnnotationLink link = new PDAnnotationLink();
             link.setRectangle(new PDRectangle(72, 660, 200, 14));
             page.getAnnotations().add(link);
@@ -242,22 +245,22 @@ public final class TestPdfGenerator {
             PDPage rotated = new PDPage(PDRectangle.A4);
             rotated.setRotation(90);
             doc.addPage(rotated);
-            rotated.getAnnotations().add(strikeOut(100, 600, 200, 14, doc));
+            rotated.getAnnotations().add(underline(100, 600, 200, 14, doc));
 
             doc.save(file.toFile());
         }
         return file;
     }
 
-    /** appearance stream を生成した StrikeOut を作成する（QuadPoints は仕様19通り）。 */
-    private static PDAnnotationStrikeout strikeOut(float x, float y, float w, float h,
+    /** appearance stream を生成した Underline を作成する（QuadPoints は仕様19通り）。 */
+    private static PDAnnotationUnderline underline(float x, float y, float w, float h,
             PDDocument doc) throws IOException {
-        PDAnnotationStrikeout strikeOut = new PDAnnotationStrikeout();
-        strikeOut.setRectangle(new PDRectangle(x, y, w, h));
-        strikeOut.setQuadPoints(new float[]{x, y + h, x + w, y + h, x, y, x + w, y});
-        strikeOut.setColor(new PDColor(new float[]{1, 0, 0}, PDDeviceRGB.INSTANCE));
-        strikeOut.constructAppearances(doc);
-        return strikeOut;
+        PDAnnotationUnderline underline = new PDAnnotationUnderline();
+        underline.setRectangle(new PDRectangle(x, y, w, h));
+        underline.setQuadPoints(new float[]{x, y + h, x + w, y + h, x, y, x + w, y});
+        underline.setColor(new PDColor(new float[]{1, 0, 0}, PDDeviceRGB.INSTANCE));
+        underline.constructAppearances(doc);
+        return underline;
     }
 
     /** テスト用の一時ファイルパス（target/test-pdfs 配下）。 */

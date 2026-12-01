@@ -62,7 +62,7 @@ class UnsupportedAppearanceRendererTest {
     @Test
     void rendersAppearanceStreamToImage() throws IOException {
         try (PdfDocument doc = loadForeignPdf()) {
-            PDAnnotation original = unsupportedOf(doc.getPage(0), "StrikeOut")
+            PDAnnotation original = unsupportedOf(doc.getPage(0), "Underline")
                     .getOriginal().orElseThrow();
             Image image = new UnsupportedAppearanceRenderer().render(original, 0);
             assertNotNull(image, "appearance付きannotationはラスタライズされる");
@@ -85,7 +85,7 @@ class UnsupportedAppearanceRendererTest {
     @Test
     void renderingDoesNotModifyOriginalAnnotation() throws IOException {
         try (PdfDocument doc = loadForeignPdf()) {
-            PDAnnotation original = unsupportedOf(doc.getPage(0), "StrikeOut")
+            PDAnnotation original = unsupportedOf(doc.getPage(0), "Underline")
                     .getOriginal().orElseThrow();
             // getAppearance() は呼び出し毎に新ラッパーを返すため、
             // 基盤の COS オブジェクト参照で同一性を検証する
@@ -114,7 +114,7 @@ class UnsupportedAppearanceRendererTest {
         try (PdfDocument doc = loadForeignPdf()) {
             // ページ2は90度回転。画像の幅高さは /Rect の高さ・幅を2倍したもの
             // （constructAppearances が /Rect をパディング分広げるため実寸から導出する）
-            PDAnnotation original = unsupportedOf(doc.getPage(1), "StrikeOut")
+            PDAnnotation original = unsupportedOf(doc.getPage(1), "Underline")
                     .getOriginal().orElseThrow();
             PDRectangle rect = original.getRectangle();
             Image image = new UnsupportedAppearanceRenderer().render(original, 90);
@@ -131,7 +131,7 @@ class UnsupportedAppearanceRendererTest {
     @Test
     void cachesRenderedImage() throws IOException {
         try (PdfDocument doc = loadForeignPdf()) {
-            PDAnnotation original = unsupportedOf(doc.getPage(0), "StrikeOut")
+            PDAnnotation original = unsupportedOf(doc.getPage(0), "Underline")
                     .getOriginal().orElseThrow();
             UnsupportedAppearanceRenderer renderer = new UnsupportedAppearanceRenderer();
             Image first = renderer.render(original, 0);
@@ -145,7 +145,7 @@ class UnsupportedAppearanceRendererTest {
         // テキストメモは保存時に appearance を再生成するため、annotation が同じでも
         // appearance stream が変わったら古い画像を返してはいけない（改修）。
         try (PdfDocument doc = loadForeignPdf()) {
-            PDAnnotation original = unsupportedOf(doc.getPage(0), "StrikeOut")
+            PDAnnotation original = unsupportedOf(doc.getPage(0), "Underline")
                     .getOriginal().orElseThrow();
             UnsupportedAppearanceRenderer renderer = new UnsupportedAppearanceRenderer();
             Image first = renderer.render(original, 0);

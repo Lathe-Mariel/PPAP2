@@ -41,6 +41,7 @@ import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.model.PdfDocument;
 import com.ppap2.model.PdfPage;
 import com.ppap2.model.SquareAnnotation;
+import com.ppap2.model.StrikeoutAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
 import com.ppap2.model.UnsupportedAnnotation;
 
@@ -586,22 +587,56 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
 
     /** 一覧の選択で対象ページへ移動し、該当 annotation を選択する（改修）。 */
     public void jumpToEntry(AnnotationEntry entry) {
-        PdfDocument doc = viewer.getDocument();
-        if (doc == null || entry == null
-                || entry.pageIndex() < 0 || entry.pageIndex() >= doc.getPageCount()) {
-            return;
-        }
-        viewer.goToPage(entry.pageIndex() + 1);
-        if (entry.deleted()) {
-            // 削除済みの項目はページへ移動するだけ（選択対象が存在しない）
-            annotations.select(null, null);
-        } else {
-            annotations.select(entry.annotation(), doc.getPage(entry.pageIndex()));
-        }
+        jumpToEntries(entry == null ? List.of() : List.of(entry), entry);
     }
 
-    /** 一覧（赤入れ一覧・作業一覧）の種別表示名。 */
-    static String entryTypeLabel(PdfAnnotationObject a) {
+    /**
+     * 一覧で選択された複数の項目へジャンプし、対応する annotation をまとめて
+     * 選択する（改修: 赤入れ一覧の複数選択）。
+     *
+     * @param entries 選択された一覧の行
+     * @param anchor  フォーカス行（ページ移動の基準。null なら先頭の行）
+     */
+    public void jumpToEntries(List<AnnotationEntry> entries, AnnotationEntry anchor) {
+        PdfDocument doc = viewer.getDocument();
+        if (doc == null || entries == null || entries.isEmpty()) {
+            annotations.select(null, null);
+            return;
+        }
+        AnnotationEntry jumpTarget = anchor != null ? anchor : entries.get(0);
+        if (jumpTarget.pageIndex() >= 0 && jumpTarget.pageIndex() < doc.getPageCount()) {
+            viewer.goToPage(jumpTarget.pageIndex() + 1);
+        }
+        List<PdfAnnotationObject> targets = new ArrayList<>();
+        PdfPage firstPage = null;
+        PdfPage anchorPage = null;
+        for (AnnotationEntry entry : entries) {
+            if (entry.deleted() || entry.pageIndex() < 0
+                    || entry.pageIndex() >= doc.getPageCount()) {
+                continue;
+            }
+            PdfPage page = doc.getPage(entry.pageIndex());
+            if (!page.getAnnotations().contains(entry.annotation())) {
+                continue;
+            }
+            targets.add(entry.annotation());
+            if (firstPage == null) {
+                firstPage = page;
+            }
+            if (anchor != null && entry == anchor) {
+                anchorPage = page;
+            }
+        }
+        if (targets.isEmpty()) {
+            // 削除済みの行だけが選択された場合はページ移動のみ
+            annotations.select(null, null);
+            return;
+        }
+        annotations.selectMultiple(targets, anchorPage != null ? anchorPage : firstPage);
+    }
+
+    /** 一覧（赤入れ一覧・作業一覧）の種別表示名。プロパティ表示でも共用する。 */
+    public static String entryTypeLabel(PdfAnnotationObject a) {
         if (a instanceof CommentAnnotation) {
             return "コメント";
         }
@@ -610,6 +645,9 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         }
         if (a instanceof HighlightAnnotation) {
             return "ハイライト";
+        }
+        if (a instanceof StrikeoutAnnotation) {
+            return "取消線";
         }
         if (a instanceof InkAnnotation) {
             return "手書き";
@@ -663,6 +701,27 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         return null;
     }
 
+    /**
+     * 選択中の annotation に対応する一覧の行を全て返す（改修: 複数選択同期）。
+     *
+     * @param entries   一覧（赤入れ一覧）
+     * @param selection PDF上で選択中の annotation
+     * @return 対応する行（選択順ではなく一覧の表示順）
+     */
+    public static List<AnnotationEntry> findEntriesForSelection(
+            List<AnnotationEntry> entries, List<PdfAnnotationObject> selection) {
+        List<AnnotationEntry> result = new ArrayList<>();
+        if (selection == null || selection.isEmpty()) {
+            return result;
+        }
+        for (AnnotationEntry entry : entries) {
+            if (selection.contains(entry.annotation())) {
+                result.add(entry);
+            }
+        }
+        return result;
+    }
+
     /** 一覧に表示する補足（本文・行数など。無い場合は空文字列）。 */
     static String entrySummary(PdfAnnotationObject a) {
         if (a instanceof CommentAnnotation comment) {
@@ -673,6 +732,9 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         }
         if (a instanceof HighlightAnnotation highlight) {
             return highlight.getQuads().size() + "行";
+        }
+        if (a instanceof StrikeoutAnnotation strikeout) {
+            return strikeout.getQuads().size() + "行";
         }
         if (a instanceof InkAnnotation ink) {
             return ink.getStrokes().size() + "ストローク";
@@ -712,8 +774,9 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
                 || annotation instanceof CommentAnnotation) {
             return "";
         }
-        // 改修: ハイライト・図形はモデルが保持するポップアップノートを使う
+        // 改修: ハイライト・取消し線・図形はモデルが保持するポップアップノートを使う
         if (annotation instanceof HighlightAnnotation
+                || annotation instanceof StrikeoutAnnotation
                 || annotation instanceof com.ppap2.model.ShapeAnnotation) {
             return annotation.getPopupNote().strip();
         }

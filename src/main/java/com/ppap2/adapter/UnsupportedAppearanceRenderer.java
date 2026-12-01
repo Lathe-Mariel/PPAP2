@@ -2,14 +2,19 @@ package com.ppap2.adapter;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.WeakHashMap;
 
 import org.apache.pdfbox.cos.COSDictionary;
+import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.cos.COSStream;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDResources;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceEntry;
@@ -17,6 +22,7 @@ import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
 
 import javafx.embed.swing.SwingFXUtils;
+import javafx.scene.effect.BlendMode;
 import javafx.scene.image.Image;
 
 /**
@@ -90,6 +96,109 @@ public final class UnsupportedAppearanceRenderer {
             cache.put(key, image);
         }
         return image;
+    }
+
+    /**
+     * appearance stream の ExtGState に設定された合成モード（/BM）を返す。
+     *
+     * <p>Acrobat のハイライト色の Ink は、appearance を
+     * 「/BM /Multiply」で描く。この appearance を単独でラスタライズすると
+     * 下地と合成されない（透明背景への描画になる）ため、表示時に JavaFX 側で
+     * 同じ合成モードを適用する必要がある。未設定・未対応のモードは
+     * {@link BlendMode#SRC_OVER}（通常合成）。</p>
+     */
+    public static BlendMode appearanceBlendMode(PDAnnotation annotation) {
+        PDResources resources = normalResourcesOf(annotation);
+        if (resources == null) {
+            return BlendMode.SRC_OVER;
+        }
+        for (COSName name : resources.getExtGStateNames()) {
+            PDExtendedGraphicsState state = resources.getExtGState(name);
+            if (state == null || state.getBlendMode() == null) {
+                continue;
+            }
+            BlendMode mode = toFxBlendMode(state.getBlendMode().getCOSName().getName());
+            if (mode != BlendMode.SRC_OVER) {
+                return mode;
+            }
+        }
+        return BlendMode.SRC_OVER;
+    }
+
+    /**
+     * appearance stream が線をストローク描画するときの線幅（w 演算子）を返す。
+     *
+     * <p>Acrobat のハイライト色ペンは外観を「塗りつぶしポリゴン」で持ち、
+     * w 演算子が無い（幅0のストロークのみ）。この場合は null を返す。
+     * 呼び出し側は /BS /W などから実幅を決める。</p>
+     */
+    public static Float appearanceStrokeWidth(PDAnnotation annotation) {
+        COSStream stream = appearanceStreamOf(annotation);
+        if (stream == null) {
+            return null;
+        }
+        try (InputStream in = stream.createInputStream()) {
+            return positiveStrokeWidthOf(new String(in.readAllBytes(),
+                    StandardCharsets.ISO_8859_1));
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /**
+     * コンテンツストリーム中の、実際に線を描くパス（S, s, B, B*, b, b*）に
+     * 適用される正の線幅を返す。塗りつぶしのみ・線幅0なら null。
+     */
+    private static Float positiveStrokeWidthOf(String contents) {
+        float width = 1f;  // PDF の初期線幅
+        String[] tokens = contents.split("\\s+");
+        for (int i = 0; i < tokens.length; i++) {
+            String token = tokens[i];
+            if ("w".equals(token) && i > 0) {
+                try {
+                    width = Float.parseFloat(tokens[i - 1]);
+                } catch (NumberFormatException ignore) {
+                    // 数値でない並び（文字列等）は無視する
+                }
+            } else if (width > 0 && isStrokePaintOperator(token)) {
+                return width;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isStrokePaintOperator(String token) {
+        return "S".equals(token) || "s".equals(token)
+                || "B".equals(token) || "B*".equals(token)
+                || "b".equals(token) || "b*".equals(token);
+    }
+
+    /** PDF の合成モード名（/BM）を JavaFX の BlendMode へ変換する。 */
+    private static BlendMode toFxBlendMode(String pdfName) {
+        return switch (pdfName) {
+            case "Multiply" -> BlendMode.MULTIPLY;
+            case "Screen" -> BlendMode.SCREEN;
+            case "Overlay" -> BlendMode.OVERLAY;
+            case "Darken" -> BlendMode.DARKEN;
+            case "Lighten" -> BlendMode.LIGHTEN;
+            case "ColorDodge" -> BlendMode.COLOR_DODGE;
+            case "ColorBurn" -> BlendMode.COLOR_BURN;
+            case "HardLight" -> BlendMode.HARD_LIGHT;
+            case "SoftLight" -> BlendMode.SOFT_LIGHT;
+            case "Difference" -> BlendMode.DIFFERENCE;
+            case "Exclusion" -> BlendMode.EXCLUSION;
+            default -> BlendMode.SRC_OVER;
+        };
+    }
+
+    /** 通常 appearance のリソース（無い・サブ辞書の場合は null）。 */
+    private static PDResources normalResourcesOf(PDAnnotation annotation) {
+        PDAppearanceDictionary appearance = annotation.getAppearance();
+        if (appearance == null || appearance.getNormalAppearance() == null
+                || !appearance.getNormalAppearance().isStream()) {
+            return null;
+        }
+        return appearance.getNormalAppearance().getAppearanceStream().getResources();
     }
 
     /** 通常 appearance のストリーム（無い・サブ辞書の場合は null）。 */

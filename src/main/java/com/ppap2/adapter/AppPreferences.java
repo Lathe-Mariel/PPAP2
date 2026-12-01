@@ -12,7 +12,8 @@ import javafx.scene.paint.Color;
 
 /**
  * アプリケーション設定（最近のファイル・ペン/ハイライト/図形設定・作成者名・
- * スプラッシュ表示・ウィンドウサイズ・右サイドパネル表示）の永続化。
+ * スプラッシュ表示・ウィンドウサイズ・右サイドパネル表示・コンテキストメニューの
+ * プロパティ表示）の永続化。
  * java.util.prefs.Preferences（Windowsレジストリ）を利用する。
  *
  * <p>リンタワードは仕様上セッション内のみで扱い、永続化しない。</p>
@@ -35,6 +36,8 @@ public final class AppPreferences {
     private static final String KEY_AUTHOR = "author.name";
     /** ページ選択・ズームのフローティングパネルを常時表示するか（改修）。 */
     private static final String KEY_ALWAYS_SHOW_PAGE_PANEL = "pagePanel.alwaysShow";
+    /** コンテキストメニューに「プロパティ」を表示するか（改修）。 */
+    private static final String KEY_CONTEXT_MENU_PROPERTIES = "contextMenu.properties";
     /** アプリ全体のUI基準文字サイズ（px・改修）。 */
     private static final String KEY_UI_FONT_SIZE = "ui.fontSize";
     private static final String KEY_WINDOW_WIDTH = "window.width";
@@ -272,6 +275,20 @@ public final class AppPreferences {
 
     public static void saveAlwaysShowPagePanel(boolean alwaysShow) {
         PREFS.putBoolean(KEY_ALWAYS_SHOW_PAGE_PANEL, alwaysShow);
+    }
+
+    // ------------------------------------------ コンテキストメニューのプロパティ
+
+    /**
+     * オブジェクトのコンテキストメニューに「プロパティ」を表示するか（改修）。
+     * 未設定なら false（従来どおり表示しない）。
+     */
+    public static boolean loadShowContextMenuProperties() {
+        return PREFS.getBoolean(KEY_CONTEXT_MENU_PROPERTIES, false);
+    }
+
+    public static void saveShowContextMenuProperties(boolean show) {
+        PREFS.putBoolean(KEY_CONTEXT_MENU_PROPERTIES, show);
     }
 
     // ------------------------------------------------ アプリ全体の文字サイズ

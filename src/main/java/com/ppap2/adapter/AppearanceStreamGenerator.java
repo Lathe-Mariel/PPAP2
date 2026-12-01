@@ -36,6 +36,7 @@ import com.ppap2.model.InkStroke;
 import com.ppap2.model.LineAnnotation;
 import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.model.SquareAnnotation;
+import com.ppap2.model.StrikeoutAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
 
 import javafx.embed.swing.SwingFXUtils;
@@ -78,6 +79,7 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
             }
             case TextMemoAnnotation memo -> generateFreeText(memo, annotation);
             case HighlightAnnotation highlight -> generateHighlight(highlight, annotation);
+            case StrikeoutAnnotation strikeout -> generateStrikeout(strikeout, annotation);
             case InkAnnotation ink -> generateInk(ink, annotation);
             case LineAnnotation line -> generateLine(line, annotation);
             case SquareAnnotation square -> generateSquare(square, annotation);
@@ -489,6 +491,32 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
         }
     }
 
+    // -------------------------------------------------------------- StrikeOut
+
+    /**
+     * 取消し線の appearance（改修）。Acrobat と同じく、各行矩形の左右端を
+     * 中央高さで結ぶ直線を、指定色・線幅・不透明度で描く。
+     */
+    private void generateStrikeout(StrikeoutAnnotation model, PDAnnotation annotation)
+            throws IOException {
+        Rectangle2D bounds = model.getBounds();
+        PDAppearanceStream form = createForm(annotation,
+                (float) bounds.getWidth(), (float) bounds.getHeight());
+        Color color = model.getColor();
+        try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
+            applyOpacity(form, cs, model.getOpacity());
+            cs.setStrokingColor((float) color.getRed(), (float) color.getGreen(),
+                    (float) color.getBlue());
+            cs.setLineWidth(Math.max(0.3f, model.getStrokeWidth()));
+            for (Rectangle2D q : model.getQuads()) {
+                float y = (float) ((q.getMinY() + q.getMaxY()) / 2 - bounds.getMinY());
+                cs.moveTo((float) (q.getMinX() - bounds.getMinX()), y);
+                cs.lineTo((float) (q.getMaxX() - bounds.getMinX()), y);
+            }
+            cs.stroke();
+        }
+    }
+
     // -------------------------------------------------------------------- Ink
 
     private void generateInk(InkAnnotation model, PDAnnotation annotation) throws IOException {
@@ -500,6 +528,12 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
         PDExtendedGraphicsState gs = new PDExtendedGraphicsState();
         gs.setStrokingAlphaConstant((float) model.getOpacity());
         gs.setNonStrokingAlphaConstant((float) model.getOpacity());
+        // 改修: Acrobat のハイライト色ペン（Multiply 合成）だった Ink は、
+        // 編集して appearance を再生成しても同じ合成モードを保つ。
+        // これを失うと、保存後の Acrobat 表示で下の文字が隠れてしまう。
+        if (model.isMultiplyBlend()) {
+            gs.setBlendMode(org.apache.pdfbox.pdmodel.graphics.blend.BlendMode.MULTIPLY);
+        }
         COSName gsName = form.getResources().add(gs);
 
         try (PDPageContentStream cs = new PDPageContentStream(document, form)) {

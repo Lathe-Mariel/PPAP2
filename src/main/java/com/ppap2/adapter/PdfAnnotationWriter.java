@@ -3,6 +3,7 @@ package com.ppap2.adapter;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Set;
 
 import org.apache.pdfbox.cos.COSArray;
@@ -25,6 +26,7 @@ import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLine;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationMarkup;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationRubberStamp;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationSquare;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationStrikeout;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationText;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationTextMarkup;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
@@ -44,6 +46,7 @@ import com.ppap2.model.PdfDocument;
 import com.ppap2.model.PdfPage;
 import com.ppap2.model.ShapeAnnotation;
 import com.ppap2.model.SquareAnnotation;
+import com.ppap2.model.StrikeoutAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
 
 import javafx.geometry.Rectangle2D;
@@ -197,6 +200,7 @@ public final class PdfAnnotationWriter {
             }
             case TextMemoAnnotation a -> new PDAnnotationFreeText();
             case HighlightAnnotation a -> new PDAnnotationHighlight();
+            case StrikeoutAnnotation a -> new PDAnnotationStrikeout();
             case InkAnnotation a -> new PDAnnotationInk();
             case LineAnnotation a -> new PDAnnotationLine();
             case SquareAnnotation a -> new PDAnnotationSquare();
@@ -223,6 +227,7 @@ public final class PdfAnnotationWriter {
             case CommentAnnotation c -> populateComment(target, c);
             case TextMemoAnnotation memo -> populateTextMemo(target, memo);
             case HighlightAnnotation h -> populateHighlight(target, h);
+            case StrikeoutAnnotation s -> populateStrikeout(target, s);
             case InkAnnotation ink -> populateInk(target, ink);
             case LineAnnotation line -> populateLine(target, line);
             case SquareAnnotation s -> {
@@ -238,8 +243,10 @@ public final class PdfAnnotationWriter {
             case ImageAnnotation image -> populateImage(target, image);
             default -> throw new IOException("保存未対応のannotation: " + model.getSubtype());
         }
-        // 改修: ハイライト・図形（直線/四角/円）のポップアップノートを /Contents へ保存する
-        if (model instanceof HighlightAnnotation || model instanceof ShapeAnnotation) {
+        // 改修: ハイライト・取消し線・図形（直線/四角/円）のポップアップノートを
+        // /Contents へ保存する
+        if (model instanceof HighlightAnnotation || model instanceof StrikeoutAnnotation
+                || model instanceof ShapeAnnotation) {
             setPopupNote(target, model);
         }
         // 改修: 作成者名（/T）を保存する
@@ -361,7 +368,16 @@ public final class PdfAnnotationWriter {
         // 改修: 表示・appearance と同じ不透明度を /CA にも保存する。
         // /CA が無いと再読込時に不透明（Acrobat表示と不一致）になる。
         setOpacity(target, h.getColor().getOpacity());
-        ((PDAnnotationTextMarkup) target).setQuadPoints(toQuadPoints(h));
+        ((PDAnnotationTextMarkup) target).setQuadPoints(toQuadPoints(h.getQuads()));
+    }
+
+    /** 取消し線（Subtype=StrikeOut・改修）を保存する。 */
+    private void populateStrikeout(PDAnnotation target, StrikeoutAnnotation s)
+            throws IOException {
+        setRgbColor(target, s.getColor());
+        setBorderWidth(target, s.getStrokeWidth());
+        setOpacity(target, s.getOpacity());
+        ((PDAnnotationTextMarkup) target).setQuadPoints(toQuadPoints(s.getQuads()));
     }
 
     private void populateInk(PDAnnotation target, InkAnnotation ink) throws IOException {
@@ -444,10 +460,10 @@ public final class PdfAnnotationWriter {
     }
 
     /** モデルの矩形群を QuadPoints（仕様19通り）へ変換する。 */
-    private float[] toQuadPoints(HighlightAnnotation h) {
-        float[] out = new float[h.getQuads().size() * 8];
+    private static float[] toQuadPoints(List<Rectangle2D> quads) {
+        float[] out = new float[quads.size() * 8];
         int i = 0;
-        for (Rectangle2D q : h.getQuads()) {
+        for (Rectangle2D q : quads) {
             out[i++] = (float) q.getMinX();
             out[i++] = (float) q.getMaxY();
             out[i++] = (float) q.getMaxX();

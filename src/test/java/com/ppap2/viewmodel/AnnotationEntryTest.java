@@ -141,6 +141,29 @@ class AnnotationEntryTest {
     }
 
     @Test
+    void findsAllEntriesForMultipleSelectedAnnotations() {
+        CommentAnnotation a = comment("A");
+        CommentAnnotation b = comment("B");
+        SquareAnnotation square = new SquareAnnotation(RECT, RED, 2f);
+        List<MainViewModel.AnnotationEntry> entries = List.of(
+                new MainViewModel.AnnotationEntry(0, a, "コメント", "A"),
+                new MainViewModel.AnnotationEntry(0, b, "コメント", "B"),
+                new MainViewModel.AnnotationEntry(1, square, "四角", ""));
+
+        // PDF上で2件選択 → 対応する2行が一覧の表示順で返る（改修）
+        List<MainViewModel.AnnotationEntry> found =
+                MainViewModel.findEntriesForSelection(entries, List.of(b, square));
+        assertEquals(2, found.size());
+        assertSame(entries.get(1), found.get(0));
+        assertSame(entries.get(2), found.get(1));
+
+        // 一覧に存在しない annotation は対象外
+        assertTrue(MainViewModel.findEntriesForSelection(entries,
+                List.of(new CircleAnnotation(RECT, RED, 2f))).isEmpty());
+        assertTrue(MainViewModel.findEntriesForSelection(entries, List.of()).isEmpty());
+    }
+
+    @Test
     void returnsNullWhenNothingMatches() {
         CommentAnnotation a = comment("A");
         List<MainViewModel.AnnotationEntry> entries = List.of(

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -25,10 +26,12 @@ import org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationFreeText;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationHighlight;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationInk;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLine;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationStrikeout;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationText;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationTextMarkup;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationUnderline;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream;
 import org.junit.jupiter.api.Test;
@@ -47,8 +50,11 @@ import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.model.PdfDocument;
 import com.ppap2.model.PdfPage;
 import com.ppap2.model.SquareAnnotation;
+import com.ppap2.model.StrikeoutAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
 import com.ppap2.model.UnsupportedAnnotation;
+import com.ppap2.service.AnnotationHitTestService;
+import com.ppap2.service.PageCoordinateMapper;
 import com.ppap2.testutil.TestPdfGenerator;
 
 import javafx.geometry.Point2D;
@@ -72,10 +78,10 @@ class AnnotationRoundTripTest {
         try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
             PdfPage page = doc.getPage(0);
 
-            // 他ツール製 StrikeOut を /Annots へ直接埋め込む（温存対象、編集不可）
-            PDAnnotationStrikeout strikeOut = new PDAnnotationStrikeout();
-            strikeOut.setRectangle(new PDRectangle(100, 600, 200, 14));
-            annotsOf(doc.getPdDocument().getPage(0)).add(strikeOut.getCOSObject());
+            // 他ツール製 Underline を /Annots へ直接埋め込む（未対応・温存対象）
+            PDAnnotationUnderline underline = new PDAnnotationUnderline();
+            underline.setRectangle(new PDRectangle(100, 600, 200, 14));
+            annotsOf(doc.getPdDocument().getPage(0)).add(underline.getCOSObject());
 
             new PdfAnnotationReader().read(doc);
 
@@ -114,7 +120,7 @@ class AnnotationRoundTripTest {
             PdfPage page = reloaded.getPage(0);
             List<PdfAnnotationObject> models = page.getAnnotations();
 
-            // 対応7種 + 未対応（StrikeOut）= 8
+            // このテストで追加した7種 + 未対応（Underline）= 8
             assertEquals(8, models.size(), "保存したannotationは全て再読込される");
 
             CommentAnnotation comment = find(models, CommentAnnotation.class);
@@ -200,9 +206,9 @@ class AnnotationRoundTripTest {
             assertEquals(1f, circle.getStrokeWidth(), 0.01);
             assertEquals(1.0, circle.getOpacity(), 0.01, "不透明度1の図形に /CA は書かれない");
 
-            // 他ツール製 annotation は属性を変えず温存される
+            // 未対応 annotation は属性を変えず温存される
             UnsupportedAnnotation preserved = find(models, UnsupportedAnnotation.class);
-            assertEquals("StrikeOut", preserved.getSubtype());
+            assertEquals("Underline", preserved.getSubtype());
             assertEquals(100, preserved.getBounds().getMinX(), 0.01);
             assertEquals(200, preserved.getBounds().getWidth(), 0.01);
         }
@@ -294,6 +300,203 @@ class AnnotationRoundTripTest {
             assertEquals(HighlightAnnotation.YELLOW.getOpacity(),
                     highlight.getCOSObject().getFloat(COSName.CA, 1f), 0.001f,
                     "保存時に /CA へ不透明度が書かれる（Acrobat表示と一致させる・改修）");
+        }
+    }
+
+    @Test
+    void acrobatMultiplyInkBlendIsReadAndPreserved() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("ink-multiply.pdf"), 1);
+        Path saved = tempDir.resolve("ink-multiply-saved.pdf");
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            PDAnnotationInk acrobat = new PDAnnotationInk();
+            acrobat.setRectangle(new PDRectangle(100, 500, 80, 12));
+            acrobat.setInkList(new float[][]{{110, 506, 170, 506}});
+            setRgb(acrobat, 1f, 1f, 0f);
+            org.apache.pdfbox.pdmodel.interactive.annotation.PDBorderStyleDictionary bs =
+                    new org.apache.pdfbox.pdmodel.interactive.annotation.PDBorderStyleDictionary();
+            bs.setWidth(12);
+            acrobat.getCOSObject().setItem(COSName.BS, bs);
+            // Acrobat のハイライト色ペンと同じく、appearance を Multiply で描く
+            PDAppearanceStream appearance = new PDAppearanceStream(doc.getPdDocument());
+            appearance.setBBox(new PDRectangle(0, 0, 80, 12));
+            PDResources resources = new PDResources();
+            PDExtendedGraphicsState state = new PDExtendedGraphicsState();
+            state.setBlendMode(org.apache.pdfbox.pdmodel.graphics.blend.BlendMode.MULTIPLY);
+            resources.add(state);
+            appearance.setResources(resources);
+            try (PDPageContentStream cs = new PDPageContentStream(
+                    doc.getPdDocument(), appearance)) {
+                cs.setLineWidth(12);
+                cs.moveTo(10, 6);
+                cs.lineTo(70, 6);
+                cs.stroke();
+            }
+            PDAppearanceDictionary dictionary = new PDAppearanceDictionary();
+            dictionary.setNormalAppearance(appearance);
+            acrobat.setAppearance(dictionary);
+            annotsOf(doc.getPdDocument().getPage(0)).add(acrobat.getCOSObject());
+
+            new PdfAnnotationReader().read(doc);
+            InkAnnotation ink = find(doc.getPage(0).getAnnotations(), InkAnnotation.class);
+            assertTrue(ink.isMultiplyBlend(),
+                    "Acrobat の Multiply 合成 Ink が読み込まれる（改修）");
+
+            // 編集すると appearance を再生成する。Multiply 合成を失わないこと
+            ink.translate(5, -5);
+            save(doc, saved);
+        }
+
+        try (PDDocument reloaded = Loader.loadPDF(saved.toFile())) {
+            PDAnnotation annotation = reloaded.getPage(0).getAnnotations().get(0);
+            PDResources resources = annotation.getAppearance().getNormalAppearance()
+                    .getAppearanceStream().getResources();
+            boolean multiply = false;
+            for (COSName name : resources.getExtGStateNames()) {
+                PDExtendedGraphicsState state = resources.getExtGState(name);
+                if (state != null && state.getBlendMode()
+                        == org.apache.pdfbox.pdmodel.graphics.blend.BlendMode.MULTIPLY) {
+                    multiply = true;
+                }
+            }
+            assertTrue(multiply,
+                    "保存時に appearance の Multiply 合成が引き継がれる（改修）");
+        }
+    }
+
+    @Test
+    void otherToolInkUsesDrawnAppearanceWidthNotBorderWidth() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("ink-width.pdf"), 1);
+        Path saved = tempDir.resolve("ink-width-saved.pdf");
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            // Acrobat ハイライト: /BS /W=12 だが appearance は実幅6の塗りポリゴン
+            addInkWithAppearance(doc, 12f, false, new PDRectangle(100, 500, 80, 12));
+            // Acrobat ハイライト: appearance が 6w のストローク（実幅6・/Wも6）
+            addInkWithAppearance(doc, 6f, true, new PDRectangle(200, 500, 20, 20));
+
+            new PdfAnnotationReader().read(doc);
+            List<InkAnnotation> inks = doc.getPage(0).getAnnotations().stream()
+                    .filter(InkAnnotation.class::isInstance)
+                    .map(InkAnnotation.class::cast)
+                    .toList();
+            assertEquals(2, inks.size());
+            assertEquals(6f, inks.get(0).getStrokeWidth(), 0.01,
+                    "塗りポリゴンのハイライトは /W(12) ではなく実幅6で読み込む（改修）");
+            assertEquals(6f, inks.get(1).getStrokeWidth(), 0.01,
+                    "ストローク appearance の 6w をそのまま使う（改修）");
+
+            // 移動して保存すると appearance を再生成する
+            inks.get(0).translate(5, -5);
+            save(doc, saved);
+        }
+
+        try (PDDocument reloaded = Loader.loadPDF(saved.toFile())) {
+            PDAnnotationInk edited = null;
+            for (PDAnnotation annotation : reloaded.getPage(0).getAnnotations()) {
+                if (annotation instanceof PDAnnotationInk ink
+                        && (edited == null || ink.getRectangle().getLowerLeftX()
+                                < edited.getRectangle().getLowerLeftX())) {
+                    edited = ink;
+                }
+            }
+            assertNotNull(edited, "編集したハイライトが保存されている");
+            COSBase bsBase = edited.getCOSObject().getDictionaryObject(COSName.BS);
+            assertTrue(bsBase instanceof COSDictionary);
+            assertEquals(6f, new org.apache.pdfbox.pdmodel.interactive.annotation
+                    .PDBorderStyleDictionary((COSDictionary) bsBase).getWidth(),
+                    0.01f, "再生成後も実幅6が /BS /W に書かれる（改修）");
+        }
+    }
+
+    /** 他ツール製 Ink（Multiply 合成のハイライト）を外観付きで追加する。 */
+    private static void addInkWithAppearance(PdfDocument doc, float borderWidth,
+            boolean stroked, PDRectangle rect) throws IOException {
+        PDAnnotationInk ink = new PDAnnotationInk();
+        ink.setRectangle(rect);
+        float midY = rect.getLowerLeftY() + rect.getHeight() / 2;
+        ink.setInkList(new float[][]{{
+                rect.getLowerLeftX() + 10, midY, rect.getUpperRightX() - 10, midY}});
+        setRgb(ink, 1f, 1f, 0f);
+        org.apache.pdfbox.pdmodel.interactive.annotation.PDBorderStyleDictionary bs =
+                new org.apache.pdfbox.pdmodel.interactive.annotation.PDBorderStyleDictionary();
+        bs.setWidth(borderWidth);
+        ink.getCOSObject().setItem(COSName.BS, bs);
+
+        PDAppearanceStream appearance = new PDAppearanceStream(doc.getPdDocument());
+        appearance.setBBox(new PDRectangle(0, 0, rect.getWidth(), rect.getHeight()));
+        PDResources resources = new PDResources();
+        PDExtendedGraphicsState state = new PDExtendedGraphicsState();
+        state.setBlendMode(org.apache.pdfbox.pdmodel.graphics.blend.BlendMode.MULTIPLY);
+        COSName gsName = resources.add(state);
+        appearance.setResources(resources);
+        try (PDPageContentStream cs = new PDPageContentStream(
+                doc.getPdDocument(), appearance)) {
+            cs.appendRawCommands("/" + gsName.getName() + " gs\n");
+            if (stroked) {
+                cs.setLineWidth(6f);
+                cs.moveTo(10, rect.getHeight() / 2);
+                cs.lineTo(rect.getWidth() - 10, rect.getHeight() / 2);
+                cs.stroke();
+            } else {
+                cs.addRect(0, 0, rect.getWidth(), rect.getHeight());
+                cs.fill();
+            }
+        }
+        PDAppearanceDictionary dictionary = new PDAppearanceDictionary();
+        dictionary.setNormalAppearance(appearance);
+        ink.setAppearance(dictionary);
+        annotsOf(doc.getPdDocument().getPage(0)).add(ink.getCOSObject());
+    }
+
+    @Test
+    void strikeoutIsReadAsSelectableAndRoundTrips() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("strikeout.pdf"), 1);
+        Path saved = tempDir.resolve("strikeout-saved.pdf");
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            // Acrobat と同じ、行の中央高さに 1pt の線を引く取消し線
+            PDAnnotationStrikeout acrobat = new PDAnnotationStrikeout();
+            acrobat.setRectangle(new PDRectangle(100, 500, 80, 12));
+            acrobat.setQuadPoints(new float[]{100, 512, 180, 512, 100, 500, 180, 500});
+            setRgb(acrobat, 0.98f, 0.2f, 0.2f);
+            org.apache.pdfbox.pdmodel.interactive.annotation.PDBorderStyleDictionary bs =
+                    new org.apache.pdfbox.pdmodel.interactive.annotation.PDBorderStyleDictionary();
+            bs.setWidth(1);
+            acrobat.getCOSObject().setItem(COSName.BS, bs);
+            acrobat.constructAppearances(doc.getPdDocument());
+            annotsOf(doc.getPdDocument().getPage(0)).add(acrobat.getCOSObject());
+
+            new PdfAnnotationReader().read(doc);
+            PdfPage page = doc.getPage(0);
+            StrikeoutAnnotation strikeout = find(page.getAnnotations(),
+                    StrikeoutAnnotation.class);
+            assertEquals(1, strikeout.getQuads().size());
+            assertEquals(80, strikeout.getQuads().get(0).getWidth(), 0.01);
+            assertEquals(1f, strikeout.getStrokeWidth(), 0.01);
+            assertFalse(strikeout.isDirty(), "未編集の取消し線は温存対象");
+
+            // 選択可能: 行矩形内の点がヒットする
+            Rectangle2D display = PageCoordinateMapper.rectToDisplay(
+                    strikeout.getBounds(), page);
+            PdfAnnotationObject hit = new AnnotationHitTestService().hitTest(
+                    page.getAnnotations(), page,
+                    new Point2D(display.getMinX() + 1, display.getMinY() + 1));
+            assertSame(strikeout, hit, "取消し線は選択できる（改修）");
+
+            // 色変更は編集として保存され、QuadPoints も維持される
+            strikeout.setColor(Color.rgb(30, 90, 220));
+            save(doc, saved);
+        }
+
+        try (PdfDocument reloaded = new PdfBoxDocumentAdapter().load(saved)) {
+            new PdfAnnotationReader().read(reloaded);
+            StrikeoutAnnotation strikeout = find(reloaded.getPage(0).getAnnotations(),
+                    StrikeoutAnnotation.class);
+            assertEquals(30, strikeout.getColor().getRed() * 255, 0.5);
+            assertEquals(90, strikeout.getColor().getGreen() * 255, 0.5);
+            assertEquals(1, strikeout.getQuads().size());
+            assertEquals(500, strikeout.getQuads().get(0).getMinY(), 0.01);
         }
     }
 
