@@ -11,6 +11,8 @@ import com.ppap2.service.PageCoordinateMapper;
 
 import javafx.scene.shape.MoveTo;
 import javafx.scene.shape.Path;
+import javafx.scene.shape.StrokeLineCap;
+import javafx.scene.shape.StrokeLineJoin;
 import javafx.scene.shape.StrokeType;
 
 /** 手書き注釈（Subtype=Ink）の表示ノード。 */
@@ -55,6 +57,11 @@ public final class InkNode extends AnnotationNode {
             path.setStroke(ink.getColor());
             path.setStrokeWidth(Math.max(0.4, ink.getStrokeWidth()));
             path.setStrokeType(StrokeType.CENTERED);
+            // Acrobat が生成する Ink の appearance は「1 J 1 j」（丸い線端・
+            // 丸い結合）で描かれる。線端・角を丸くしないと、とくに太い
+            // ストロークで輪郭が角ばって見え、Acrobat と印象が変わる。
+            path.setStrokeLineCap(StrokeLineCap.ROUND);
+            path.setStrokeLineJoin(StrokeLineJoin.ROUND);
             path.setFill(null);
             path.setOpacity(ink.getOpacity());
             paths.add(path);

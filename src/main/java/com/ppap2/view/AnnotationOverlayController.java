@@ -54,6 +54,8 @@ import javafx.scene.shape.LineTo;
 import javafx.scene.shape.MoveTo;
 import javafx.scene.shape.Path;
 import javafx.scene.shape.Rectangle;
+import javafx.scene.shape.StrokeLineCap;
+import javafx.scene.shape.StrokeLineJoin;
 import javafx.scene.paint.Color;
 import javafx.stage.FileChooser;
 
@@ -238,6 +240,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         penPreview.getStyleClass().add("pen-preview");
         penPreview.setMouseTransparent(true);
         penPreview.setVisible(false);
+        // 確定後の InkNode と同じ線端・結合（Acrobat の appearance に合わせる）
+        penPreview.setStrokeLineCap(StrokeLineCap.ROUND);
+        penPreview.setStrokeLineJoin(StrokeLineJoin.ROUND);
 
         lassoPreview.getStyleClass().add("lasso-preview");
         lassoPreview.setMouseTransparent(true);
