@@ -3,25 +3,52 @@ package com.ppap2.view;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
+
+import com.ppap2.adapter.UnsupportedAppearanceRenderer;
 import com.ppap2.model.InkAnnotation;
 import com.ppap2.model.InkPoint;
 import com.ppap2.model.InkStroke;
+import com.ppap2.model.PdfDocument;
 import com.ppap2.model.PdfPage;
 import com.ppap2.service.PageCoordinateMapper;
 
+import javafx.geometry.Rectangle2D;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import javafx.scene.shape.MoveTo;
 import javafx.scene.shape.Path;
 import javafx.scene.shape.StrokeLineCap;
 import javafx.scene.shape.StrokeLineJoin;
 import javafx.scene.shape.StrokeType;
 
-/** 手書き注釈（Subtype=Ink）の表示ノード。 */
+/**
+ * 手書き注釈（Subtype=Ink）の表示ノード。
+ *
+ * <p>他ツール（iPad版 Acrobat 等）が作った Ink は、/AP（外観ストリーム）に
+ * 線幅だけでは再現できない形（塗りつぶしポリゴン等）を保存していることがある。
+ * Acrobat はその保存済み外観を描画するため、PPAP2 が InkList から自前で描くと
+ * 同じ PDF でも見た目が変わってしまう（test2/A.pdf の1ページ目が実例）。
+ * そのため未編集の注釈は保存済み外観をラスタライズして表示し、PPAP2 で
+ * 編集した注釈（外観が古くなる）だけ InkList からベクター描画する。</p>
+ */
 public final class InkNode extends AnnotationNode {
 
+    /** 保存済み外観の描画器（ノード再生成でもラスタライズ結果を共有する）。 */
+    private static final UnsupportedAppearanceRenderer APPEARANCE_RENDERER =
+            new UnsupportedAppearanceRenderer();
+
     private final List<Path> paths = new ArrayList<>();
+    private final ImageView appearanceView = new ImageView();
+    /** 保存済み外観を表示中か（false ならベクター描画）。 */
+    private boolean showingAppearance;
 
     public InkNode(InkAnnotation model, PdfPage page) {
         super(model, page);
+        appearanceView.setPreserveRatio(false);
+        appearanceView.setVisible(false);
+        content.getChildren().add(appearanceView);
         updateView();
     }
 
@@ -35,6 +62,12 @@ public final class InkNode extends AnnotationNode {
         InkAnnotation ink = getModel();
         content.getChildren().removeAll(paths);
         paths.clear();
+        showingAppearance = !ink.isDirty() && loadAppearance(ink);
+        appearanceView.setVisible(showingAppearance);
+        if (showingAppearance) {
+            placeAppearance(ink);
+            return;
+        }
         for (InkStroke stroke : ink.getStrokes()) {
             Path path = new Path();
             boolean first = true;
@@ -57,9 +90,8 @@ public final class InkNode extends AnnotationNode {
             path.setStroke(ink.getColor());
             path.setStrokeWidth(Math.max(0.4, ink.getStrokeWidth()));
             path.setStrokeType(StrokeType.CENTERED);
-            // Acrobat が生成する Ink の appearance は「1 J 1 j」（丸い線端・
-            // 丸い結合）で描かれる。線端・角を丸くしないと、とくに太い
-            // ストロークで輪郭が角ばって見え、Acrobat と印象が変わる。
+            // 外観を生成する場合の Acrobat は「1 J 1 j」（丸い線端・丸い結合）。
+            // 線端・角を丸くしないと、とくに太いストロークで輪郭が角ばる。
             path.setStrokeLineCap(StrokeLineCap.ROUND);
             path.setStrokeLineJoin(StrokeLineJoin.ROUND);
             path.setFill(null);
@@ -67,5 +99,49 @@ public final class InkNode extends AnnotationNode {
             paths.add(path);
         }
         content.getChildren().addAll(0, paths);
+    }
+
+    /** 元 annotation の保存済み外観をラスタライズして ImageView に設定する。 */
+    private boolean loadAppearance(InkAnnotation ink) {
+        PDAnnotation original = ink.getOriginal().orElse(null);
+        if (original == null) {
+            return false;
+        }
+        Image image;
+        // 元文書のオブジェクトを読み取るため、ページ描画と同じ読み取り排他に従う
+        PdfDocument owner = page.getOwner();
+        if (owner != null) {
+            owner.getLock().readLock().lock();
+            try {
+                image = APPEARANCE_RENDERER.render(original, page.getRotation());
+            } finally {
+                owner.getLock().readLock().unlock();
+            }
+        } else {
+            image = APPEARANCE_RENDERER.render(original, page.getRotation());
+        }
+        if (image == null) {
+            return false;
+        }
+        appearanceView.setImage(image);
+        return true;
+    }
+
+    /** 外観画像（/Rect 全体）を表示空間の /Rect に合わせて配置する。 */
+    private void placeAppearance(InkAnnotation ink) {
+        PDRectangle rect = ink.getOriginal()
+                .map(PDAnnotation::getRectangle)
+                .orElse(null);
+        if (rect == null || rect.getWidth() <= 0 || rect.getHeight() <= 0) {
+            return;
+        }
+        Rectangle2D d = PageCoordinateMapper.rectToDisplay(
+                new Rectangle2D(rect.getLowerLeftX(), rect.getLowerLeftY(),
+                        rect.getWidth(), rect.getHeight()),
+                page);
+        appearanceView.setX(d.getMinX());
+        appearanceView.setY(d.getMinY());
+        appearanceView.setFitWidth(Math.max(1, d.getWidth()));
+        appearanceView.setFitHeight(Math.max(1, d.getHeight()));
     }
 }

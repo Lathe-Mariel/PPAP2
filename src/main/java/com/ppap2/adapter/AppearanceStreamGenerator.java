@@ -509,6 +509,10 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
             cs.setStrokingColor((float) color.getRed(), (float) color.getGreen(),
                     (float) color.getBlue());
             cs.setLineWidth(Math.max(0.3f, model.getStrokeWidth()));
+            // Acrobat が生成する Ink の appearance（1 J 1 j）に合わせ、線端と
+            // 結合を丸くする。画面表示（InkNode のベクター描画）とも一致する。
+            cs.setLineCapStyle(1);
+            cs.setLineJoinStyle(1);
             for (InkStroke stroke : model.getStrokes()) {
                 drawStroke(cs, stroke, bounds);
             }
