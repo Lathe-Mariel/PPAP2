@@ -7,5 +7,5 @@ target/
 .classpath
 .project
 .settings/
-test/
+/test/
 user_test/

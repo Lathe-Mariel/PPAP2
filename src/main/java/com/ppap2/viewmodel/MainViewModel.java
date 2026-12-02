@@ -174,10 +174,16 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         annotations.setAuthorSupplier(toolPanel::getAuthor);
         // 改修: ツールを切り替えたら、PDF上で選択中のオブジェクトをすべて選択解除する
         // （画像ツールは配置後も選択されたままなので、手動で他ツールへ切り替えたときに解除する）
+        // ただし「選択」ツール・「投げ縄」ツールから切り替えた場合は、アノテーションの
+        // 選択状態（複数選択を含む）を保持する（改修）。
         toolPanel.selectedToolProperty().addListener((o, oldTool, newTool) -> {
-            if (newTool != null) {
-                annotations.select(null, null);
+            if (newTool == null) {
+                return;
             }
+            if (oldTool == ToolType.SELECT || oldTool == ToolType.LASSO) {
+                return;
+            }
+            annotations.select(null, null);
         });
     }
 

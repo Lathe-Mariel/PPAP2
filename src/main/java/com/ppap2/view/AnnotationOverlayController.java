@@ -816,6 +816,16 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                     e.consume();
                     return;
                 }
+                // 改修: 複数選択中は、選択されたオブジェクトの矩形内を押したら
+                // 選択を変えずに選択全体のドラッグ移動を開始する
+                // （当たり判定は選択されたオブジェクトの矩形。直線や手書きなど
+                // 実形状が細いオブジェクトでも矩形内で掴める）。
+                if (!e.isControlDown() && selectionOnPage().size() > 1
+                        && hitSelectedMoveableRect(display) != null) {
+                    beginSelectionMove(display);
+                    e.consume();
+                    return;
+                }
                 // 改修: 対象オブジェクトのバウンディングボックス内をクリックしたら
                 // その annotation を選択する（アノテーションそのものをクリックした
                 // 場合は先にノード側の pressed で選択されるため、ここはバウンディング
@@ -1289,7 +1299,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         annotations.beginTextMemo(page, memo);
         AnnotationNode node = nodes.get(memo);
         if (node instanceof TextMemoNode memoNode) {
-            memoNode.startEdit(annotations, true);
+            memoNode.startEdit(annotations, true, tools);
         }
     }
 
@@ -1509,6 +1519,16 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                     dragMoved = false;
                 }
             }
+            e.consume();
+            return;
+        }
+        // 改修: 複数選択中に選択済みオブジェクトを押した場合は、選択を単体へ
+        // 置き換えずに選択全体の移動を開始する（選択矩形のどこを掴んでも
+        // まとめてドラッグできる）。
+        if (!e.isControlDown() && annotations.isSelected(model)
+                && selectionOnPage().size() > 1 && isMoveable(model)) {
+            beginSelectionMove(toDisplay(e));
+            beginSelectHold(model, node, e);
             e.consume();
             return;
         }
@@ -1920,7 +1940,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
     }
 
-    private boolean isMoveable(PdfAnnotationObject model) {
+    private static boolean isMoveable(PdfAnnotationObject model) {
         // ハイライト・取消し線はテキストへのマークアップで移動不可（選択・色変更・削除のみ）
         return !(model instanceof HighlightAnnotation
                 || model instanceof com.ppap2.model.StrikeoutAnnotation);
@@ -1937,11 +1957,40 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     }
 
     /**
+     * 選択中の annotation をまとめてドラッグ移動する状態を開始する（改修）。
+     * 選択は変更しない（複数選択を保ったまま全員を移動する）。
+     */
+    private void beginSelectionMove(Point2D displayPoint) {
+        moveTargets = List.copyOf(annotations.getSelection());
+        lastDisplay = displayPoint;
+        totalUserDx = 0;
+        totalUserDy = 0;
+        dragMoved = false;
+    }
+
+    /**
      * 選択済みの移動可能な annotation のうち、表示矩形が点を含むものを返す（改修）。
-     * 投げ縄ツールのドラッグ移動判定を実形状ではなく矩形範囲で行うために使う。
+     * 投げ縄ツール・選択ツールのドラッグ移動判定を実形状ではなく矩形範囲で行う。
      */
     private PdfAnnotationObject hitMoveableSelected(Point2D displayPoint) {
-        for (PdfAnnotationObject annotation : annotations.getSelection()) {
+        return hitSelectedMoveableRect(annotations.getSelection(), page, displayPoint);
+    }
+
+    /** 選択リスト中の移動可能な annotation の表示矩形が点を含むか（改修）。 */
+    private PdfAnnotationObject hitSelectedMoveableRect(Point2D displayPoint) {
+        return hitSelectedMoveableRect(annotations.getSelection(), page, displayPoint);
+    }
+
+    /**
+     * 選択リストのうち、表示矩形が点を含む移動可能な annotation を返す（改修）。
+     * 複数選択のドラッグ移動の当たり判定に使う。
+     */
+    static PdfAnnotationObject hitSelectedMoveableRect(List<PdfAnnotationObject> selection,
+            PdfPage page, Point2D displayPoint) {
+        if (selection == null) {
+            return null;
+        }
+        for (PdfAnnotationObject annotation : selection) {
             if (!page.getAnnotations().contains(annotation)
                     || annotation instanceof com.ppap2.model.UnsupportedAnnotation
                     || !isMoveable(annotation)) {

@@ -30,7 +30,11 @@ import com.ppap2.model.PdfPage;
 import com.ppap2.model.TextMemoAnnotation;
 import com.ppap2.service.PageCoordinateMapper;
 import com.ppap2.viewmodel.AnnotationViewModel;
+import com.ppap2.viewmodel.ToolPanelViewModel;
+import com.ppap2.viewmodel.ToolType;
 
+import javafx.beans.value.ChangeListener;
+import javafx.beans.value.WeakChangeListener;
 import javafx.geometry.BoundingBox;
 import javafx.geometry.Bounds;
 import javafx.geometry.Point2D;
@@ -98,6 +102,12 @@ public final class TextMemoNode extends AnnotationNode {
     private boolean newDraft;
     /** エディタを置いている恒等変換の親（シーンルート）。 */
     private Pane editHost;
+    /** 新規ドラフト編集中にツール切り替えを監視するツールパネル（改修）。 */
+    private ToolPanelViewModel toolPanel;
+    /** ツール切り替え時に未入力の新規ドラフトを破棄するリスナ（改修）。 */
+    private ChangeListener<ToolType> toolListener;
+    /** 上記リスナの弱参照版（ツールパネルへ登録する・改修）。 */
+    private WeakChangeListener<ToolType> toolWeakListener;
     /** 選択中に表示するリサイズハンドル（4隅・改修）。 */
     private final Map<ResizeHandle, Rectangle> resizeHandles = new EnumMap<>(ResizeHandle.class);
     /** 選択中か（ハンドルの表示切替用）。 */
@@ -335,6 +345,18 @@ public final class TextMemoNode extends AnnotationNode {
      *                 この場合、未入力のまま ESC で取り消すとオブジェクトごと削除する。
      */
     public void startEdit(AnnotationViewModel vm, boolean newDraft) {
+        startEdit(vm, newDraft, null);
+    }
+
+    /**
+     * その場編集を開始する。
+     *
+     * @param newDraft テキストツールで新規作成した直後の編集か（改修）。
+     *                 この場合、未入力のまま ESC で取り消すとオブジェクトごと削除する。
+     * @param tools     新規ドラフト中にツール切り替えを監視するツールパネル（改修）。
+     *                  他のツールへ切り替えたとき、未入力ならドラフトを破棄する。
+     */
+    public void startEdit(AnnotationViewModel vm, boolean newDraft, ToolPanelViewModel tools) {
         if (editor != null) {
             editor.requestFocus();
             return;
@@ -347,6 +369,7 @@ public final class TextMemoNode extends AnnotationNode {
         editVm = vm;
         editHost = pane;
         this.newDraft = newDraft;
+        toolPanel = tools;
 
         editor = new TextArea(memo.getText());
         editor.getStyleClass().add("memo-editor");
@@ -405,6 +428,22 @@ public final class TextMemoNode extends AnnotationNode {
                 commitEdit(vm);
             }
         });
+        // 改修: 未入力の新規ドラフト中に他のツールへ切り替えたら、生成した
+        // テキストボックスを破棄する（入力済みなら確定して残す）。
+        if (newDraft && tools != null) {
+            toolListener = (o, ov, nv) -> {
+                if (editor == null || nv == null) {
+                    return;
+                }
+                if (editor.getText().isEmpty()) {
+                    cancelNewDraft();
+                } else {
+                    commitEdit(editVm);
+                }
+            };
+            toolWeakListener = new WeakChangeListener<>(toolListener);
+            tools.selectedToolProperty().addListener(toolWeakListener);
+        }
     }
 
     /** 編集中のUI（エディタ・鎖線枠・ハンドル）を表示バウンディングボックスへ配置する。
@@ -553,6 +592,13 @@ public final class TextMemoNode extends AnnotationNode {
         }
         String newText = editor.getText();
         boolean draft = newDraft;
+        // 改修: 新規作成直後で何も入力していない場合は、空のテキストボックスを
+        // 残さずに破棄する（空白部分のクリック・他のツールへの切り替えなど、
+        // フォーカスを失ったタイミングで確定処理が呼ばれる）。
+        if (draft && newText.isEmpty()) {
+            cancelNewDraft();
+            return;
+        }
         TextMemoAnnotation memo = getModel();
         boolean textChanged = !Objects.equals(memo.getText(), newText);
         // 改修: 本文が変わったら、枠（境界線）を本文に合うサイズへ自動調整する。
@@ -682,6 +728,12 @@ public final class TextMemoNode extends AnnotationNode {
         editHost = null;
         editVm = null;
         newDraft = false;
+        if (toolWeakListener != null && toolPanel != null) {
+            toolPanel.selectedToolProperty().removeListener(toolWeakListener);
+        }
+        toolWeakListener = null;
+        toolListener = null;
+        toolPanel = null;
         resizingHandle = null;
         resizeOriginalUser = null;
         if (done != null && host != null) {

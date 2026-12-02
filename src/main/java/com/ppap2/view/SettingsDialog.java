@@ -38,9 +38,9 @@ import javafx.stage.Window;
 /**
  * 設定ダイアログ（改修）。
  *
- * <p>タブ構成で、「その他」タブに作成者名・スプラッシュ表示設定・
+ * <p>タブ構成で、「表示」タブに文字サイズ・スプラッシュ表示設定・
  * ページフローティングパネルの常時表示設定・コンテキストメニューの
- * プロパティ表示設定を持つ。
+ * プロパティ表示設定を、「その他」タブに作成者名を持つ。
  * OK で確定（{@link AppPreferences} へ永続化）、取消で破棄。
  * アプリケーションのフレーム内に表示する（改修）。</p>
  */
@@ -104,13 +104,20 @@ final class SettingsDialog extends Dialog<ButtonType> {
 
         TabPane tabs = new TabPane();
         tabs.getStyleClass().add("settings-tabs");
+        // 「表示」タブ: 画面表示に関する設定
+        Tab displayTab = new Tab("表示");
+        displayTab.setClosable(false);
+        VBox displayBox = new VBox(10, fontSizeRow, splashCheck,
+                floatingPanelCheck, propertiesCheck);
+        displayBox.getStyleClass().add("settings-box");
+        displayTab.setContent(displayBox);
+        // 「その他」タブ: 表示以外の設定（作成者名など）
         Tab otherTab = new Tab("その他");
         otherTab.setClosable(false);
-        VBox box = new VBox(10, authorRow, fontSizeRow, splashCheck,
-                floatingPanelCheck, propertiesCheck);
-        box.getStyleClass().add("settings-box");
-        otherTab.setContent(box);
-        tabs.getTabs().add(otherTab);
+        VBox otherBox = new VBox(10, authorRow);
+        otherBox.getStyleClass().add("settings-box");
+        otherTab.setContent(otherBox);
+        tabs.getTabs().addAll(displayTab, otherTab);
 
         getDialogPane().setContent(tabs);
         getDialogPane().setPrefWidth(460);
