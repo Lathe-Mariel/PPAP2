@@ -65,6 +65,7 @@ import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
@@ -216,7 +217,18 @@ public class MainView {
         HBox topBar = new HBox(menuBar, menuSpacer, pageZoom.getNode());
         topBar.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         topBar.getStyleClass().add("menu-bar-row");
-        root.setTop(topBar);
+        // 改修: 青文字テキストボックスの数を「#」の連なりでアプリ上部バーの中央に表示する。
+        // アプリの幅（上部バー全体）に対してセンタリングするため、StackPane で重ねる。
+        Label blueCountLabel = new Label();
+        blueCountLabel.getStyleClass().add("blue-text-count");
+        blueCountLabel.setMouseTransparent(true);
+        blueCountLabel.textProperty().bind(Bindings.createStringBinding(() -> {
+            int count = vm.getBlueTextCount();
+            return count > 0 ? "#".repeat(count) : "";
+        }, vm.blueTextCountProperty()));
+        StackPane topBarArea = new StackPane(topBar, blueCountLabel);
+        StackPane.setAlignment(blueCountLabel, javafx.geometry.Pos.CENTER);
+        root.setTop(topBarArea);
         root.setCenter(mainSplit);
         // デフォルトでサムネイル表示はOFF（managed も落として領域をビューアへ譲る）
         thumbnailPanel.getNode().setVisible(false);
@@ -436,9 +448,12 @@ public class MainView {
         // 設定メニュー（改修: 設定ダイアログを開く）
         Menu settingsMenu = new Menu("設定");
         MenuItem settingsItem = new MenuItem("設定...");
-        settingsItem.setOnAction(e ->
-                new SettingsDialog(stage, vm.getToolPanel(), this::applyUiFontSize)
-                        .showAndApply());
+        settingsItem.setOnAction(e -> {
+            new SettingsDialog(stage, vm.getToolPanel(), this::applyUiFontSize)
+                    .showAndApply();
+            // 改修: 青色判定範囲の変更をタイトルバーの件数へ反映する
+            vm.refreshBlueTextCount();
+        });
         settingsMenu.getItems().add(settingsItem);
 
         Menu helpMenu = new Menu("ヘルプ");

@@ -21,18 +21,22 @@ import java.util.function.IntConsumer;
 import com.ppap2.adapter.AppPreferences;
 import com.ppap2.viewmodel.ToolPanelViewModel;
 
+import javafx.beans.binding.Bindings;
 import javafx.geometry.Pos;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
+import javafx.scene.control.Slider;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
+import javafx.scene.shape.Rectangle;
 import javafx.stage.Window;
 
 /**
@@ -40,7 +44,8 @@ import javafx.stage.Window;
  *
  * <p>タブ構成で、「表示」タブに文字サイズ・スプラッシュ表示設定・
  * ページフローティングパネルの常時表示設定・コンテキストメニューの
- * プロパティ表示設定を、「その他」タブに作成者名を持つ。
+ * プロパティ表示設定・見開き表示の開始ページ位置設定を、「その他」タブに
+ * 作成者名と青色テキストボックス判定の色相範囲（色相1・色相2のスライダー）を持つ。
  * OK で確定（{@link AppPreferences} へ永続化）、取消で破棄。
  * アプリケーションのフレーム内に表示する（改修）。</p>
  */
@@ -51,12 +56,17 @@ final class SettingsDialog extends Dialog<ButtonType> {
     private final CheckBox floatingPanelCheck;
     /** コンテキストメニューにプロパティを表示する設定（改修）。 */
     private final CheckBox propertiesCheck;
+    /** 見開き表示で1ページ目を左側に配置する設定（改修）。 */
+    private final CheckBox firstPageOnLeftCheck;
     /** アプリ全体の文字サイズ（改修）。 */
     private final ComboBox<String> fontSizeCombo;
     /** 文字サイズ変更時に呼ぶ処理（改修）。 */
     private final IntConsumer onFontSizeChanged;
     /** 作成者名の入力欄（改修。コメント作成者として使う）。 */
     private final TextField authorField;
+    /** 青色テキストボックス判定の色相範囲を選ぶスライダー（改修）。 */
+    private final Slider blueHue1Slider;
+    private final Slider blueHue2Slider;
     private final ToolPanelViewModel tools;
 
     /** 文字サイズの選択肢（px）。 */
@@ -102,19 +112,31 @@ final class SettingsDialog extends Dialog<ButtonType> {
         propertiesCheck = new CheckBox("コンテキストメニューにプロパティを表示する");
         propertiesCheck.setSelected(tools.isShowContextMenuProperties());
 
+        // 改修: 見開き表示で1ページ目を左側に配置する（既定は右側。以降のページも
+        // これに合わせて左右交互に配置される）
+        firstPageOnLeftCheck = new CheckBox("1ページ目を左側に配置する");
+        firstPageOnLeftCheck.setSelected(tools.isFirstPageOnLeft());
+
+        // 青色テキストボックス判定の色相範囲（改修）。文字色の色相が
+        // 色相1〜色相2の範囲内なら「青文字」とみなす。
+        blueHue1Slider = new Slider(0, 359, tools.getBlueTextHue1());
+        blueHue2Slider = new Slider(0, 359, tools.getBlueTextHue2());
+        HBox blueHue1Row = hueRow("色相1:", blueHue1Slider);
+        HBox blueHue2Row = hueRow("色相2:", blueHue2Slider);
+
         TabPane tabs = new TabPane();
         tabs.getStyleClass().add("settings-tabs");
         // 「表示」タブ: 画面表示に関する設定
         Tab displayTab = new Tab("表示");
         displayTab.setClosable(false);
         VBox displayBox = new VBox(10, fontSizeRow, splashCheck,
-                floatingPanelCheck, propertiesCheck);
+                floatingPanelCheck, propertiesCheck, firstPageOnLeftCheck);
         displayBox.getStyleClass().add("settings-box");
         displayTab.setContent(displayBox);
         // 「その他」タブ: 表示以外の設定（作成者名など）
         Tab otherTab = new Tab("その他");
         otherTab.setClosable(false);
-        VBox otherBox = new VBox(10, authorRow);
+        VBox otherBox = new VBox(10, authorRow, blueHue1Row, blueHue2Row);
         otherBox.getStyleClass().add("settings-box");
         otherTab.setContent(otherBox);
         tabs.getTabs().addAll(displayTab, otherTab);
@@ -140,6 +162,13 @@ final class SettingsDialog extends Dialog<ButtonType> {
             tools.setShowContextMenuProperties(propertiesCheck.isSelected());
             AppPreferences.saveShowContextMenuProperties(
                     propertiesCheck.isSelected());
+            // 改修: 見開き表示の開始ページ位置
+            tools.setFirstPageOnLeft(firstPageOnLeftCheck.isSelected());
+            AppPreferences.saveFirstPageOnLeft(firstPageOnLeftCheck.isSelected());
+            // 改修: 青色テキストボックス判定の色相範囲
+            tools.setBlueTextHue1(blueHue1Slider.getValue());
+            tools.setBlueTextHue2(blueHue2Slider.getValue());
+            tools.persistBlueTextHueRange();
             // 改修: アプリ全体の文字サイズ
             int fontSize = sizeForLabel(fontSizeCombo.getValue());
             AppPreferences.saveUiFontSize(fontSize);
@@ -147,6 +176,24 @@ final class SettingsDialog extends Dialog<ButtonType> {
                 onFontSizeChanged.accept(fontSize);
             }
         });
+    }
+
+    /** 色相スライダーの行（ラベル＋スライダー＋色見本＋度数）を作る（改修）。 */
+    private static HBox hueRow(String label, Slider slider) {
+        slider.setBlockIncrement(1);
+        HBox.setHgrow(slider, Priority.ALWAYS);
+        Rectangle swatch = new Rectangle(16, 16);
+        swatch.setFill(Color.hsb(slider.getValue(), 1.0, 1.0));
+        slider.valueProperty().addListener((o, ov, nv) ->
+                swatch.setFill(Color.hsb(nv.doubleValue(), 1.0, 1.0)));
+        Label value = new Label();
+        value.setMinWidth(44);
+        value.textProperty().bind(Bindings.createStringBinding(
+                () -> String.format("%.0f°", slider.getValue()),
+                slider.valueProperty()));
+        HBox row = new HBox(8, new Label(label), slider, swatch, value);
+        row.setAlignment(Pos.CENTER_LEFT);
+        return row;
     }
 
     /** 保存値に最も近い選択肢のラベルを返す。 */

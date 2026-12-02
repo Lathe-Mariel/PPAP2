@@ -73,6 +73,7 @@ import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+import javafx.scene.paint.Color;
 
 /**
  * アプリケーション全体を統括する ViewModel。
@@ -166,6 +167,12 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     private final IntegerProperty structureVersion = new SimpleIntegerProperty(0);
     /** テキスト状態チェックの最新リクエスト識別子。 */
     private int textCheckToken;
+    /** 文字色が青色範囲内のテキストボックスの件数（タイトルバー表示・改修）。 */
+    private final IntegerProperty blueTextCount = new SimpleIntegerProperty(0);
+    /** 色相判定の許容誤差（度・改修）。 */
+    private static final double BLUE_HUE_TOLERANCE = 0.5;
+    /** 色相を持たない無彩色（黒・白・灰色）を除外する彩度のしきい値（改修）。 */
+    private static final double BLUE_HUE_MIN_SATURATION = 0.01;
 
     public MainViewModel() {
         // コマンド実行（Undo/Redo 含む）後に赤入れ一覧・作業一覧を更新する
@@ -296,6 +303,7 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         }
         refreshWorkItems();
         refreshRedlines();
+        refreshBlueTextCount();
     }
 
     /** 削除コマンド（CompositeCommand 内も含む）の対象を作業一覧へ記録する（改修）。 */
@@ -997,6 +1005,53 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         return statusMessage;
     }
 
+    /** 文字色が青色範囲内のテキストボックスの件数（タイトルバー表示用・改修）。 */
+    public IntegerProperty blueTextCountProperty() {
+        return blueTextCount;
+    }
+
+    public int getBlueTextCount() {
+        return blueTextCount.get();
+    }
+
+    /** 青色テキストボックスの件数を数え直す（改修）。 */
+    public void refreshBlueTextCount() {
+        blueTextCount.set(countTextMemosInHueRange(viewer.getDocument(),
+                toolPanel.getBlueTextHue1(), toolPanel.getBlueTextHue2()));
+    }
+
+    /**
+     * 文字色の色相が指定範囲（色相1〜色相2）内のテキストボックスを数える（改修）。
+     * 色相1と色相2の小さい方〜大きい方を範囲とする（指定順は不問）。
+     * 彩度のない無彩色（黒・白・灰色）は色相を持たないため対象外。
+     */
+    static int countTextMemosInHueRange(PdfDocument doc, double hue1, double hue2) {
+        if (doc == null) {
+            return 0;
+        }
+        int count = 0;
+        for (PdfPage page : doc.getPages()) {
+            for (PdfAnnotationObject annotation : page.getAnnotations()) {
+                if (annotation instanceof TextMemoAnnotation memo
+                        && isHueWithinRange(memo.getColor(), hue1, hue2)) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    /** 色の色相が2つの色相の範囲内か（指定順は不問・改修）。 */
+    static boolean isHueWithinRange(Color color, double hue1, double hue2) {
+        if (color == null || color.getSaturation() < BLUE_HUE_MIN_SATURATION) {
+            return false;
+        }
+        double start = Math.min(hue1, hue2);
+        double end = Math.max(hue1, hue2);
+        double hue = color.getHue();
+        return hue >= start - BLUE_HUE_TOLERANCE && hue <= end + BLUE_HUE_TOLERANCE;
+    }
+
     /** スキャンPDF判定結果（"テキスト情報が存在しません" または空文字列）。 */
     public StringProperty textInfoStatusProperty() {
         return textInfoStatus;
@@ -1065,6 +1120,7 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
                     captureMissingSnapshots(doc);
                     refreshWorkItems();
                     refreshRedlines();
+                    refreshBlueTextCount();
                     AppPreferences.addRecentFile(path);
                     recentFiles.setAll(AppPreferences.loadRecentFiles());
                     statusMessage.set("読み込み完了: " + path.getFileName());
@@ -1106,6 +1162,7 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         modified.set(false);
         refreshWorkItems();
         refreshRedlines();
+        refreshBlueTextCount();
         statusMessage.set("PDFを閉じました");
     }
 

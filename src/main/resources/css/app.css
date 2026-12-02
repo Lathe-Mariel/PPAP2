@@ -41,6 +41,14 @@
     -fx-padding: 0 10 0 10;
 }
 
+/* 青文字テキストボックス数の「#」表示（上部バー中央・改修） */
+.blue-text-count {
+    -fx-text-fill: #1a1a1a;
+    -fx-font-family: "Consolas", "Yu Gothic", monospace;
+    -fx-font-size: 1.077em;
+    -fx-padding: 0 6 0 6;
+}
+
 /* ------------------------------------------------ toolbar */
 
 .toolbar {

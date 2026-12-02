@@ -23,8 +23,10 @@ import com.ppap2.model.LineEnding;
 import com.ppap2.model.TextMemoAnnotation;
 
 import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.DoubleProperty;
 import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleBooleanProperty;
+import javafx.beans.property.SimpleDoubleProperty;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
@@ -59,6 +61,9 @@ public final class ToolPanelViewModel {
      */
     private final BooleanProperty showContextMenuProperties =
             new SimpleBooleanProperty(AppPreferences.loadShowContextMenuProperties());
+    /** 見開き表示で1ページ目を左側に配置するか（改修）。 */
+    private final BooleanProperty firstPageOnLeft =
+            new SimpleBooleanProperty(AppPreferences.loadFirstPageOnLeft());
     /** テキストメモの既定フォントサイズ（pt）。 */
     public static final float DEFAULT_MEMO_FONT_SIZE = 12f;
     /** テキストメモの既定行間（行の高さ＝フォントサイズ×倍率）。 */
@@ -76,6 +81,11 @@ public final class ToolPanelViewModel {
     private final ObjectProperty<Double> memoLineSpacing =
             new SimpleObjectProperty<>(TextMemoAnnotation.clampLineSpacing(
                     AppPreferences.loadMemoLineSpacing(DEFAULT_MEMO_LINE_SPACING)));
+    /** 青色テキストボックス判定の色相範囲（色相1・色相2・度・改修）。 */
+    private final DoubleProperty blueTextHue1 =
+            new SimpleDoubleProperty(AppPreferences.loadBlueTextHue1());
+    private final DoubleProperty blueTextHue2 =
+            new SimpleDoubleProperty(AppPreferences.loadBlueTextHue2());
     /** ペン1〜3の独自プロパティ（色と線幅）。前回終了時の設定を読み込む。 */
     private final List<PenSettings> pens;
     /** ハイライト1〜3の独自プロパティ（色と透明度）。前回終了時の設定を読み込む。 */
@@ -208,6 +218,19 @@ public final class ToolPanelViewModel {
         showContextMenuProperties.set(show);
     }
 
+    /** 見開き表示で1ページ目を左側に配置するか（改修）。 */
+    public BooleanProperty firstPageOnLeftProperty() {
+        return firstPageOnLeft;
+    }
+
+    public boolean isFirstPageOnLeft() {
+        return firstPageOnLeft.get();
+    }
+
+    public void setFirstPageOnLeft(boolean onLeft) {
+        firstPageOnLeft.set(onLeft);
+    }
+
     public ObjectProperty<String> memoFontFamilyProperty() {
         return memoFontFamily;
     }
@@ -243,6 +266,36 @@ public final class ToolPanelViewModel {
     public void persistMemoSettings() {
         AppPreferences.saveMemoSettings(getMemoFontFamily(), getMemoFontSize(),
                 getMemoLineSpacing());
+    }
+
+    /** 青色テキストボックス判定の色相1（度・改修）。 */
+    public double getBlueTextHue1() {
+        return blueTextHue1.get();
+    }
+
+    /** 青色テキストボックス判定の色相1を設定する（改修）。 */
+    public void setBlueTextHue1(double hue) {
+        blueTextHue1.set(clampHue(hue));
+    }
+
+    /** 青色テキストボックス判定の色相2（度・改修）。 */
+    public double getBlueTextHue2() {
+        return blueTextHue2.get();
+    }
+
+    /** 青色テキストボックス判定の色相2を設定する（改修）。 */
+    public void setBlueTextHue2(double hue) {
+        blueTextHue2.set(clampHue(hue));
+    }
+
+    /** 色相範囲を永続化する（改修）。 */
+    public void persistBlueTextHueRange() {
+        AppPreferences.saveBlueTextHueRange(getBlueTextHue1(), getBlueTextHue2());
+    }
+
+    /** 色相を 0〜360 の範囲へ丸める（改修）。 */
+    private static double clampHue(double hue) {
+        return Math.max(0, Math.min(360, hue));
     }
 
     /** 図形（直線=0, 四角=1, 円=2, 矢印=3）の独自プロパティ（index は 0 起動）。 */

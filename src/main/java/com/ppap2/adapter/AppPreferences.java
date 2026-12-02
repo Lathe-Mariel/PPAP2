@@ -57,6 +57,8 @@ public final class AppPreferences {
     private static final String KEY_CONTEXT_MENU_PROPERTIES = "contextMenu.properties";
     /** アプリ全体のUI基準文字サイズ（px・改修）。 */
     private static final String KEY_UI_FONT_SIZE = "ui.fontSize";
+    /** 見開き表示で1ページ目（開始ページ）を左側に配置するか（改修）。 */
+    private static final String KEY_FIRST_PAGE_ON_LEFT = "view.firstPageOnLeft";
     private static final String KEY_WINDOW_WIDTH = "window.width";
     private static final String KEY_WINDOW_HEIGHT = "window.height";
     /** PDF表示領域と右サイドパネルの分割位置（PDF表示側の比率・改修）。 */
@@ -69,6 +71,12 @@ public final class AppPreferences {
     private static final String KEY_MEMO_FONT = "memo.font";
     private static final String KEY_MEMO_FONT_SIZE = "memo.fontSize";
     private static final String KEY_MEMO_LINE_SPACING = "memo.lineSpacing";
+    /** 青色テキストボックス判定の色相範囲（色相1・色相2・改修）。 */
+    private static final String KEY_BLUE_HUE_1 = "text.blue.hue1";
+    private static final String KEY_BLUE_HUE_2 = "text.blue.hue2";
+    /** 青色判定範囲の既定値（色相・度）。青（240°）を中心にした範囲（改修）。 */
+    private static final double DEFAULT_BLUE_HUE_1 = 200;
+    private static final double DEFAULT_BLUE_HUE_2 = 280;
     private static final int MAX_RECENT = 10;
 
     private AppPreferences() {
@@ -256,6 +264,30 @@ public final class AppPreferences {
         PREFS.putDouble(KEY_MEMO_LINE_SPACING, lineSpacing);
     }
 
+    // ------------------------------------------ 青色テキストボックス判定範囲
+
+    /** 青色テキストボックス判定の色相1（度・改修）。 */
+    public static double loadBlueTextHue1() {
+        return normalizeHue(PREFS.getDouble(KEY_BLUE_HUE_1, DEFAULT_BLUE_HUE_1));
+    }
+
+    /** 青色テキストボックス判定の色相2（度・改修）。 */
+    public static double loadBlueTextHue2() {
+        return normalizeHue(PREFS.getDouble(KEY_BLUE_HUE_2, DEFAULT_BLUE_HUE_2));
+    }
+
+    /** 青色テキストボックス判定の色相範囲を永続化する（改修）。 */
+    public static void saveBlueTextHueRange(double hue1, double hue2) {
+        PREFS.putDouble(KEY_BLUE_HUE_1, normalizeHue(hue1));
+        PREFS.putDouble(KEY_BLUE_HUE_2, normalizeHue(hue2));
+    }
+
+    /** 色相を 0〜360 の範囲へ正規化する（360 は 0・改修）。 */
+    private static double normalizeHue(double hue) {
+        double normalized = hue % 360.0;
+        return normalized < 0 ? normalized + 360.0 : normalized;
+    }
+
     // ------------------------------------------------------------ 作成者名
 
     /** 保存された作成者名（改修）。未設定・空なら fallback を返す。 */
@@ -323,6 +355,18 @@ public final class AppPreferences {
         if (size >= 9 && size <= 24) {
             PREFS.putInt(KEY_UI_FONT_SIZE, size);
         }
+    }
+
+    // ------------------------------------------------ 見開きの開始ページ位置
+
+    /** 見開き表示で1ページ目を左側に配置するか（既定 false = 右側・改修）。 */
+    public static boolean loadFirstPageOnLeft() {
+        return PREFS.getBoolean(KEY_FIRST_PAGE_ON_LEFT, false);
+    }
+
+    /** 見開き表示で1ページ目を左側に配置するかを永続化する（改修）。 */
+    public static void saveFirstPageOnLeft(boolean firstPageOnLeft) {
+        PREFS.putBoolean(KEY_FIRST_PAGE_ON_LEFT, firstPageOnLeft);
     }
 
     // ------------------------------------------------------ ウィンドウサイズ

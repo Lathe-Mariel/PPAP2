@@ -39,7 +39,7 @@ public final class PdfViewerViewModel {
         SINGLE,
         /** 連続表示 */
         CONTINUOUS,
-        /** 見開き表示（表紙は右単独） */
+        /** 見開き表示（開始ページの左右は設定で変更可能） */
         FACING
     }
 

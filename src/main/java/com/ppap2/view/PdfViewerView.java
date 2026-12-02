@@ -130,6 +130,10 @@ public final class PdfViewerView {
         engine = new PageLayoutEngine(this::renderSlot);
         // リスナーは変更時のみ発火するため、初期表示方式（デフォルト: 連続）を反映しておく
         engine.setMode(vm.getPageLayout());
+        // 改修: 見開き表示の開始ページ位置設定を反映し、変更に追従する
+        engine.setFirstPageOnLeft(mainVm.getToolPanel().isFirstPageOnLeft());
+        mainVm.getToolPanel().firstPageOnLeftProperty().addListener(
+                (o, ov, nv) -> engine.setFirstPageOnLeft(nv));
         content = new StackPane(engine);
         content.getStyleClass().add("pdf-content-holder");
 

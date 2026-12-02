@@ -67,6 +67,8 @@ final class PageLayoutEngine extends Region {
 
     private PdfDocument document;
     private PageLayout mode = PageLayout.SINGLE;
+    /** 見開き表示で1ページ目（開始ページ）を左側に配置するか（既定 false = 右側・改修）。 */
+    private boolean firstPageOnLeft;
     private double zoom = 1.0;
     private int currentPageIndex = 0;
     private final List<Slot> slots = new ArrayList<>();
@@ -89,6 +91,22 @@ final class PageLayoutEngine extends Region {
     void setMode(PageLayout mode) {
         this.mode = mode;
         rebuild();
+    }
+
+    /**
+     * 見開き表示で1ページ目（開始ページ）を左側に配置するかを設定する（改修）。
+     * 以降のページは左右交互に配置される（左に1ページ目なら 1-2, 3-4, ...）。
+     */
+    void setFirstPageOnLeft(boolean firstPageOnLeft) {
+        if (this.firstPageOnLeft == firstPageOnLeft) {
+            return;
+        }
+        this.firstPageOnLeft = firstPageOnLeft;
+        if (mode == PageLayout.FACING) {
+            recomputeLayout();
+            applyRealization();
+            requestLayout();
+        }
     }
 
     void setZoom(double zoom) {
@@ -285,30 +303,28 @@ final class PageLayoutEngine extends Region {
                 y += MARGIN - GAP;
             }
             case FACING -> {
-                // 2ページ目以降の左列幅（表紙の右寄せ基準）
-                double leftColumnWidth = document.getPageCount() > 1
-                        ? document.getPage(1).getDisplayWidth() * zoom
-                        : document.getPage(0).getDisplayWidth() * zoom;
+                // 1ページ目を右に配置する既定では、1ページ目を右側に単独配置し、
+                // 2ページ目以降を (2,3), (4,5), ... の見開きにする。
+                // 1ページ目を左に配置する設定では、1ページ目から (1,2), (3,4), ... と
+                // 左右交互に並べる（奇数ページが左、偶数ページが右）。
                 int i = 0;
+                if (!firstPageOnLeft) {
+                    double leftColumnWidth = document.getPageCount() > 1
+                            ? document.getPage(1).getDisplayWidth() * zoom
+                            : document.getPage(0).getDisplayWidth() * zoom;
+                    Slot cover = slots.get(0);
+                    cover.w = document.getPage(cover.pageIndex).getDisplayWidth() * zoom;
+                    cover.h = document.getPage(cover.pageIndex).getDisplayHeight() * zoom;
+                    cover.x = MARGIN + leftColumnWidth + GAP;
+                    cover.y = y;
+                    cover.setPrefSize(cover.w, cover.h);
+                    maxRowWidth = Math.max(maxRowWidth, cover.x + cover.w - MARGIN);
+                    y += cover.h + GAP;
+                    i = 1;
+                }
                 while (i < slots.size()) {
-                    Slot left;
-                    Slot right;
-                    if (i == 0) {
-                        // 表紙（1ページ目）は右側に単独
-                        left = null;
-                        right = slots.get(i);
-                        right.w = document.getPage(right.pageIndex).getDisplayWidth() * zoom;
-                        right.h = document.getPage(right.pageIndex).getDisplayHeight() * zoom;
-                        right.x = MARGIN + leftColumnWidth + GAP;
-                        right.y = y;
-                        right.setPrefSize(right.w, right.h);
-                        maxRowWidth = Math.max(maxRowWidth, right.x + right.w - MARGIN);
-                        y += right.h + GAP;
-                        i++;
-                        continue;
-                    }
-                    left = slots.get(i);
-                    right = (i + 1 < slots.size()) ? slots.get(i + 1) : null;
+                    Slot left = slots.get(i);
+                    Slot right = (i + 1 < slots.size()) ? slots.get(i + 1) : null;
                     left.w = document.getPage(left.pageIndex).getDisplayWidth() * zoom;
                     left.h = document.getPage(left.pageIndex).getDisplayHeight() * zoom;
                     left.x = MARGIN;
