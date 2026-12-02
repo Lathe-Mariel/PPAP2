@@ -26,6 +26,7 @@ import org.apache.pdfbox.cos.COSArray;
 import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.cos.COSDictionary;
 import org.apache.pdfbox.cos.COSFloat;
+import org.apache.pdfbox.cos.COSInteger;
 import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -153,8 +154,17 @@ public final class PdfAnnotationWriter {
             return false;
         }
         return model.getOriginal().map(a -> {
-            if (a.getCOSObject().getString(PdfAnnotationReader.KEY_FONT) == null) {
+            COSDictionary dict = a.getCOSObject();
+            boolean ppap2Authored = dict.getString(PdfAnnotationReader.KEY_FONT) != null
+                    || dict.containsKey(PdfAnnotationReader.KEY_ROT)
+                    || dict.containsKey(PdfAnnotationReader.KEY_LINE_SPACING);
+            if (!ppap2Authored) {
                 return false;
+            }
+            // 改修: 旧 PPAP2 のテキストメモ（/DS なし）は、Acrobat で移動したときに
+            // 色・スタイルが失われるため、未編集でも Acrobat 互換の色の持ち方へ再生成する
+            if (dict.getString(COSName.DS) == null) {
+                return true;
             }
             return hasFontResources(a.getAppearance());
         }).orElse(false);
@@ -255,6 +265,8 @@ public final class PdfAnnotationWriter {
                 setRgbColor(target, c.getColor());
                 setBorderWidth(target, c.getStrokeWidth());
                 setOpacity(target, c.getOpacity());
+                // 改修: 円の塗りつぶし色を /IC へ保存する（Acrobat の「塗りつぶし色」）
+                setInteriorFillColor(target, c.getFillColor());
             }
             case ImageAnnotation image -> populateImage(target, image);
             default -> throw new IOException("保存未対応のannotation: " + model.getSubtype());
@@ -342,17 +354,13 @@ public final class PdfAnnotationWriter {
         dict.setInt(PdfAnnotationReader.KEY_ROT, memo.getRotation());
         // 改修: 行間（行の高さ＝フォントサイズ×倍率）
         dict.setFloat(PdfAnnotationReader.KEY_LINE_SPACING, (float) memo.getLineSpacing());
-        // 改修: 境界線の色は /C、塗りつぶしの色は /IC、不透明度は /CA へ保存する。
-        // null（カラーなし）は何も書かない。既定（境界線=カラーなし・塗りつぶし=カラーなし）
-        // で保存すると、Acrobatのプロパティで両方「カラーなし」と表示される。
-        // テキストの色は /DA だけが持つ。
-        if (memo.getBorderColor() != null) {
-            setRgbColor(target, memo.getBorderColor());
-        } else {
-            dict.removeItem(COSName.C);
-        }
-        if (memo.getFillColor() != null) {
-            Color fill = memo.getFillColor();
+        // 改修: Acrobat の FreeText は /C を「背景（塗りつぶし）色」、/DA の
+        // 最後の非ストローク色を「境界線色」、/DS の color を「テキスト色」として
+        // 扱う（移動時の appearance 再生成に使われる）。
+        // PPAP2 のモデル（テキスト色・境界線色・塗りつぶし色）をこの表現へ割り当てる。
+        Color fill = memo.getFillColor();
+        if (fill != null) {
+            setRgbColor(target, fill); // /C = 背景色
             COSArray ic = new COSArray();
             ic.add(new COSFloat((float) fill.getRed()));
             ic.add(new COSFloat((float) fill.getGreen()));
@@ -362,6 +370,7 @@ public final class PdfAnnotationWriter {
             // を編集して PPAP2 から色を設定した場合に、読み込み側で消されないように上書きする
             dict.setFloat(PdfAnnotationReader.KEY_FILL_OPACITY, 1f);
         } else {
+            dict.removeItem(COSName.C);
             dict.removeItem(COSName.IC);
         }
         // 改修: 境界線スタイル。境界線なしはキーを書かない（旧ファイルと同じ扱い）
@@ -371,12 +380,78 @@ public final class PdfAnnotationWriter {
         } else {
             dict.removeItem(PdfAnnotationReader.KEY_BORDER_STYLE);
         }
+        // 改修: Acrobat のプロパティ「スタイル」を「境界線なし」にする
+        setTextMemoBorderAppearance(target, memo);
         setOpacity(target, memo.getOpacity());
-        Color color = memo.getColor();
+        // 改修: /DA の最後の非ストローク色を境界線色にする（境界線なしはテキスト色）。
+        // テキスト色は /DS（color:#RRGGBB）で別に指定する。
+        boolean drawsBorder = memo.getBorderColor() != null
+                && memo.getBorderStyle() != TextMemoAnnotation.BorderStyle.NONE;
+        Color daColor = drawsBorder ? memo.getBorderColor() : memo.getColor();
         String da = "/Helv " + memo.getFontSize() + " Tf "
-                + (float) color.getRed() + " " + (float) color.getGreen() + " "
-                + (float) color.getBlue() + " rg";
+                + (float) daColor.getRed() + " " + (float) daColor.getGreen() + " "
+                + (float) daColor.getBlue() + " rg";
         ((PDAnnotationFreeText) target).setDefaultAppearance(da);
+        ((PDAnnotationFreeText) target).setDefaultStyleString(defaultStyleString(memo));
+    }
+
+    /**
+     * Acrobat が FreeText の appearance を再生成するときに参照する既定スタイル文字列
+     * （/DS）を作る（改修）。テキスト色・フォント・サイズ・行揃えを含める。
+     */
+    private static String defaultStyleString(TextMemoAnnotation memo) {
+        Color color = memo.getColor();
+        String family = TextMemoAnnotation.FONT_MINCHO.equals(memo.getFontFamily())
+                ? "Yu Mincho" : "Yu Gothic";
+        return "font-family:'" + family + "'; font-size:" + memo.getFontSize()
+                + "pt; font-style:normal; font-weight:normal; text-decoration:none;"
+                + " text-align:left; text-valign:top; color:"
+                + String.format(java.util.Locale.ROOT, "#%02X%02X%02X",
+                        (int) Math.round(color.getRed() * 255),
+                        (int) Math.round(color.getGreen() * 255),
+                        (int) Math.round(color.getBlue() * 255));
+    }
+
+    /**
+     * テキストメモの境界線色・境界線スタイルを Acrobat 標準の表現で書き出す（改修）。
+     *
+     * <p>Acrobat の「テキストボックスのプロパティ」の「スタイル」は /BS を参照し、
+     * 「境界線なし」は {@code /BS << /W 0 >>} と {@code /Border [0 0 0]} で表す。
+     * 境界線を描く場合は線幅1の /BS に、スタイル（実線=/S、破線=/D）と
+     * 破線パターン（/D）を書き、Acrobat のプロパティ表示と再描画を
+     * オブジェクトの設定に合わせる。</p>
+     */
+    private void setTextMemoBorderAppearance(PDAnnotation target,
+            TextMemoAnnotation memo) {
+        boolean drawsBorder = memo.getBorderColor() != null
+                && memo.getBorderStyle() != TextMemoAnnotation.BorderStyle.NONE;
+        COSDictionary dict = target.getCOSObject();
+        PDBorderStyleDictionary borderStyle = new PDBorderStyleDictionary();
+        COSArray border = new COSArray();
+        border.add(COSInteger.ZERO);
+        border.add(COSInteger.ZERO);
+        if (!drawsBorder) {
+            // 境界線なし（既定）。/BS が無いと Acrobat は既定の実線とみなすため明示する
+            borderStyle.setWidth(0);
+            border.add(COSInteger.ZERO);
+        } else {
+            borderStyle.setWidth(1f);
+            border.add(COSInteger.ONE);
+            TextMemoAnnotation.BorderStyle style = memo.getBorderStyle();
+            if (style == TextMemoAnnotation.BorderStyle.SOLID) {
+                borderStyle.setStyle(PDBorderStyleDictionary.STYLE_SOLID);
+            } else {
+                // 破線・一点鎖線・二点鎖線は標準の破線スタイル＋ダッシュパターンで表す
+                borderStyle.setStyle(PDBorderStyleDictionary.STYLE_DASHED);
+                COSArray dash = new COSArray();
+                for (float length : style.getDashPattern()) {
+                    dash.add(new COSFloat(length));
+                }
+                borderStyle.setDashStyle(dash);
+            }
+        }
+        dict.setItem(COSName.BS, borderStyle);
+        target.setBorder(border);
     }
 
     private void populateHighlight(PDAnnotation target, HighlightAnnotation h) throws IOException {
@@ -451,8 +526,29 @@ public final class PdfAnnotationWriter {
         PDBorderStyleDictionary style = bsBase instanceof COSDictionary bs
                 ? new PDBorderStyleDictionary(bs)
                 : new PDBorderStyleDictionary();
-        style.setWidth(Math.max(0.3f, width));
+        // 改修: Acrobat 製の細い線（例: 円の /W 0.2）を再生成しても太らせない
+        style.setWidth(Math.max(0.1f, width));
         target.getCOSObject().setItem(COSName.BS, style);
+    }
+
+    /**
+     * 塗りつぶし色（/IC）を書き出す（改修）。null（カラーなし）なら /IC を削除する。
+     *
+     * <p>Acrobat は「塗りつぶしなし」を /IC と /ca≒0 の組で表すことがあるため、
+     * 色を設定したときは /ca を 1 にして、再読込時に塗りつぶしが消えないようにする。</p>
+     */
+    private void setInteriorFillColor(PDAnnotation target, Color fill) {
+        COSDictionary dict = target.getCOSObject();
+        if (fill == null) {
+            dict.removeItem(COSName.IC);
+            return;
+        }
+        COSArray ic = new COSArray();
+        ic.add(new COSFloat((float) fill.getRed()));
+        ic.add(new COSFloat((float) fill.getGreen()));
+        ic.add(new COSFloat((float) fill.getBlue()));
+        dict.setItem(COSName.IC, ic);
+        dict.setFloat(PdfAnnotationReader.KEY_FILL_OPACITY, 1f);
     }
 
     private void setRgbColor(PDAnnotation target, Color color) {

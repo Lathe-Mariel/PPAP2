@@ -119,14 +119,33 @@ public final class AnnotationHitTestService {
             case SquareAnnotation square -> rectOutlineIntersects(
                     PageCoordinateMapper.rectToDisplay(square.getBounds(), page), polygon,
                     halfStroke(square.getStrokeWidth()));
-            case CircleAnnotation circle -> ellipseOutlineIntersects(
-                    PageCoordinateMapper.rectToDisplay(circle.getBounds(), page), polygon,
-                    halfStroke(circle.getStrokeWidth()));
+            case CircleAnnotation circle -> circleIntersects(circle, page, polygon);
             case HighlightAnnotation highlight -> quadsIntersect(highlight, page, polygon);
             case StrikeoutAnnotation strikeout -> strikeoutIntersects(strikeout, page, polygon);
             // テキストメモ・画像・コメントアイコンは外接矩形がオブジェクトの領域そのもの
             default -> true;
         };
+    }
+
+    /**
+     * 円: 画面表示と同じ /Rect から 1pt 内側の楕円で判定する（改修）。
+     *
+     * <p>塗りつぶし色がある円は楕円の内側もオブジェクトの領域として扱い、
+     * 投げ縄が内部だけを囲んだ場合も選択できるようにする。</p>
+     */
+    private static boolean circleIntersects(CircleAnnotation circle, PdfPage page,
+            List<Point2D> polygon) {
+        Rectangle2D area = PageCoordinateMapper.rectToDisplay(circle.getBounds(), page);
+        double inset = CircleAnnotation.appearanceInset(area.getWidth(), area.getHeight());
+        Rectangle2D ellipse = new Rectangle2D(
+                area.getMinX() + inset, area.getMinY() + inset,
+                Math.max(0.01, area.getWidth() - 2 * inset),
+                Math.max(0.01, area.getHeight() - 2 * inset));
+        if (circle.getFillColor() != null) {
+            return polygonsIntersect(polygon, ellipsePolygon(ellipse));
+        }
+        return ellipseOutlineIntersects(ellipse, polygon,
+                halfStroke(circle.getStrokeWidth()));
     }
 
     /** 手書き: 各ストロークの線分（線幅を考慮）と投げ縄の交差。 */

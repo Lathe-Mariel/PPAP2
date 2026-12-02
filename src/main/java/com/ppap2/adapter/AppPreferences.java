@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.prefs.Preferences;
 
 import com.ppap2.model.LineEnding;
@@ -63,6 +64,8 @@ public final class AppPreferences {
     private static final String KEY_SHOW_SEARCH_PANEL = "panel.search.visible";
     private static final String KEY_SHOW_WORK_LIST = "panel.workList.visible";
     private static final String KEY_SHOW_REDLINE_LIST = "panel.redlineList.visible";
+    /** 右サイドパネル内の各パネルの高さ比率（改修）。 */
+    private static final String KEY_RIGHT_PANEL_WEIGHT = "panel.weight.";
     private static final String KEY_MEMO_FONT = "memo.font";
     private static final String KEY_MEMO_FONT_SIZE = "memo.fontSize";
     private static final String KEY_MEMO_LINE_SPACING = "memo.lineSpacing";
@@ -396,5 +399,31 @@ public final class AppPreferences {
         PREFS.putBoolean(KEY_SHOW_SEARCH_PANEL, searchPanel);
         PREFS.putBoolean(KEY_SHOW_WORK_LIST, workList);
         PREFS.putBoolean(KEY_SHOW_REDLINE_LIST, redlineList);
+    }
+
+    // -------------------------------------- 右サイドパネル内の高さ比率
+
+    /**
+     * 右サイドパネル内の各パネルの高さ比率（重み）。未設定・不正なら fallback。
+     *
+     * @param panelId パネル識別子（"search" / "workList" / "redlineList"）
+     */
+    public static double loadRightPanelWeight(String panelId, double fallback) {
+        double value = PREFS.getDouble(KEY_RIGHT_PANEL_WEIGHT + panelId, fallback);
+        return Double.isFinite(value) && value > 0 ? value : fallback;
+    }
+
+    /**
+     * 右サイドパネル内の各パネルの高さ比率を永続化する（改修）。
+     *
+     * @param weights パネル識別子 → 高さ比率
+     */
+    public static void saveRightPanelWeights(Map<String, Double> weights) {
+        for (Map.Entry<String, Double> entry : weights.entrySet()) {
+            double value = entry.getValue();
+            if (entry.getKey() != null && Double.isFinite(value) && value > 0) {
+                PREFS.putDouble(KEY_RIGHT_PANEL_WEIGHT + entry.getKey(), value);
+            }
+        }
     }
 }

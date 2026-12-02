@@ -50,6 +50,7 @@ import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationTextMarkup;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationUnderline;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDBorderStyleDictionary;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -613,21 +614,25 @@ class AnnotationRoundTripTest {
                     Color.rgb(220, 40, 40), TextMemoAnnotation.FONT_GOTHIC, 12f);
             memo.setFillColor(Color.rgb(255, 255, 0));
             memo.setBorderColor(Color.rgb(0, 128, 255));
+            // 改修: 境界線は色＋スタイルの両方が有効なときに描くため、実線を指定する
+            memo.setBorderStyle(TextMemoAnnotation.BorderStyle.SOLID);
             memo.setOpacity(0.5);
             doc.getPage(0).getAnnotations().add(memo);
             save(doc, saved);
         }
 
-        // PDF上のキー: /C=境界線色 /IC=塗りつぶし色 /CA=不透明度 /DA=テキスト色
+        // PDF上のキー（Acrobat の FreeText 互換）:
+        // /C=背景(塗りつぶし)色 /IC=背景色（互換） /DAの色=境界線色
+        // /DSの色=テキスト色 /CA=不透明度
         try (PDDocument pd = Loader.loadPDF(saved.toFile())) {
             for (PDAnnotation ann : pd.getPage(0).getAnnotations()) {
                 if (!(ann instanceof PDAnnotationFreeText ft)) {
                     continue;
                 }
-                float[] border = ft.getColor().getComponents();
-                assertEquals(0f, border[0], 0.01, "境界線の色 /C は青");
-                assertEquals(128f / 255f, border[1], 0.01);
-                assertEquals(1f, border[2], 0.01);
+                float[] background = ft.getColor().getComponents();
+                assertEquals(1f, background[0], 0.01, "背景色 /C は黄");
+                assertEquals(1f, background[1], 0.01);
+                assertEquals(0f, background[2], 0.01);
                 COSDictionary dict = ft.getCOSObject();
                 COSArray ic = dict.getDictionaryObject(COSName.IC) instanceof COSArray arr
                         ? arr : null;
@@ -639,6 +644,14 @@ class AnnotationRoundTripTest {
                 assertEquals(1f, r0, 0.01, "塗りつぶしの色 /IC は黄");
                 assertEquals(0.5f, dict.getFloat(COSName.CA, 1f), 0.001,
                         "不透明度 /CA が保存される");
+                String da = ft.getDefaultAppearance();
+                assertNotNull(da);
+                assertTrue(da.contains("0.5019608"),
+                        "境界線色は /DA の最後の非ストローク色（青）: " + da);
+                String ds = ft.getDefaultStyleString();
+                assertNotNull(ds, "Acrobat 用の既定スタイル /DS が保存される");
+                assertTrue(ds.contains("color:#DC2828"),
+                        "テキスト色は /DS の color（赤）: " + ds);
             }
         }
 
@@ -653,7 +666,7 @@ class AnnotationRoundTripTest {
                     "境界線色が復元される");
             assertEquals(0.5, memo.getOpacity(), 0.01, "不透明度が復元される");
             assertEquals(220, memo.getColor().getRed() * 255, 0.5,
-                    "テキストの色は /DA 経由で復元される");
+                    "テキストの色は /DS（color）経由で復元される");
         }
     }
 
@@ -687,6 +700,17 @@ class AnnotationRoundTripTest {
             assertEquals("DASH_DOT",
                     freeText.getCOSObject().getString(COSName.getPDFName("PPAP2Border")),
                     "境界線スタイルが保存される");
+            // 改修: Acrobat の「境界線スタイル」プロパティ用に標準の /BS も書く
+            COSDictionary bs = (COSDictionary) freeText.getCOSObject()
+                    .getDictionaryObject(COSName.BS);
+            assertNotNull(bs, "標準の /BS が保存される");
+            PDBorderStyleDictionary borderStyle = new PDBorderStyleDictionary(bs);
+            assertEquals(PDBorderStyleDictionary.STYLE_DASHED, borderStyle.getStyle(),
+                    "一点鎖線は /S /D（破線）として保存される");
+            assertEquals(1f, borderStyle.getWidth(), 0.001, "線幅は PPAP2 の描画と同じ 1");
+            COSArray dash = bs.getCOSArray(COSName.D);
+            assertNotNull(dash, "ダッシュパターン /D が保存される");
+            assertEquals(4, dash.size(), "一点鎖線のパターン（5 2 1 2）");
         }
 
         // 再読込: スタイルが復元される
@@ -749,6 +773,8 @@ class AnnotationRoundTripTest {
             c.add(new org.apache.pdfbox.cos.COSFloat(0f));
             c.add(new org.apache.pdfbox.cos.COSFloat(0f));
             old.getCOSObject().setItem(COSName.C, c);
+            old.getCOSObject().setString(PdfAnnotationReader.KEY_FONT,
+                    TextMemoAnnotation.FONT_GOTHIC);
             annotsOf(doc.getPdDocument().getPage(0)).add(old.getCOSObject());
 
             new PdfAnnotationReader().read(doc);

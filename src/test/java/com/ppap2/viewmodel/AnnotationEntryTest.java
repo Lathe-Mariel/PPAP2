@@ -57,6 +57,27 @@ class AnnotationEntryTest {
     private static final Rectangle2D RECT = new Rectangle2D(10, 10, 20, 20);
 
     @Test
+    void groupEntryMatchesAnyMemberSelection() {
+        PdfAnnotationObject a = new SquareAnnotation(RECT, RED, 2f);
+        PdfAnnotationObject b = new SquareAnnotation(
+                new Rectangle2D(40, 10, 20, 20), RED, 2f);
+        MainViewModel.AnnotationEntry group = new MainViewModel.AnnotationEntry(
+                0, a, "グループ", "2件（四角）", false, List.of(a, b));
+        List<MainViewModel.AnnotationEntry> entries = List.of(group);
+
+        assertEquals(List.of(group),
+                MainViewModel.findEntriesForSelection(entries, List.of(b)),
+                "グループ内のどのメンバーを選択しても同じ行が選ばれる");
+        assertEquals(group,
+                MainViewModel.findEntryForSelection(entries, List.of(b), null));
+
+        MainViewModel.AnnotationEntry single = new MainViewModel.AnnotationEntry(
+                0, a, "四角", "");
+        assertEquals(List.of(a), single.members(), "単体行のメンバーは自分自身");
+        assertFalse(single.isGroup());
+    }
+
+    @Test
     void commentIsLabeledAndShowsText() {
         PdfAnnotationObject a = new CommentAnnotation(RECT, "ここ要確認", "編集者",
                 LocalDateTime.now(), CommentStatus.OPEN, RED);

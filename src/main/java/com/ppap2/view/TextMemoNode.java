@@ -94,6 +94,8 @@ public final class TextMemoNode extends AnnotationNode {
     private Rectangle2D resizeOriginalUser;
     /** 編集セッションの ViewModel（確定・拡縮の Undo 登録用）。 */
     private AnnotationViewModel editVm;
+    /** テキストツールで新規作成した直後の編集か（ESC で空なら削除・改修）。 */
+    private boolean newDraft;
     /** エディタを置いている恒等変換の親（シーンルート）。 */
     private Pane editHost;
     /** 選択中に表示するリサイズハンドル（4隅・改修）。 */
@@ -323,6 +325,16 @@ public final class TextMemoNode extends AnnotationNode {
 
     /** その場編集を開始する（確定 = 1 Undo）。 */
     public void startEdit(AnnotationViewModel vm) {
+        startEdit(vm, false);
+    }
+
+    /**
+     * その場編集を開始する。
+     *
+     * @param newDraft テキストツールで新規作成した直後の編集か（改修）。
+     *                 この場合、未入力のまま ESC で取り消すとオブジェクトごと削除する。
+     */
+    public void startEdit(AnnotationViewModel vm, boolean newDraft) {
         if (editor != null) {
             editor.requestFocus();
             return;
@@ -334,6 +346,7 @@ public final class TextMemoNode extends AnnotationNode {
         TextMemoAnnotation memo = getModel();
         editVm = vm;
         editHost = pane;
+        this.newDraft = newDraft;
 
         editor = new TextArea(memo.getText());
         editor.getStyleClass().add("memo-editor");
@@ -383,7 +396,7 @@ public final class TextMemoNode extends AnnotationNode {
                 commitEdit(vm);
                 e.consume();
             } else if (e.getCode() == KeyCode.ESCAPE) {
-                cancelEdit();
+                handleEscape();
                 e.consume();
             }
         });
@@ -464,7 +477,12 @@ public final class TextMemoNode extends AnnotationNode {
             if (resizeOriginalUser != null) {
                 Rectangle2D original = resizeOriginalUser;
                 resizeOriginalUser = null;
-                editVm.commitResize(getModel(), original);
+                // 改修: 新規作成中は確定時の「追加」Undo が最終サイズを含むため、
+                // 別途リサイズを履歴へ登録しない（未入力で ESC 取り消し時に
+                // 取り残された履歴が残らないようにする）
+                if (!newDraft && editVm != null) {
+                    editVm.commitResize(getModel(), original);
+                }
             }
             e.consume();
         });
@@ -499,13 +517,152 @@ public final class TextMemoNode extends AnnotationNode {
                 (int) Math.round(color.getBlue() * 255));
     }
 
+    /**
+     * ESC: 新規作成直後で未入力ならオブジェクトごと削除する（改修）。
+     * 入力済みなら入力内容を確定し、既存メモの編集では従来どおり編集をキャンセルする。
+     */
+    private void handleEscape() {
+        if (editor == null) {
+            return;
+        }
+        if (!newDraft) {
+            cancelEdit();
+            return;
+        }
+        if (editor.getText().isEmpty()) {
+            cancelNewDraft();
+        } else {
+            // 入力内容を失わないよう、新規作成の ESC は確定として扱う
+            commitEdit(editVm);
+        }
+    }
+
+    /** 新規作成中の空のテキストメモを、Undo 履歴を残さず破棄する（改修）。 */
+    private void cancelNewDraft() {
+        TextMemoAnnotation memo = getModel();
+        AnnotationViewModel vm = editVm;
+        removeEditingOverlay();
+        if (vm != null) {
+            vm.cancelNewTextMemo(page, memo);
+        }
+    }
+
     private void commitEdit(AnnotationViewModel vm) {
         if (editor == null) {
             return;
         }
         String newText = editor.getText();
+        boolean draft = newDraft;
+        TextMemoAnnotation memo = getModel();
+        boolean textChanged = !Objects.equals(memo.getText(), newText);
+        // 改修: 本文が変わったら、枠（境界線）を本文に合うサイズへ自動調整する。
+        // 空文字は枠を維持する（新規作成を空のまま確定した場合など）。
+        Rectangle2D fitted = textChanged && !newText.isBlank()
+                ? autoFittedBounds(memo, newText) : null;
         removeEditingOverlay();
-        vm.changeMemoText(getModel(), newText);
+        if (draft) {
+            // 新規作成は本文を直接反映し、「追加」1 Undo としてまとめて登録する（改修）
+            memo.setText(newText);
+            if (fitted != null) {
+                memo.setBounds(fitted);
+            }
+            if (vm != null) {
+                vm.commitNewTextMemo(page, memo);
+            }
+        } else if (vm != null) {
+            // 本文と自動調整後の枠を 1 Undo で登録する
+            vm.changeMemoText(memo, newText, fitted);
+        }
+    }
+
+    /**
+     * 本文に合わせた枠サイズを計算する（改修）。
+     *
+     * <p>幅・高さの両方を本文に合わせる。折り返し幅（回転0/180度は枠の幅、
+     * 90/270度は枠の高さ）は「明示行の最長幅」に合わせて伸縮し、もう一方の寸法は
+     * その幅で折り返した行数に応じた長さにする。伸縮できる範囲はページ内に収まる
+     * 幅までで、それを超える本文は折り返して高さ（90/270度は幅）が伸びる。</p>
+     */
+    private Rectangle2D autoFittedBounds(TextMemoAnnotation memo, String newText) {
+        return autoFittedBounds(memo, newText, maxWrapLength(memo));
+    }
+
+    /** 回転に応じた「折り返し幅の寸法」がページ内で取れる最大値（改修）。 */
+    private double maxWrapLength(TextMemoAnnotation memo) {
+        Rectangle2D b = memo.getBounds();
+        int rotation = Math.floorMod(memo.getRotation(), 360) / 90 * 90;
+        float left = page.getCropBoxX();
+        float bottom = page.getCropBoxY();
+        float right = left + page.getWidth();
+        float top = bottom + page.getHeight();
+        double available = switch (rotation) {
+            // 0度: 左端を固定して右へ広げる
+            case 0 -> right - b.getMinX();
+            // 180度: 右端を固定して左へ広げる
+            case 180 -> b.getMaxX() - left;
+            // 90度: 上端を固定して下へ広げる
+            case 90 -> b.getMaxY() - bottom;
+            // 270度: 下端を固定して上へ広げる
+            case 270 -> top - b.getMinY();
+            default -> right - b.getMinX();
+        };
+        return Math.max(MIN_EDIT_SIZE, available);
+    }
+
+    /**
+     * 本文に合わせた枠サイズを、折り返し幅の上限 {@code maxWrap} で計算する（改修）。
+     */
+    static Rectangle2D autoFittedBounds(TextMemoAnnotation memo, String newText,
+            double maxWrap) {
+        Rectangle2D b = memo.getBounds();
+        int rotation = Math.floorMod(memo.getRotation(), 360) / 90 * 90;
+        boolean sideways = rotation == 90 || rotation == 270;
+        Font font = Font.font(displayFontFamily(memo.getFontFamily()),
+                memo.getFontSize());
+        double extraLineSpacing = memo.getFontSize() * (memo.getLineSpacing() - 1.2);
+
+        // 1) 折り返し幅の寸法を、改行区切りの最長行に合わせて伸縮する
+        double natural = maxExplicitLineWidth(
+                newText.replace("\r\n", "\n").replace('\r', '\n'), font);
+        double wrap = natural > 0
+                // 0.5pt の余裕を持たせ、丸め誤差で意図しない折り返しが起きないようにする
+                ? Math.max(MIN_EDIT_SIZE, Math.min(maxWrap, natural + 0.5))
+                : (sideways ? b.getHeight() : b.getWidth());
+
+        // 2) 折り返し後の行の長さ（画面上の Text と同じレイアウトで測る）
+        Text measure = new Text(newText);
+        measure.setFont(font);
+        measure.setLineSpacing(Math.max(0, extraLineSpacing));
+        measure.setWrappingWidth(Math.max(8, wrap));
+        double extent = Math.max(MIN_EDIT_SIZE, measure.getLayoutBounds().getHeight());
+
+        if (rotation == 90) {
+            // 幅（行の長さ）は右端、高さ（折り返し幅）は上端を固定
+            return new Rectangle2D(b.getMaxX() - extent, b.getMaxY() - wrap,
+                    extent, wrap);
+        }
+        if (rotation == 270) {
+            // 幅（行の長さ）は右端、高さ（折り返し幅）は下端を固定
+            return new Rectangle2D(b.getMaxX() - extent, b.getMinY(),
+                    extent, wrap);
+        }
+        if (rotation == 180) {
+            // 幅（折り返し幅）は右端、高さ（行の長さ）は下端を固定
+            return new Rectangle2D(b.getMaxX() - wrap, b.getMinY(), wrap, extent);
+        }
+        // 0度: 幅（折り返し幅）は左端、高さ（行の長さ）は上端を固定
+        return new Rectangle2D(b.getMinX(), b.getMaxY() - extent, wrap, extent);
+    }
+
+    /** 改行区切りの各行のうち最も広い幅を返す（改修）。 */
+    private static double maxExplicitLineWidth(String text, Font font) {
+        double max = 0;
+        for (String line : text.split("\n", -1)) {
+            Text measure = new Text(line);
+            measure.setFont(font);
+            max = Math.max(max, measure.getLayoutBounds().getWidth());
+        }
+        return max;
     }
 
     private void cancelEdit() {
@@ -524,6 +681,7 @@ public final class TextMemoNode extends AnnotationNode {
         editFrame = null;
         editHost = null;
         editVm = null;
+        newDraft = false;
         resizingHandle = null;
         resizeOriginalUser = null;
         if (done != null && host != null) {

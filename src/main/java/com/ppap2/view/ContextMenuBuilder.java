@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
+import com.ppap2.model.CircleAnnotation;
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.LineEnding;
 import com.ppap2.model.HighlightAnnotation;
@@ -83,6 +84,13 @@ final class ContextMenuBuilder {
         }
         if (menu.getItems().isEmpty()) {
             return null;
+        }
+        // 改修: グループ化されたオブジェクト単体のメニューにも解除を表示する
+        // （複数選択メニュー側にも表示される）
+        if (model.getGroupId().isPresent()) {
+            MenuItem ungroup = new MenuItem("グループ化を解除");
+            ungroup.setOnAction(e -> vm.ungroupSelection(List.of(model)));
+            menu.getItems().add(ungroup);
         }
         // 改修: 設定で有効なときは、全オブジェクトのメニュー末尾に「プロパティ」を追加する
         if (showProperties) {
@@ -183,6 +191,11 @@ final class ContextMenuBuilder {
         Menu colorMenu = colorMenu("色", color -> vm.changeColor(shape, color));
         Menu widthMenu = widthMenu(vm, shape);
         MenuItem duplicate = duplicateItem(shape, vm);
+        // 改修: 円の塗りつぶし色（カラーなし＝塗りつぶさない）
+        Menu fillMenu = shape instanceof CircleAnnotation circle
+                ? colorMenuWithNone("塗りつぶし色",
+                        color -> vm.changeCircleFillColor(circle, color))
+                : null;
         if (withRotate && shape instanceof LineAnnotation line) {
             MenuItem rotate = new MenuItem("15°回転");
             rotate.setOnAction(e -> vm.rotateLine(line));
@@ -199,7 +212,11 @@ final class ContextMenuBuilder {
             menu.getItems().addAll(colorMenu, widthMenu, rotate, noArrow, addArrow,
                     bothArrow, popupNoteItem(shape, vm), duplicate, deleteItem(shape, vm));
         } else {
-            menu.getItems().addAll(colorMenu, widthMenu, popupNoteItem(shape, vm),
+            menu.getItems().add(colorMenu);
+            if (fillMenu != null) {
+                menu.getItems().add(fillMenu);
+            }
+            menu.getItems().addAll(widthMenu, popupNoteItem(shape, vm),
                     duplicate, deleteItem(shape, vm));
         }
     }
@@ -277,6 +294,12 @@ final class ContextMenuBuilder {
             menu.getItems().add(colorMenuForSelection(targets, vm));
         }
 
+        // 円共通: 塗りつぶし色（改修）
+        if (all(targets, CircleAnnotation.class)) {
+            menu.getItems().add(colorMenuWithNone("塗りつぶし色",
+                    color -> vm.changeCircleFillColorAll(targets, color)));
+        }
+
         // テキストメモ共通: 塗りつぶし・境界線
         if (all(targets, TextMemoAnnotation.class)) {
             menu.getItems().add(colorMenuWithNone("塗りつぶし色",
@@ -347,6 +370,18 @@ final class ContextMenuBuilder {
             menu.getItems().add(rotate);
         }
 
+        // 改修: グループ化・グループ化を解除（複数選択時）
+        if (canGroup(targets)) {
+            MenuItem group = new MenuItem("グループ化");
+            group.setOnAction(e -> vm.groupSelection(targets));
+            menu.getItems().add(group);
+        }
+        if (canUngroup(targets)) {
+            MenuItem ungroup = new MenuItem("グループ化を解除");
+            ungroup.setOnAction(e -> vm.ungroupSelection(targets));
+            menu.getItems().add(ungroup);
+        }
+
         // 削除は全type共通
         MenuItem delete = new MenuItem("削除");
         delete.setOnAction(e -> vm.delete(targets));
@@ -375,6 +410,36 @@ final class ContextMenuBuilder {
                     properties);
         }
         return menu;
+    }
+
+    /** 選択全体をグループ化できるか（2件以上かつ全員が同じグループではない・改修）。 */
+    static boolean canGroup(List<? extends PdfAnnotationObject> targets) {
+        if (targets == null || targets.size() < 2) {
+            return false;
+        }
+        java.util.Optional<java.util.UUID> first = targets.get(0).getGroupId();
+        if (first.isEmpty()) {
+            return true;
+        }
+        for (PdfAnnotationObject target : targets) {
+            if (!target.getGroupId().equals(first)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 選択にグループ化されたオブジェクトが含まれるか（グループ化を解除できる・改修）。 */
+    static boolean canUngroup(List<? extends PdfAnnotationObject> targets) {
+        if (targets == null) {
+            return false;
+        }
+        for (PdfAnnotationObject target : targets) {
+            if (target.getGroupId().isPresent()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 全対象が指定型か。 */

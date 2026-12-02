@@ -114,6 +114,71 @@ public final class InkAnnotation extends PdfAnnotationObject {
         super.translate(dx, dy);
     }
 
+    /**
+     * 選択ハンドルのドラッグ用に、外接矩形が {@code target} になるようストロークを
+     * 比例拡縮する（改修）。線幅は変えず、点の位置だけを拡縮する。
+     *
+     * <p>外接矩形はストロークの点から線幅分パディングした値なので、パディングを
+     * 除いた内容範囲を target の内側へ写すことで、再計算後的確に一致させる。</p>
+     */
+    public void scaleTo(Rectangle2D target) {
+        Rectangle2D old = getBounds();
+        double pad = strokeWidth;
+        double oldMinX = old.getMinX() + pad;
+        double oldMinY = old.getMinY() + pad;
+        double oldW = Math.max(0, old.getWidth() - pad * 2);
+        double oldH = Math.max(0, old.getHeight() - pad * 2);
+        double newMinX = target.getMinX() + pad;
+        double newMinY = target.getMinY() + pad;
+        double newW = Math.max(0, target.getWidth() - pad * 2);
+        double newH = Math.max(0, target.getHeight() - pad * 2);
+
+        List<InkStroke> scaled = new ArrayList<>(strokes.size());
+        for (InkStroke s : strokes) {
+            InkStroke t = new InkStroke();
+            for (InkPoint p : s.getPoints()) {
+                // 幅・高さが 0 のストローク（点・水平/垂直線）は中央へ配置する
+                double x = oldW > 1e-6
+                        ? newMinX + (p.getX() - oldMinX) * newW / oldW
+                        : newMinX + newW / 2;
+                double y = oldH > 1e-6
+                        ? newMinY + (p.getY() - oldMinY) * newH / oldH
+                        : newMinY + newH / 2;
+                t.addPoint(new InkPoint(x, y, p.getPressure()));
+            }
+            scaled.add(t);
+        }
+        strokes.clear();
+        strokes.addAll(scaled);
+        setBounds(unionOf(strokes, strokeWidth));
+    }
+
+    /** ストロークの複製を作る（リサイズの Undo 用・改修）。 */
+    public List<InkStroke> copyStrokes() {
+        List<InkStroke> copy = new ArrayList<>(strokes.size());
+        for (InkStroke s : strokes) {
+            InkStroke t = new InkStroke();
+            for (InkPoint p : s.getPoints()) {
+                t.addPoint(new InkPoint(p.getX(), p.getY(), p.getPressure()));
+            }
+            copy.add(t);
+        }
+        return copy;
+    }
+
+    /** ストロークを置き換える（Undo/Redo 用・改修）。外接矩形を再計算する。 */
+    public void replaceStrokes(List<InkStroke> newStrokes) {
+        strokes.clear();
+        for (InkStroke s : newStrokes) {
+            InkStroke t = new InkStroke();
+            for (InkPoint p : s.getPoints()) {
+                t.addPoint(new InkPoint(p.getX(), p.getY(), p.getPressure()));
+            }
+            strokes.add(t);
+        }
+        setBounds(unionOf(strokes, strokeWidth));
+    }
+
     @Override
     protected PdfAnnotationObject copyInternal() {
         InkAnnotation copy = new InkAnnotation(getColor(), strokeWidth, opacity);

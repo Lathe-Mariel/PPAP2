@@ -168,41 +168,68 @@ public final class PdfAnnotationReader {
     // -------------------------------------------------------------- FreeText
 
     private TextMemoAnnotation readTextMemo(PDAnnotation a) {
-        String family = a.getCOSObject().getString(KEY_FONT);
+        COSDictionary dict = a.getCOSObject();
+        String family = dict.getString(KEY_FONT);
         if (!TextMemoAnnotation.FONT_MINCHO.equals(family)) {
             family = TextMemoAnnotation.FONT_GOTHIC;
         }
-        int rotation = a.getCOSObject().getInt(KEY_ROT, 0);
-        // 改修: テキストの色は /DA から読む。境界線の色 /C はテキスト色と別管理のため、
-        // /C はテキスト色として使わない。他ツール製（/DA に色が無い場合）は /C、
-        // 無ければ既定色。
-        // 改修: 境界線の色は /C、塗りつぶしの色は /IC、不透明度は /CA から読む
-        // （キーが無い場合は境界線・塗りつぶしなし・不透明度1）。
-        double opacity = a.getCOSObject().getFloat(COSName.CA, 1f);
-        Color borderColor = colorFromDict(a, COSName.C);
-        // 改修: 他ツール（Acrobat等）は「境界線無し」を /BS << /W 0 >>（境界線幅0）で
-        // 表す。その場合も色があっても境界線は描かない（カラーなしとして読み込む）。
-        if (borderColor != null && borderWidthIsZero(a)) {
-            borderColor = null;
+        int rotation = dict.getInt(KEY_ROT, 0);
+        double opacity = dict.getFloat(COSName.CA, 1f);
+        // 改修: Acrobat の FreeText は色の持ち方が一般的な注釈と異なる。
+        //   /C      = 背景（塗りつぶし）色
+        //   /DAの色 = 境界線色（Acrobat の appearance 再生成で使われる）
+        //   /DSの色 = テキスト色
+        // 旧 PPAP2（PPAP2Font があり /DS が無い）は従来の
+        //   /C=境界線色 /IC=塗りつぶし色 /DA=テキスト色
+        // として読む（既存ファイルの見た目を変えない）。
+        // 旧 PPAP2 は PPAP2Font / PPAP2Rot / PPAP2Line のいずれかを持ち、/DS を持たない。
+        // （古いファイルは PPAP2Font が無い場合もあるため、複数の独自キーで判別する）
+        boolean ppap2Authored = dict.getString(KEY_FONT) != null
+                || dict.containsKey(KEY_ROT)
+                || dict.containsKey(KEY_LINE_SPACING);
+        boolean legacyPpap = ppap2Authored && dict.getString(COSName.DS) == null;
+        Color textColor;
+        Color fillColor;
+        Color borderColor;
+        if (legacyPpap) {
+            borderColor = colorFromDict(a, COSName.C);
+            if (borderColor != null && borderWidthIsZero(a)) {
+                borderColor = null;
+            }
+            fillColor = fillColorOf(a);
+            textColor = textColorFromDa(a,
+                    colorOf(a, TextMemoAnnotation.DEFAULT_COLOR));
+        } else {
+            fillColor = backgroundOf(a);
+            borderColor = borderWidthIsZero(a)
+                    ? null : lastNonStrokingColorFromDa(dict.getString(COSName.DA));
+            textColor = colorFromDs(a);
+            if (textColor == null) {
+                textColor = lastNonStrokingColorFromDa(dict.getString(COSName.DA));
+            }
+            if (textColor == null) {
+                textColor = colorOf(a, TextMemoAnnotation.DEFAULT_COLOR);
+            }
         }
-        // 改修: 境界線スタイルはカスタムキーから読む。キーが無い旧ファイルは
-        // 境界線色があれば実線（旧既定）として復元し、見た目を変えない。
-        TextMemoAnnotation.BorderStyle borderStyle =
-                TextMemoAnnotation.BorderStyle.of(a.getCOSObject().getString(KEY_BORDER_STYLE));
-        if (a.getCOSObject().getString(KEY_BORDER_STYLE) == null
-                && borderColor != null) {
-            borderStyle = TextMemoAnnotation.BorderStyle.SOLID;
-        }
-        float lineSpacing = a.getCOSObject().getFloat(KEY_LINE_SPACING,
+        // 改修: 境界線スタイルはカスタムキーを優先し、無い場合は標準の /BS から
+        // 推定する（Acrobat 等が設定した「境界線スタイル」を画面へ反映する）。
+        // 境界線色が無い（または /BS /W 0）場合は「境界線なし」。
+        String customStyle = dict.getString(KEY_BORDER_STYLE);
+        TextMemoAnnotation.BorderStyle borderStyle = customStyle != null
+                ? TextMemoAnnotation.BorderStyle.of(customStyle)
+                : borderColor == null
+                        ? TextMemoAnnotation.BorderStyle.NONE
+                        : standardBorderStyleOf(a);
+        float lineSpacing = dict.getFloat(KEY_LINE_SPACING,
                 (float) TextMemoAnnotation.DEFAULT_LINE_SPACING);
         return new TextMemoAnnotation(a, toBounds(a.getRectangle()),
-                textColorFromDa(a, colorOf(a, TextMemoAnnotation.DEFAULT_COLOR)),
+                textColor,
                 orEmpty(a.getContents()),
                 family,
                 fontSizeFromDa(a),
                 rotation,
                 opacity <= 0 ? 1.0 : Math.min(1, opacity),
-                fillColorOf(a),
+                fillColor,
                 borderColor,
                 borderStyle,
                 lineSpacing);
@@ -219,6 +246,34 @@ public final class PdfAnnotationReader {
     }
 
     /**
+     * 標準の /BS（境界線スタイル辞書）から PPAP2 の境界線スタイルを推定する（改修）。
+     *
+     * <p>Acrobat 等が設定した「境界線スタイル」プロパティを画面表示へ反映する。
+     * /S が破線（D）の場合は /D のダッシュ数から破線・一点鎖線・二点鎖線を判別する。</p>
+     */
+    private static TextMemoAnnotation.BorderStyle standardBorderStyleOf(
+            PDAnnotation a) {
+        if (!(a.getCOSObject().getDictionaryObject(COSName.BS)
+                instanceof COSDictionary bs)) {
+            // /BS が無い場合は PDF の既定（実線）
+            return TextMemoAnnotation.BorderStyle.SOLID;
+        }
+        String style = new PDBorderStyleDictionary(bs).getStyle();
+        if (!PDBorderStyleDictionary.STYLE_DASHED.equals(style)) {
+            return TextMemoAnnotation.BorderStyle.SOLID;
+        }
+        COSArray dash = bs.getCOSArray(COSName.D);
+        int count = dash == null ? 0 : dash.size();
+        if (count >= 6) {
+            return TextMemoAnnotation.BorderStyle.DASH_DOT_DOT;
+        }
+        if (count >= 4) {
+            return TextMemoAnnotation.BorderStyle.DASH_DOT;
+        }
+        return TextMemoAnnotation.BorderStyle.DASH;
+    }
+
+    /**
      * 塗りつぶし色（/IC）を読む。他ツール（Acrobat等）は「塗りつぶし無し」を
      * /ca（塗りつぶし不透明度）≒0 と /IC の組で表すため、その場合はカラーなし
      * （null）として読み込む（改修: 読み込んだPDFのテキストオブジェクトの
@@ -231,6 +286,41 @@ public final class PdfAnnotationReader {
         }
         float fillOpacity = a.getCOSObject().getFloat(KEY_FILL_OPACITY, 1f);
         return fillOpacity < NO_FILL_OPACITY_THRESHOLD ? null : fill;
+    }
+
+    /**
+     * Acrobat の FreeText の背景色を読む（改修）。Acrobat は /C を背景（塗りつぶし）
+     * 色として扱う（/IC は FreeText の仕様外のため、無ければ /IC を代替に使う）。
+     * /ca（塗りつぶし不透明度）≒0 は「塗りつぶしなし」。
+     */
+    private static Color backgroundOf(PDAnnotation a) {
+        Color fill = colorFromDict(a, COSName.C);
+        if (fill == null) {
+            fill = colorFromDict(a, COSName.IC);
+        }
+        if (fill == null) {
+            return null;
+        }
+        float fillOpacity = a.getCOSObject().getFloat(KEY_FILL_OPACITY, 1f);
+        return fillOpacity < NO_FILL_OPACITY_THRESHOLD ? null : fill;
+    }
+
+    /**
+     * 既定スタイル文字列 /DS の color（#RRGGBB）を読む（改修）。
+     * Acrobat は FreeText のテキスト色に /DS の色を優先する。
+     */
+    private static Color colorFromDs(PDAnnotation a) {
+        String ds = a.getCOSObject().getString(COSName.DS);
+        if (ds == null) {
+            return null;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("color\\s*:\\s*#([0-9a-fA-F]{6})").matcher(ds);
+        if (!m.find()) {
+            return null;
+        }
+        int rgb = Integer.parseInt(m.group(1), 16);
+        return Color.rgb((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
     }
 
     /** annotation 辞書の RGB 色配列（/C・/IC）をJavaFX Colorへ。無ければ null。 */
@@ -292,6 +382,50 @@ public final class PdfAnnotationReader {
             // 値が数値でないDA（色を持たない）→ 代替色
         }
         return fallback;
+    }
+
+    /**
+     * /DA に現れる最後の非ストローク色（rg/g/k）を返す（改修）。無ければ null。
+     *
+     * <p>Acrobat は FreeText の appearance を再生成するとき、/DA の最後の
+     * 非ストローク色を境界線の色として使う（PDFBox の FreeText ハンドラと同様）。</p>
+     */
+    private static Color lastNonStrokingColorFromDa(String da) {
+        if (da == null || da.isBlank()) {
+            return null;
+        }
+        String[] tokens = da.split("[\\s\\[\\]()/]+");
+        Color color = null;
+        for (int i = 0; i < tokens.length; i++) {
+            try {
+                switch (tokens[i]) {
+                    case "rg" -> color = Color.rgb(
+                            (int) Math.round(clamp01(Float.parseFloat(tokens[i - 3])) * 255),
+                            (int) Math.round(clamp01(Float.parseFloat(tokens[i - 2])) * 255),
+                            (int) Math.round(clamp01(Float.parseFloat(tokens[i - 1])) * 255));
+                    case "g" -> {
+                        int gray = (int) Math.round(
+                                clamp01(Float.parseFloat(tokens[i - 1])) * 255);
+                        color = Color.rgb(gray, gray, gray);
+                    }
+                    case "k" -> {
+                        float c = (float) clamp01(Float.parseFloat(tokens[i - 4]));
+                        float m = (float) clamp01(Float.parseFloat(tokens[i - 3]));
+                        float y = (float) clamp01(Float.parseFloat(tokens[i - 2]));
+                        float kk = (float) clamp01(Float.parseFloat(tokens[i - 1]));
+                        color = Color.rgb(
+                                (int) Math.round(255 * (1 - Math.min(1, c + kk))),
+                                (int) Math.round(255 * (1 - Math.min(1, m + kk))),
+                                (int) Math.round(255 * (1 - Math.min(1, y + kk))));
+                    }
+                    default -> {
+                    }
+                }
+            } catch (RuntimeException ignore) {
+                // 数値でないトークンは無視して次の色演算子を探す
+            }
+        }
+        return color;
     }
 
     /** DA文字列 "/Helv 12 Tf 1 0 0 rg"（旧: "/F1 12 Tf ..."）からフォントサイズを取り出す。 */
@@ -511,8 +645,9 @@ public final class PdfAnnotationReader {
     }
 
     private CircleAnnotation readCircle(PDAnnotation a) {
+        // 改修: 塗りつぶし色は /IC（Acrobat の「塗りつぶし色」）から読む
         CircleAnnotation circle = new CircleAnnotation(a, toBounds(a.getRectangle()),
-                colorOf(a, Color.RED), borderWidthOf(a), opacityOf(a));
+                colorOf(a, Color.RED), borderWidthOf(a), opacityOf(a), fillColorOf(a));
         circle.initPopupNote(orEmpty(a.getContents()));
         return circle;
     }

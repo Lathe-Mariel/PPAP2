@@ -28,6 +28,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -88,12 +89,25 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
      * @param summary    一覧に表示する補足（本文・行数など。無い場合は空文字列）
      */
     public record AnnotationEntry(int pageIndex, PdfAnnotationObject annotation,
-            String typeLabel, String summary, boolean deleted) {
+            String typeLabel, String summary, boolean deleted,
+            List<PdfAnnotationObject> members) {
 
         /** 通常の（存在する）annotation の行。 */
         public AnnotationEntry(int pageIndex, PdfAnnotationObject annotation,
                 String typeLabel, String summary) {
             this(pageIndex, annotation, typeLabel, summary, false);
+        }
+
+        /** 単体 annotation の行（メンバーは自分自身）。 */
+        public AnnotationEntry(int pageIndex, PdfAnnotationObject annotation,
+                String typeLabel, String summary, boolean deleted) {
+            this(pageIndex, annotation, typeLabel, summary, deleted,
+                    List.of(annotation));
+        }
+
+        /** グループの行か（複数メンバー）。 */
+        public boolean isGroup() {
+            return members.size() > 1;
         }
     }
 
@@ -307,6 +321,12 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
 
     /** 削除の取り消し（RESTORE）の Undo/Redo を削除一覧へ反映する（改修）。 */
     private void trackRestoreCancel(UndoableCommand command) {
+        if (command instanceof CompositeCommand composite) {
+            for (UndoableCommand child : composite.getCommands()) {
+                trackRestoreCancel(child);
+            }
+            return;
+        }
         if (!(command instanceof CancelWorkCommand cancel)
                 || cancel.getMode() != CancelWorkCommand.Mode.RESTORE) {
             return;
@@ -325,6 +345,12 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
 
     /** REVERT で差し替えたモデルを「作業取り消し済み」として記録する（改修）。 */
     private void registerCanceled(UndoableCommand command) {
+        if (command instanceof CompositeCommand composite) {
+            for (UndoableCommand child : composite.getCommands()) {
+                registerCanceled(child);
+            }
+            return;
+        }
         if (!(command instanceof CancelWorkCommand cancel)
                 || cancel.getMode() != CancelWorkCommand.Mode.REVERT) {
             return;
@@ -386,7 +412,7 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             return false;
         }
         for (AnnotationEntry entry : workItems) {
-            if (!entry.deleted() && entry.annotation() == annotation) {
+            if (!entry.deleted() && entry.members().contains(annotation)) {
                 return true;
             }
         }
@@ -445,12 +471,31 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         deletedAnnotations.values().removeIf(e -> isPresent(doc, e.annotation()));
 
         List<AnnotationEntry> entries = new ArrayList<>();
+        // 改修: グループ化された annotation は作業一覧でも1つの行にまとめる
+        Set<UUID> emittedGroups = new LinkedHashSet<>();
         for (int i = 0; i < doc.getPageCount(); i++) {
-            for (PdfAnnotationObject a : doc.getPage(i).getAnnotations()) {
-                if (!(a instanceof UnsupportedAnnotation)
-                        && !canceledAnnotations.contains(a) && isEditedOrCreated(a)) {
-                    entries.add(new AnnotationEntry(i, a, entryTypeLabel(a), entrySummary(a)));
+            PdfPage page = doc.getPage(i);
+            for (PdfAnnotationObject a : page.getAnnotations()) {
+                if (a instanceof UnsupportedAnnotation) {
+                    continue;
                 }
+                UUID groupId = a.getGroupId().orElse(null);
+                if (groupId != null) {
+                    // グループ化はセッション内の編集操作なので、メンバーが未編集でも
+                    // 作業一覧に1行として表示する（改修）
+                    if (!emittedGroups.add(groupId)) {
+                        continue;
+                    }
+                    List<PdfAnnotationObject> members = groupMembers(page, groupId);
+                    entries.add(new AnnotationEntry(i, a, "グループ",
+                            groupSummary(members), false, members));
+                    continue;
+                }
+                if (canceledAnnotations.contains(a) || !isEditedOrCreated(a)) {
+                    continue;
+                }
+                entries.add(new AnnotationEntry(i, a, entryTypeLabel(a),
+                        entrySummary(a)));
             }
         }
         // 削除されたオブジェクトも作業一覧に表示する（改修）
@@ -460,12 +505,52 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
                     || deleted.annotation() instanceof UnsupportedAnnotation) {
                 continue;
             }
-            entries.add(new AnnotationEntry(pageIndex, deleted.annotation(),
-                    entryTypeLabel(deleted.annotation()), entrySummary(deleted.annotation()),
-                    true));
+            UUID groupId = deleted.annotation().getGroupId().orElse(null);
+            if (groupId != null) {
+                // 存在するグループの行があればそちらに含める（重複させない）
+                if (!emittedGroups.add(groupId)) {
+                    continue;
+                }
+                List<PdfAnnotationObject> members = new ArrayList<>();
+                for (DeletedEntry member : deletedAnnotations.values()) {
+                    if (member.annotation().getGroupId()
+                            .filter(groupId::equals).isPresent()) {
+                        members.add(member.annotation());
+                    }
+                }
+                entries.add(new AnnotationEntry(pageIndex, deleted.annotation(),
+                        "グループ", groupSummary(members), true, members));
+            } else {
+                entries.add(new AnnotationEntry(pageIndex, deleted.annotation(),
+                        entryTypeLabel(deleted.annotation()),
+                        entrySummary(deleted.annotation()), true));
+            }
         }
         entries.sort(Comparator.comparingInt(AnnotationEntry::pageIndex));
         workItems.setAll(entries);
+    }
+
+    /** ページ上の指定グループの構成メンバー（改修）。 */
+    private static List<PdfAnnotationObject> groupMembers(PdfPage page, UUID groupId) {
+        List<PdfAnnotationObject> members = new ArrayList<>();
+        for (PdfAnnotationObject annotation : page.getAnnotations()) {
+            if (annotation.getGroupId().filter(groupId::equals).isPresent()) {
+                members.add(annotation);
+            }
+        }
+        return members;
+    }
+
+    /** グループ行の概要（件数と種別・改修）。 */
+    private static String groupSummary(List<PdfAnnotationObject> members) {
+        List<String> types = new ArrayList<>();
+        for (PdfAnnotationObject annotation : members) {
+            String label = entryTypeLabel(annotation);
+            if (!types.contains(label)) {
+                types.add(label);
+            }
+        }
+        return members.size() + "件（" + String.join("・", types) + "）";
     }
 
     /**
@@ -549,6 +634,15 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             return;
         }
         annotations.select(null, null);
+        // 改修: グループの行は、構成メンバー全体に対して取り消しを行う
+        if (entry.isGroup()) {
+            if (entry.deleted()) {
+                restoreDeletedGroup(entry, doc);
+            } else {
+                cancelGroupWorkItem(entry);
+            }
+            return;
+        }
         if (entry.deleted()) {
             DeletedEntry deleted = deletedAnnotations.get(entry.annotation());
             PdfPage page = deleted != null ? deleted.page()
@@ -583,6 +677,62 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             return null;
         }
         return doc.getPage(pageIndex);
+    }
+
+    /** グループ行の「取り消し」: 生成物は削除、既存物は作業前へ戻す（改修）。 */
+    private void cancelGroupWorkItem(AnnotationEntry entry) {
+        List<UndoableCommand> commands = new ArrayList<>();
+        for (PdfAnnotationObject member : entry.members()) {
+            PdfPage page = pageOf(member);
+            if (page == null) {
+                continue;
+            }
+            if (createdAnnotations.contains(member)) {
+                commands.add(CancelWorkCommand.delete(page, member));
+            } else {
+                PdfAnnotationObject snapshot = originalSnapshots.get(member);
+                if (snapshot != null && !member.sameState(snapshot)) {
+                    commands.add(CancelWorkCommand.revert(page, member, snapshot));
+                }
+            }
+        }
+        executeCancelCommands(commands);
+    }
+
+    /** 削除されたグループ行の「取り消し」: 全メンバーを元の位置へ戻す（改修）。 */
+    private void restoreDeletedGroup(AnnotationEntry entry, PdfDocument doc) {
+        List<DeletedEntry> deletedMembers = new ArrayList<>();
+        for (PdfAnnotationObject member : entry.members()) {
+            DeletedEntry deleted = deletedAnnotations.get(member);
+            if (deleted != null) {
+                deletedMembers.add(deleted);
+            }
+        }
+        // 同じページ内では後ろの位置から戻し、挿入位置のずれを防ぐ
+        deletedMembers.sort((a, b) -> {
+            int pageA = doc.getPages().indexOf(a.page());
+            int pageB = doc.getPages().indexOf(b.page());
+            if (pageA != pageB) {
+                return Integer.compare(pageA, pageB);
+            }
+            return Integer.compare(b.position(), a.position());
+        });
+        List<UndoableCommand> commands = new ArrayList<>();
+        for (DeletedEntry deleted : deletedMembers) {
+            commands.add(CancelWorkCommand.restore(deleted.page(),
+                    deleted.annotation(), deleted.position()));
+        }
+        executeCancelCommands(commands);
+    }
+
+    /** 複数の取り消しコマンドを1 Undo として実行する（改修）。 */
+    private void executeCancelCommands(List<UndoableCommand> commands) {
+        if (commands.isEmpty()) {
+            return;
+        }
+        undoManager.execute(commands.size() == 1
+                ? commands.get(0)
+                : new CompositeCommand("取り消し", commands));
     }
 
     /**
@@ -632,10 +782,16 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
                 continue;
             }
             PdfPage page = doc.getPage(entry.pageIndex());
-            if (!page.getAnnotations().contains(entry.annotation())) {
+            boolean added = false;
+            for (PdfAnnotationObject member : entry.members()) {
+                if (page.getAnnotations().contains(member)) {
+                    targets.add(member);
+                    added = true;
+                }
+            }
+            if (!added) {
                 continue;
             }
-            targets.add(entry.annotation());
             if (firstPage == null) {
                 firstPage = page;
             }
@@ -706,11 +862,11 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             return null;
         }
         // グループ選択では複数行が該当するため、既に選ばれている行を優先して維持する
-        if (current != null && selection.contains(current.annotation())) {
+        if (current != null && current.members().stream().anyMatch(selection::contains)) {
             return current;
         }
         for (AnnotationEntry entry : entries) {
-            if (selection.contains(entry.annotation())) {
+            if (entry.members().stream().anyMatch(selection::contains)) {
                 return entry;
             }
         }
@@ -731,7 +887,7 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             return result;
         }
         for (AnnotationEntry entry : entries) {
-            if (selection.contains(entry.annotation())) {
+            if (entry.members().stream().anyMatch(selection::contains)) {
                 result.add(entry);
             }
         }

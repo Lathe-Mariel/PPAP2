@@ -22,8 +22,10 @@ import java.io.File;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.ppap2.model.LineEnding;
 import com.ppap2.model.CircleAnnotation;
@@ -170,6 +172,10 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     /** 描き途中の投げ縄の頂点列（表示空間）。 */
     private final List<Point2D> lassoPoints = new ArrayList<>();
     private boolean lassoing;
+    /** 投げ縄の追加選択（Shift 押下）か（改修）。 */
+    private boolean lassoAdditive;
+    /** 追加選択の基準となる投げ縄開始時の選択（改修）。 */
+    private List<PdfAnnotationObject> lassoBaseSelection = List.of();
 
     // --- Text Select（仕様10）のドラッグ状態 ---
     private boolean textSelecting;
@@ -206,6 +212,11 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     // --- リサイズ（改修: 画像・四角・円・直線・テキストメモのハンドルドラッグで拡大縮小） ---
     /** リサイズ中の画像。 */
     private ImageAnnotation resizingImage;
+    /** リサイズ中の手書き（Ink・改修: ハンドルドラッグでストロークを拡縮）。 */
+    private InkAnnotation resizingInk;
+    /** 手書きのドラッグ開始時のストローク（Undo 用）と外接矩形。 */
+    private List<InkStroke> inkOriginalStrokes;
+    private Rectangle2D inkOriginalBounds;
     /** リサイズ中のオブジェクト（四角・円・直線・テキストメモ）。 */
     private PdfAnnotationObject resizingShape;
     /** リサイズ中のハイライト（改修: 長さ変更）。 */
@@ -506,9 +517,11 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 && !tool.isHighlightTool() && !tool.isPenTool()) {
             return;
         }
-        // 投げ縄で複数選択している場合は、選択全体に共通するメニューを表示する
+        // 複数選択している場合は、選択全体に共通するメニューを表示する
+        // （投げ縄だけでなく、選択ツールの Shift+クリックによる複数選択も含む・改修）
         List<PdfAnnotationObject> selected = selectionOnPage();
-        if (tool == ToolType.LASSO && selected.size() > 1 && selected.contains(model)) {
+        if ((tool == ToolType.LASSO || tool == ToolType.SELECT)
+                && selected.size() > 1 && selected.contains(model)) {
             showSelectionContextMenu(selected, node, screenX, screenY);
             return;
         }
@@ -596,10 +609,21 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             if (lastMouseCtrlDown) {
                 return;
             }
-            // 改修: バウンディングボックス内の右クリック → その annotation の
-            // 編集メニュー（showContextMenu で選択とメニュー表示を行う）
+            // 改修: 選択ツールで複数選択している場合は、選択中のオブジェクトまたは
+            // 余白の右クリックで選択全体の共通メニュー（グループ化など）を表示する。
+            // 未選択のオブジェクト上では、そのオブジェクトのメニューを優先する。
             PdfAnnotationObject hit = hitTest.hitTest(
                     page.getAnnotations(), page, toDisplay(e));
+            if (tool == ToolType.SELECT) {
+                List<PdfAnnotationObject> selected = selectionOnPage();
+                if (selected.size() > 1
+                        && (hit == null || selected.contains(hit))) {
+                    showSelectionContextMenu(selected, pageNode, e);
+                    return;
+                }
+            }
+            // 改修: バウンディングボックス内の右クリック → その annotation の
+            // 編集メニュー（showContextMenu で選択とメニュー表示を行う）
             AnnotationNode node = hit == null ? null : nodes.get(hit);
             if (hit != null && node != null) {
                 showContextMenu(hit, node, e);
@@ -672,7 +696,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         if (node == null
                 || tools.getSelectedTool() != ToolType.SELECT
                 || e.getButton() != MouseButton.PRIMARY
-                || e.isControlDown()) {
+                || e.isControlDown() || e.isShiftDown()) {
             return;
         }
         selectHoldModel = model;
@@ -745,8 +769,16 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             e.consume();
             return;
         }
-        // 改修: テキストメモ選択中に他のツールを使ったら、テキストメモの選択を解除する
-        if (tools.getSelectedTool() != ToolType.SELECT) {
+        // 改修: テキストメモ選択中に他のツールを使ったら、テキストメモの選択を解除する。
+        // ただし投げ縄ツールで選択矩形内のドラッグ移動を始める場合は、選択全体
+        // （テキストメモを含む）をそのまま移動できるよう解除しない。
+        boolean lassoAdditive = tools.getSelectedTool() == ToolType.LASSO
+                && e.isShiftDown();
+        boolean lassoMoveStart = tools.getSelectedTool() == ToolType.LASSO
+                && e.getButton() == MouseButton.PRIMARY && !lassoAdditive
+                && hitMoveableSelected(toDisplay(e)) != null;
+        if (tools.getSelectedTool() != ToolType.SELECT
+                && !lassoMoveStart && !lassoAdditive) {
             annotations.deselectTextMemos();
         }
         owner.requestFocusForViewer();
@@ -765,6 +797,25 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         Point2D display = toDisplay(e);
         switch (tools.getSelectedTool()) {
             case SELECT -> {
+                // 改修: Shift+クリックは選択の追加／解除。何もない場所では
+                // 選択を解除せず維持する（複数選択を組み立てやすくする）。
+                if (e.isShiftDown()) {
+                    PdfAnnotationObject shiftHit = hitTest.hitTest(
+                            page.getAnnotations(), page, display);
+                    if (e.getClickCount() == 1 && shiftHit != null) {
+                        annotations.toggleSelection(shiftHit, page);
+                        if (annotations.isSelected(shiftHit) && isMoveable(shiftHit)) {
+                            // 追加後は選択全体をドラッグで移動できるようにする
+                            moveTargets = List.copyOf(annotations.getSelection());
+                            lastDisplay = display;
+                            totalUserDx = 0;
+                            totalUserDy = 0;
+                            dragMoved = false;
+                        }
+                    }
+                    e.consume();
+                    return;
+                }
                 // 改修: 対象オブジェクトのバウンディングボックス内をクリックしたら
                 // その annotation を選択する（アノテーションそのものをクリックした
                 // 場合は先にノード側の pressed で選択されるため、ここはバウンディング
@@ -789,7 +840,26 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                     beginSelectHold(hit, nodes.get(hit), e);
                 }
             }
-            case LASSO -> beginLasso(display);
+            case LASSO -> {
+                // 改修: Shift 押下時は、既存の選択を保持したまま投げ縄で追加選択する。
+                if (lassoAdditive) {
+                    beginLasso(display, true);
+                    break;
+                }
+                // 改修: 選択済みオブジェクトの矩形範囲内で押した場合は、投げ縄を
+                // 開始せず選択全体のドラッグ移動にする（複数選択もまとめて移動）。
+                // 未選択オブジェクト・余白からは従来どおり投げ縄を開始する。
+                PdfAnnotationObject hit = hitMoveableSelected(display);
+                if (hit != null && isMoveable(hit)) {
+                    moveTargets = List.copyOf(annotations.getSelection());
+                    lastDisplay = display;
+                    totalUserDx = 0;
+                    totalUserDy = 0;
+                    dragMoved = false;
+                } else {
+                    beginLasso(display, false);
+                }
+            }
             case COMMENT -> {
                 // 改修: 生成済みコメントが選択されている状態で何もない場所を
                 // クリックした場合は、新たなコメントを生成せず選択解除だけを行う。
@@ -1214,10 +1284,12 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         TextMemoAnnotation memo = new TextMemoAnnotation(userRect, "", tools.getColor(),
                 tools.getMemoFontFamily(), (float) tools.getMemoFontSize(),
                 tools.getMemoLineSpacing());
-        annotations.addTextMemo(page, memo);
+        // 改修: 編集確定までは Undo 履歴へ登録せず、未入力のまま ESC で
+        // 取り消された場合に空のテキストボックスを残さない
+        annotations.beginTextMemo(page, memo);
         AnnotationNode node = nodes.get(memo);
         if (node instanceof TextMemoNode memoNode) {
-            memoNode.startEdit(annotations);
+            memoNode.startEdit(annotations, true);
         }
     }
 
@@ -1232,14 +1304,20 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     // ---------------------------------------------------------------- lasso
 
     /** 投げ縄選択の開始（改修: 自由曲線で囲んだ annotation をまとめて選択）。 */
-    private void beginLasso(Point2D display) {
+    private void beginLasso(Point2D display, boolean additive) {
+        lassoAdditive = additive;
+        lassoBaseSelection = additive
+                ? List.copyOf(annotations.getSelection()) : List.of();
         lassoing = true;
         lassoPoints.add(display);
         lassoPreview.getElements().clear();
         lassoPreview.getElements().add(new MoveTo(display.getX(), display.getY()));
         lassoPreview.setVisible(true);
-        // 新しい投げ縄操作の開始時に既存の選択を解除する
-        annotations.select(null, null);
+        // 通常の投げ縄は新しい操作の開始時に既存の選択を解除する。
+        // Shift 押下時は既存の選択を保持したまま追加選択する（改修）。
+        if (!additive) {
+            annotations.select(null, null);
+        }
     }
 
     /** 投げ縄の頂点を追加してプレビューを更新（近すぎる点は間引く）。 */
@@ -1263,8 +1341,30 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         List<Point2D> polygon = List.copyOf(lassoPoints);
         lassoPoints.clear();
         lassoing = false;
-        annotations.selectMultiple(
-                hitTest.lassoHits(page.getAnnotations(), page, polygon, objectGeometry), page);
+        List<PdfAnnotationObject> hits = hitTest.lassoHits(
+                page.getAnnotations(), page, polygon, objectGeometry);
+        if (lassoAdditive) {
+            // 改修: Shift 押下時は既存の選択と投げ縄で新たに触れたものを合わせる
+            annotations.selectMultiple(
+                    unionSelection(lassoBaseSelection, hits), page);
+        } else {
+            annotations.selectMultiple(hits, page);
+        }
+        lassoAdditive = false;
+        lassoBaseSelection = List.of();
+    }
+
+    /** 投げ縄の追加選択で、既存選択と新しいヒットを重複なくまとめる（改修）。 */
+    static List<PdfAnnotationObject> unionSelection(List<PdfAnnotationObject> base,
+            List<PdfAnnotationObject> hits) {
+        Set<PdfAnnotationObject> union = new LinkedHashSet<>();
+        if (base != null) {
+            union.addAll(base);
+        }
+        if (hits != null) {
+            union.addAll(hits);
+        }
+        return new ArrayList<>(union);
     }
 
     /** 直線・四角・円・矢印ツールか（改修: 選択中 annotation のドラッグ移動・選択解除に対応）。 */
@@ -1287,8 +1387,22 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             e.consume();
             return;
         }
-        // 改修: テキストメモ選択中に他のツールを使ったら、テキストメモの選択を解除する
-        if (tools.getSelectedTool() != ToolType.SELECT) {
+        // 改修: 右クリックはコンテキストメニュー用。ここで選択を変更すると
+        // Shift+クリックで作った複数選択が崩れ、「グループ化」が出なくなるため、
+        // 選択は変更しない（メニュー表示側で必要なら対象を選択する）。
+        if (e.getButton() != MouseButton.PRIMARY) {
+            return;
+        }
+        // 改修: テキストメモ選択中に他のツールを使ったら、テキストメモの選択を解除する。
+        // ただし投げ縄ツールで選択矩形内のドラッグ移動を始める場合は、選択全体
+        // （テキストメモを含む）をそのまま移動できるよう解除しない。
+        boolean lassoAdditive = tools.getSelectedTool() == ToolType.LASSO
+                && e.isShiftDown();
+        boolean lassoMoveStart = tools.getSelectedTool() == ToolType.LASSO
+                && e.getButton() == MouseButton.PRIMARY && !lassoAdditive
+                && hitMoveableSelected(toDisplay(e)) != null;
+        if (tools.getSelectedTool() != ToolType.SELECT
+                && !lassoMoveStart && !lassoAdditive) {
             annotations.deselectTextMemos();
         }
         owner.requestFocusForViewer();
@@ -1339,6 +1453,21 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 e.consume();
                 return;
             }
+            // 改修: 投げ縄ツールでは、選択済みの移動可能なオブジェクトの
+            // 矩形範囲内を押したら、ノードの実形状に関係なく選択全体の移動を開始する
+            if (tools.getSelectedTool() == ToolType.LASSO
+                    && e.getButton() == MouseButton.PRIMARY && !lassoAdditive) {
+                PdfAnnotationObject rectHit = hitMoveableSelected(toDisplay(e));
+                if (rectHit != null) {
+                    moveTargets = List.copyOf(annotations.getSelection());
+                    lastDisplay = toDisplay(e);
+                    totalUserDx = 0;
+                    totalUserDy = 0;
+                    dragMoved = false;
+                    e.consume();
+                    return;
+                }
+            }
             // 改修: 四角・円・直線・矢印ツール選択中は、選択中の annotation をドラッグで
             // 移動できる（Selectツールと同じ移動操作）。右クリックは除く。
             if (isShapeCreateToolWithMove() && e.getButton() == MouseButton.PRIMARY
@@ -1362,6 +1491,24 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         if (e.isControlDown() && node instanceof ShapeNode shape
                 && shape.isInteriorHit(e.getTarget())) {
             annotations.select(null, null);
+            e.consume();
+            return;
+        }
+        // 改修: Shift+クリックで選択へ追加／解除する（Selectツール）。
+        // 選択済みのオブジェクトをShift+クリックすると選択から外れる。
+        if (e.isShiftDown()) {
+            // ダブルクリックの2回目で追加→解除が往復しないよう、単クリック時だけトグルする
+            if (e.getClickCount() == 1) {
+                annotations.toggleSelection(model, page);
+                if (annotations.isSelected(model) && isMoveable(model)) {
+                    // 追加後は選択全体をドラッグで移動できるようにする
+                    moveTargets = List.copyOf(annotations.getSelection());
+                    lastDisplay = toDisplay(e);
+                    totalUserDx = 0;
+                    totalUserDy = 0;
+                    dragMoved = false;
+                }
+            }
             e.consume();
             return;
         }
@@ -1389,6 +1536,11 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
         if (resizingImage != null) {
             updateImageResize(e);
+            e.consume();
+            return;
+        }
+        if (resizingInk != null) {
+            updateInkResize(e);
             e.consume();
             return;
         }
@@ -1441,6 +1593,11 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             e.consume();
             return;
         }
+        if (resizingInk != null) {
+            finishInkResize();
+            e.consume();
+            return;
+        }
         if (resizingShape != null) {
             finishShapeResize();
             e.consume();
@@ -1466,7 +1623,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     @Override
     public void clicked(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
-        if (e.getClickCount() == 2 && tools.getSelectedTool() == ToolType.SELECT
+        if (e.getClickCount() == 2 && !e.isShiftDown()
+                && tools.getSelectedTool() == ToolType.SELECT
                 && model instanceof TextMemoAnnotation
                 && node instanceof TextMemoNode memoNode) {
             memoNode.startEdit(annotations);
@@ -1502,7 +1660,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         if (!(model instanceof ImageAnnotation)
                 && !(model instanceof com.ppap2.model.ShapeAnnotation)
                 && !(model instanceof TextMemoAnnotation)
-                && !(model instanceof HighlightAnnotation)) {
+                && !(model instanceof HighlightAnnotation)
+                && !(model instanceof InkAnnotation)) {
             return false;
         }
         moveTargets = List.of();
@@ -1535,6 +1694,13 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             Point2D endpointDisplay = PageCoordinateMapper.toDisplay(
                     endpoint.getX(), endpoint.getY(), page);
             lineResizeOffset = toDisplay(e).subtract(endpointDisplay);
+        } else if (model instanceof InkAnnotation ink) {
+            // 改修: 手書きはストロークの点列を拡縮する（Undo 用に点列を複製）
+            resizingInk = ink;
+            resizeStartDisplay = PageCoordinateMapper.rectToDisplay(
+                    model.getBounds(), page);
+            inkOriginalStrokes = ink.copyStrokes();
+            inkOriginalBounds = ink.getBounds();
         } else {
             // 四角・円・テキストメモは bounds のリサイズ（対角アンカー固定）
             resizingShape = model;
@@ -1636,6 +1802,46 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
     }
 
+    /** 手書き（Ink）リサイズのドラッグ中: 対角（アンカー）を固定して
+     * ストローク全体を比例拡縮する（縦横比は自由・改修）。 */
+    private void updateInkResize(MouseEvent e) {
+        if (resizingInk == null || resizeStartDisplay == null) {
+            return;
+        }
+        Point2D mouse = toDisplay(e);
+        Rectangle2D start = resizeStartDisplay;
+        boolean left = resizeHandle == ResizeHandle.TOP_LEFT
+                || resizeHandle == ResizeHandle.BOTTOM_LEFT;
+        boolean top = resizeHandle == ResizeHandle.TOP_LEFT
+                || resizeHandle == ResizeHandle.TOP_RIGHT;
+        double ax = left ? start.getMaxX() : start.getMinX();
+        double ay = top ? start.getMaxY() : start.getMinY();
+        // 外接矩形は線幅分パディングされるため、それより小さくは縮めない
+        double min = Math.max(MIN_RESIZE_SIZE,
+                resizingInk.getStrokeWidth() * 2 + 1);
+        double w = Math.max(Math.abs(mouse.getX() - ax), min);
+        double h = Math.max(Math.abs(mouse.getY() - ay), min);
+        double x = mouse.getX() < ax ? ax - w : ax;
+        double y = mouse.getY() < ay ? ay - h : ay;
+        annotations.resizeInkDirect(resizingInk,
+                PageCoordinateMapper.rectToUser(new Rectangle2D(x, y, w, h), page));
+    }
+
+    /** 手書き（Ink）リサイズの確定（1 Undo として登録・改修）。 */
+    private void finishInkResize() {
+        InkAnnotation ink = resizingInk;
+        List<InkStroke> original = inkOriginalStrokes;
+        Rectangle2D originalBounds = inkOriginalBounds;
+        resizingInk = null;
+        inkOriginalStrokes = null;
+        inkOriginalBounds = null;
+        resizeHandle = null;
+        resizeStartDisplay = null;
+        if (ink != null && original != null && originalBounds != null) {
+            annotations.commitInkResize(ink, original, originalBounds);
+        }
+    }
+
     /** 図形（四角・円）リサイズのドラッグ中: 対角（アンカー）を固定して矩形を
      * マウスへ追従させる（縦横比は自由）。最小サイズ以下には縮めない。 */
     private void updateShapeResize(MouseEvent e) {
@@ -1728,6 +1934,26 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             }
         }
         return false;
+    }
+
+    /**
+     * 選択済みの移動可能な annotation のうち、表示矩形が点を含むものを返す（改修）。
+     * 投げ縄ツールのドラッグ移動判定を実形状ではなく矩形範囲で行うために使う。
+     */
+    private PdfAnnotationObject hitMoveableSelected(Point2D displayPoint) {
+        for (PdfAnnotationObject annotation : annotations.getSelection()) {
+            if (!page.getAnnotations().contains(annotation)
+                    || annotation instanceof com.ppap2.model.UnsupportedAnnotation
+                    || !isMoveable(annotation)) {
+                continue;
+            }
+            Rectangle2D displayBounds =
+                    PageCoordinateMapper.rectToDisplay(annotation.getBounds(), page);
+            if (displayBounds.contains(displayPoint)) {
+                return annotation;
+            }
+        }
+        return null;
     }
 
     /**

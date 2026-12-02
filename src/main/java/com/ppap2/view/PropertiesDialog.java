@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import com.ppap2.model.CircleAnnotation;
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.CommentStatus;
 import com.ppap2.model.HighlightAnnotation;
@@ -214,6 +215,14 @@ final class PropertiesDialog {
                 rows.add(row("終点の線端", line.getEndEnding().getLabel()));
                 rows.add(row("線幅", number(line.getStrokeWidth()) + "pt"));
                 rows.add(row("不透明度", percent(line.getOpacity())));
+            }
+            case CircleAnnotation circle -> {
+                rows.add(row("線幅", number(circle.getStrokeWidth()) + "pt"));
+                rows.add(row("不透明度", percent(circle.getOpacity())));
+                // 改修: 円の塗りつぶし色（カラーなしのときは表示しない）
+                if (circle.getFillColor() != null) {
+                    rows.add(row("塗りつぶし色", colorText(circle.getFillColor())));
+                }
             }
             case ShapeAnnotation shape -> {
                 rows.add(row("線幅", number(shape.getStrokeWidth()) + "pt"));

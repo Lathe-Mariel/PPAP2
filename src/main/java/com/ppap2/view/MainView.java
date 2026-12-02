@@ -19,7 +19,9 @@ package com.ppap2.view;
 import java.io.File;
 import java.nio.file.Path;
 import java.text.MessageFormat;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import com.ppap2.adapter.AppPreferences;
 import com.ppap2.model.PdfAnnotationObject;
@@ -29,6 +31,7 @@ import com.ppap2.viewmodel.PdfViewerViewModel;
 import com.ppap2.viewmodel.ThumbnailViewModel;
 import com.ppap2.viewmodel.ViewerState;
 
+import javafx.animation.PauseTransition;
 import javafx.beans.binding.Bindings;
 import javafx.beans.value.ChangeListener;
 import javafx.beans.value.ObservableValue;
@@ -66,6 +69,7 @@ import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.stage.WindowEvent;
+import javafx.util.Duration;
 
 /**
  * アプリケーションのメインウィンドウ。
@@ -80,6 +84,12 @@ public class MainView {
     /** 右サイドパネルの初期幅として許容する範囲（px・改修）。 */
     private static final double MIN_RIGHT_PANEL_WIDTH = 260;
     private static final double MAX_RIGHT_PANEL_WIDTH = 380;
+    /** 右サイドパネルの高さ比率を永続化するときのパネル識別子（改修）。 */
+    private static final String PANEL_SEARCH = "search";
+    private static final String PANEL_WORK_LIST = "workList";
+    private static final String PANEL_REDLINE_LIST = "redlineList";
+    /** ディバイダーのドラッグ中に連続で保存しないための待ち時間（ms・改修）。 */
+    private static final double DIVIDER_SAVE_DELAY_MS = 500;
 
     private final Stage stage;
     private final MainViewModel vm;
@@ -103,6 +113,13 @@ public class MainView {
     private final SplitPane mainSplit;
     /** メイン領域の分割位置（PDF表示側の比率。0〜1、未設定は -1）。 */
     private double mainDividerPosition;
+    /** 右サイドパネル内の各パネルの高さ比率（識別子→比率・改修）。 */
+    private final Map<String, Double> rightPanelWeights = new HashMap<>();
+    /** プログラム側で分割位置を設定している間は、ユーザー操作として保存しない（改修）。 */
+    private boolean updatingDividerPositions;
+    /** ディバイダー操作の終了後にまとめて保存するタイマー（改修）。 */
+    private final PauseTransition dividerSaveDelay =
+            new PauseTransition(Duration.millis(DIVIDER_SAVE_DELAY_MS));
     private CheckMenuItem searchPanelItem;
     private CheckMenuItem workListItem;
     private CheckMenuItem redlineListItem;
@@ -153,6 +170,13 @@ public class MainView {
         ((javafx.scene.layout.Region) searchPanel.getNode()).setMinHeight(120);
         ((javafx.scene.layout.Region) workList.getNode()).setMinHeight(100);
         ((javafx.scene.layout.Region) redlineList.getNode()).setMinHeight(100);
+        // 改修: 前回終了時の各パネルの高さ比率を復元する
+        rightPanelWeights.put(PANEL_SEARCH,
+                AppPreferences.loadRightPanelWeight(PANEL_SEARCH, 1.0));
+        rightPanelWeights.put(PANEL_WORK_LIST,
+                AppPreferences.loadRightPanelWeight(PANEL_WORK_LIST, 1.0));
+        rightPanelWeights.put(PANEL_REDLINE_LIST,
+                AppPreferences.loadRightPanelWeight(PANEL_REDLINE_LIST, 1.0));
         HBox centerHolder = new HBox(toolPanel.getNode(), centerBox);
         centerHolder.getStyleClass().add("center-holder");
         HBox.setHgrow(centerBox, Priority.ALWAYS);
@@ -180,6 +204,7 @@ public class MainView {
                 }
             }
         });
+        installDividerPersistence();
 
         thumbnailPanel = new ThumbnailPanelView(vm, thumbnailVm);
         recentMenu = new Menu("最近開いたファイル");
@@ -222,10 +247,13 @@ public class MainView {
             }
             vm.close();
         });
-        // 改修: PDF表示領域と右サイドパネルの分割位置を終了時に永続化する
+        // 改修: PDF表示領域と右サイドパネルの分割位置、および右サイドパネル内の
+        // 各パネルの高さを終了時に永続化する
         // （閉じる確認でキャンセルした場合は WINDOW_HIDING が発火しない）
-        stage.addEventHandler(WindowEvent.WINDOW_HIDING,
-                e -> saveMainDividerPosition());
+        stage.addEventHandler(WindowEvent.WINDOW_HIDING, e -> {
+            dividerSaveDelay.stop();
+            persistDividerSizes();
+        });
     }
 
     public BorderPane getRoot() {
@@ -712,18 +740,20 @@ public class MainView {
      * された領域を使う。全パネル非表示時は右領域自体を畳む。
      */
     private void updateRightPanel() {
+        // 改修: 表示を切り替える前に、現在の各パネルの高さ比率を控える
+        // （非表示にしたパネルの比率も次回のために保持する）
+        rememberRightPanelWeights();
         rightPanel.getItems().clear();
         addIfVisible(searchPanelItem, searchPanel.getNode());
         addIfVisible(workListItem, workList.getNode());
         addIfVisible(redlineListItem, redlineList.getNode());
         int count = rightPanel.getItems().size();
         if (count >= 2) {
-            // 残りパネルで均等に配分する
-            double[] positions = new double[count - 1];
-            for (int i = 0; i < positions.length; i++) {
-                positions[i] = (i + 1.0) / count;
-            }
-            rightPanel.setDividerPositions(positions);
+            // 改修: 均等配分ではなく、前回の高さ比率を復元する
+            double[] positions = SplitPaneDividerLayout
+                    .positionsFromWeights(visibleRightPanelWeights());
+            runWithoutDividerPersistence(
+                    () -> rightPanel.setDividerPositions(positions));
         }
         // 全パネル非表示のときは右領域自体を畳んでビューアへ譲る
         boolean anyVisible = count > 0;
@@ -732,13 +762,107 @@ public class MainView {
         // 横方向 SplitPane の項目も更新する（全パネル非表示なら右領域を外す）
         boolean inMainSplit = mainSplit.getItems().contains(rightPanel);
         if (anyVisible && !inMainSplit) {
-            mainSplit.getItems().add(rightPanel);
-            applyMainDivider();
+            runWithoutDividerPersistence(() -> {
+                mainSplit.getItems().add(rightPanel);
+                applyMainDivider();
+            });
         } else if (!anyVisible && inMainSplit) {
             // 畳む前の分割位置を控え、次に表示したときに復元する
             captureMainDivider();
-            mainSplit.getItems().remove(rightPanel);
+            runWithoutDividerPersistence(() -> mainSplit.getItems().remove(rightPanel));
         }
+    }
+
+    /** 現在表示中の右サイドパネルの高さ比率（表示順・改修）。 */
+    private double[] visibleRightPanelWeights() {
+        List<Node> items = rightPanel.getItems();
+        double[] weights = new double[items.size()];
+        for (int i = 0; i < items.size(); i++) {
+            String id = panelIdOf(items.get(i));
+            Double weight = id == null ? null : rightPanelWeights.get(id);
+            weights[i] = weight == null ? 1.0 : weight;
+        }
+        return weights;
+    }
+
+    /** 現在のディバイダー位置から、表示中パネルの高さ比率を控える（改修）。 */
+    private void rememberRightPanelWeights() {
+        int count = rightPanel.getItems().size();
+        double[] shares = SplitPaneDividerLayout.weightsFromPositions(
+                rightPanel.getDividerPositions(), count);
+        if (shares.length == 0) {
+            return;
+        }
+        for (int i = 0; i < count; i++) {
+            String id = panelIdOf(rightPanel.getItems().get(i));
+            if (id != null) {
+                rightPanelWeights.put(id, shares[i]);
+            }
+        }
+    }
+
+    /** 右サイドパネルの Node から永続化用の識別子を求める（改修）。 */
+    private String panelIdOf(Node node) {
+        if (node == searchPanel.getNode()) {
+            return PANEL_SEARCH;
+        }
+        if (node == workList.getNode()) {
+            return PANEL_WORK_LIST;
+        }
+        if (node == redlineList.getNode()) {
+            return PANEL_REDLINE_LIST;
+        }
+        return null;
+    }
+
+    /**
+     * ディバイダーの操作を監視し、ユーザーによるサイズ調整を永続化する（改修）。
+     *
+     * <p>SplitPane の Divider はスキン生成時に作られるため、Dividers リストの
+     * 変更を監視して position プロパティにリスナを付ける。ドラッグ中は位置が
+     * 連続で変わるので、最後の変更から少し待ってから保存する。</p>
+     */
+    private void installDividerPersistence() {
+        dividerSaveDelay.setOnFinished(e -> persistDividerSizes());
+        observeDividerPositions(rightPanel);
+        observeDividerPositions(mainSplit);
+    }
+
+    private void observeDividerPositions(SplitPane splitPane) {
+        splitPane.getDividers().addListener(
+                (ListChangeListener<SplitPane.Divider>) change -> {
+                    while (change.next()) {
+                        for (SplitPane.Divider divider : change.getAddedSubList()) {
+                            divider.positionProperty().addListener(
+                                    (o, ov, nv) -> onDividerMoved());
+                        }
+                    }
+                });
+    }
+
+    private void onDividerMoved() {
+        if (updatingDividerPositions) {
+            return;
+        }
+        dividerSaveDelay.playFromStart();
+    }
+
+    /** プログラム側で分割位置を変更している間、保存を抑止する（改修）。 */
+    private void runWithoutDividerPersistence(Runnable action) {
+        boolean previous = updatingDividerPositions;
+        updatingDividerPositions = true;
+        try {
+            action.run();
+        } finally {
+            updatingDividerPositions = previous;
+        }
+    }
+
+    /** 現在の分割位置（右パネルの幅比率・右パネル内の高さ）を永続化する（改修）。 */
+    private void persistDividerSizes() {
+        rememberRightPanelWeights();
+        AppPreferences.saveRightPanelWeights(rightPanelWeights);
+        saveMainDividerPosition();
     }
 
     /** メイン領域（PDF表示と右サイドパネル）の分割位置を適用する（改修）。 */
@@ -758,7 +882,9 @@ public class MainView {
             position = 1 - rightWidth / mainSplit.getWidth();
             position = Math.max(0.55, Math.min(0.9, position));
         }
-        mainSplit.setDividerPositions(position);
+        double dividerPosition = position;
+        runWithoutDividerPersistence(
+                () -> mainSplit.setDividerPositions(dividerPosition));
     }
 
     /** 現在の分割位置を控える（右パネルを畳む前・終了時に使う）。 */

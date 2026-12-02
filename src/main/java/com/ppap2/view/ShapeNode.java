@@ -145,6 +145,11 @@ public final class ShapeNode extends AnnotationNode {
             }
             case CircleAnnotation circle -> {
                 Rectangle2D d = displayBounds();
+                // 改修: Acrobat Reader の Circle と同じく /Rect から 1pt 内側に楕円を描き、
+                // 塗りつぶし色（null = カラーなし）があれば楕円を塗りつぶす
+                double inset = CircleAnnotation.appearanceInset(d.getWidth(), d.getHeight());
+                double rx = Math.max(0.01, d.getWidth() / 2 - inset);
+                double ry = Math.max(0.01, d.getHeight() / 2 - inset);
                 // 内側の当たり判定（透明な塗り・下層）。円弧より下に置くことで、
                 // 円弧上のクリックは円弧ノード、内側のクリックはこの楕円が拾う。
                 Ellipse hit = (Ellipse) interiorHitArea;
@@ -154,11 +159,10 @@ public final class ShapeNode extends AnnotationNode {
                 hit.setRadiusY(d.getHeight() / 2);
                 content.getChildren().add(hit);
                 Ellipse ellipse = new Ellipse(d.getMinX() + d.getWidth() / 2,
-                        d.getMinY() + d.getHeight() / 2,
-                        d.getWidth() / 2, d.getHeight() / 2);
-                ellipse.setFill(null);
+                        d.getMinY() + d.getHeight() / 2, rx, ry);
+                ellipse.setFill(circle.getFillColor());
                 ellipse.setStroke(shape.getColor());
-                ellipse.setStrokeWidth(Math.max(0.4, shape.getStrokeWidth()));
+                ellipse.setStrokeWidth(Math.max(0.1, shape.getStrokeWidth()));
                 content.getChildren().add(ellipse);
                 // 4隅にリサイズハンドルを配置（中心を角に合わせる）
                 for (Map.Entry<ResizeHandle, Rectangle> entry : handles.entrySet()) {

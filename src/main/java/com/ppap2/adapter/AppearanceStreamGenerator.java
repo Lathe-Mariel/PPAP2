@@ -742,13 +742,28 @@ public final class AppearanceStreamGenerator implements AutoCloseable {
         float h = (float) bounds.getHeight();
         PDAppearanceStream form = createForm(annotation, w, h);
         Color color = model.getColor();
+        Color fill = model.getFillColor();
+        // 改修: Acrobat Reader の Circle と同じく /Rect から 1pt 内側に楕円を描き、
+        // /IC（塗りつぶし色）があれば塗りつぶしてから枠線を描く（演算子 b）。
+        float inset = (float) CircleAnnotation.appearanceInset(w, h);
+        float rx = Math.max(0.01f, w / 2 - inset);
+        float ry = Math.max(0.01f, h / 2 - inset);
         try (PDPageContentStream cs = new PDPageContentStream(document, form)) {
             applyOpacity(form, cs, model.getOpacity());
             cs.setStrokingColor((float) color.getRed(), (float) color.getGreen(),
                     (float) color.getBlue());
-            cs.setLineWidth(Math.max(0.3f, model.getStrokeWidth()));
-            drawEllipse(cs, w / 2, h / 2, w / 2, h / 2);
-            cs.stroke();
+            // 改修: 他ツール製の細い線幅（Acrobat の 0.2 等）を太らせない
+            cs.setLineWidth(Math.max(0.1f, model.getStrokeWidth()));
+            if (fill != null) {
+                cs.setNonStrokingColor((float) fill.getRed(), (float) fill.getGreen(),
+                        (float) fill.getBlue());
+            }
+            drawEllipse(cs, w / 2, h / 2, rx, ry);
+            if (fill != null) {
+                cs.closeAndFillAndStroke();
+            } else {
+                cs.stroke();
+            }
         }
     }
 

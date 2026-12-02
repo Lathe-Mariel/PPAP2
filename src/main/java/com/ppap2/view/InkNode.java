@@ -17,7 +17,9 @@
 package com.ppap2.view;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
@@ -34,8 +36,10 @@ import javafx.geometry.Rectangle2D;
 import javafx.scene.effect.BlendMode;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.shape.MoveTo;
 import javafx.scene.shape.Path;
+import javafx.scene.shape.Rectangle;
 import javafx.scene.shape.StrokeLineCap;
 import javafx.scene.shape.StrokeLineJoin;
 import javafx.scene.shape.StrokeType;
@@ -58,6 +62,8 @@ public final class InkNode extends AnnotationNode {
 
     private final List<Path> paths = new ArrayList<>();
     private final ImageView appearanceView = new ImageView();
+    /** 選択中のリサイズハンドル（4隅・改修）。 */
+    private final Map<ResizeHandle, Rectangle> handles = new EnumMap<>(ResizeHandle.class);
     /** 保存済み外観を表示中か（false ならベクター描画）。 */
     private boolean showingAppearance;
 
@@ -66,7 +72,29 @@ public final class InkNode extends AnnotationNode {
         appearanceView.setPreserveRatio(false);
         appearanceView.setVisible(false);
         content.getChildren().add(appearanceView);
+        createResizeHandles();
         updateView();
+    }
+
+    /** 4隅のリサイズハンドルを生成する（改修）。プレス時にコントローラへ横流しする。 */
+    private void createResizeHandles() {
+        for (ResizeHandle position : ResizeHandle.values()) {
+            Rectangle handle = new Rectangle(HANDLE_SIZE, HANDLE_SIZE);
+            handle.getStyleClass().add("resize-handle");
+            handle.setCursor(position.cursor());
+            handle.setVisible(false);
+            // 未選択のときはハンドルを透過し、下のページ操作を邪魔しない
+            handle.setMouseTransparent(true);
+            handle.addEventFilter(MouseEvent.MOUSE_PRESSED, e -> {
+                AnnotationNode.InteractionHandler handler = getInteractionHandler();
+                if (handler != null && handler.resizeStarted(
+                        getModel(), this, position, e)) {
+                    e.consume();
+                }
+            });
+            handles.put(position, handle);
+            content.getChildren().add(handle);
+        }
     }
 
     @Override
@@ -84,10 +112,12 @@ public final class InkNode extends AnnotationNode {
         // 隠れてしまうため、appearance の /BM に合わせて表示側でも合成する。
         BlendMode blendMode = ink.isMultiplyBlend() ? BlendMode.MULTIPLY : BlendMode.SRC_OVER;
         appearanceView.setBlendMode(blendMode);
+        Rectangle2D display = displayBounds();
         showingAppearance = !ink.isDirty() && loadAppearance(ink);
         appearanceView.setVisible(showingAppearance);
         if (showingAppearance) {
             placeAppearance(ink);
+            layoutHandles(display);
             return;
         }
         for (InkStroke stroke : ink.getStrokes()) {
@@ -123,6 +153,32 @@ public final class InkNode extends AnnotationNode {
             paths.add(path);
         }
         content.getChildren().addAll(0, paths);
+        layoutHandles(display);
+    }
+
+    /** 4隅のハンドルを表示空間の外接矩形へ配置する（中心を角に合わせる・改修）。 */
+    private void layoutHandles(Rectangle2D display) {
+        for (Map.Entry<ResizeHandle, Rectangle> entry : handles.entrySet()) {
+            ResizeHandle position = entry.getKey();
+            Rectangle handle = entry.getValue();
+            boolean left = position == ResizeHandle.TOP_LEFT
+                    || position == ResizeHandle.BOTTOM_LEFT;
+            boolean top = position == ResizeHandle.TOP_LEFT
+                    || position == ResizeHandle.TOP_RIGHT;
+            handle.setX((left ? display.getMinX() : display.getMaxX())
+                    - HANDLE_SIZE / 2);
+            handle.setY((top ? display.getMinY() : display.getMaxY())
+                    - HANDLE_SIZE / 2);
+        }
+    }
+
+    /** 選択中のみリサイズハンドルを表示・操作可能にする（改修）。 */
+    @Override
+    protected void onSelectionChanged(boolean selected) {
+        for (Rectangle handle : handles.values()) {
+            handle.setVisible(selected);
+            handle.setMouseTransparent(!selected);
+        }
     }
 
     /** 元 annotation の保存済み外観をラスタライズして ImageView に設定する。 */
