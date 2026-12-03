@@ -16,6 +16,7 @@
 
 package com.ppap2.viewmodel;
 
+import com.ppap2.ai.AiReviewResult;
 import com.ppap2.model.PdfDocument;
 
 import javafx.beans.property.BooleanProperty;
@@ -69,6 +70,11 @@ public final class PdfViewerViewModel {
     /** 一覧ジャンプで対象注釈を画面内へ表示する要求（改修）。 */
     private final ObjectProperty<RevealRequest> revealRequest =
             new SimpleObjectProperty<>();
+    /** AI校正の結果（ビューワに重ねて表示するだけ。PDF は変更しない・改修）。 */
+    private final ObjectProperty<AiReviewResult> aiReviewResult =
+            new SimpleObjectProperty<>();
+    /** AI校正結果レイヤーを表示するか（メニューの「AI校正非表示/表示」・改修）。 */
+    private final BooleanProperty aiReviewVisible = new SimpleBooleanProperty(true);
 
     public PdfViewerViewModel() {
         installMirrorSync();
@@ -189,6 +195,43 @@ public final class PdfViewerViewModel {
         }
     }
 
+    /** AI校正の結果（null = 未実行・クリア済み・改修）。 */
+    public ObjectProperty<AiReviewResult> aiReviewResultProperty() {
+        return aiReviewResult;
+    }
+
+    public AiReviewResult getAiReviewResult() {
+        return aiReviewResult.get();
+    }
+
+    /** AI校正結果レイヤーの表示状態（改修）。 */
+    public BooleanProperty aiReviewVisibleProperty() {
+        return aiReviewVisible;
+    }
+
+    public boolean isAiReviewVisible() {
+        return aiReviewVisible.get();
+    }
+
+    public void setAiReviewVisible(boolean visible) {
+        aiReviewVisible.set(visible);
+    }
+
+    /**
+     * AI校正の結果を設定する（改修）。表示専用で、PDF の注釈モデルには
+     * 一切反映しない。新しい結果は表示状態で始める。
+     */
+    public void setAiReviewResult(AiReviewResult result) {
+        aiReviewVisible.set(true);
+        aiReviewResult.set(result);
+    }
+
+    /** AI校正の表示を消す（改修）。 */
+    public void clearAiReviewResult() {
+        aiReviewResult.set(null);
+        aiReviewVisible.set(true);
+    }
+
     /** 上下ビューの内容を入れ替える。 */
     public void swapViews() {
         int pageA = viewA.getPage();
@@ -266,6 +309,9 @@ public final class PdfViewerViewModel {
 
     /** 文書を設定する（読込・閉じ直し用）。 */
     public void setDocument(PdfDocument doc) {
+        // AI校正の結果は文書に紐づくため、文書差し替え時に消す（改修）
+        aiReviewResult.set(null);
+        aiReviewVisible.set(true);
         // 改修: ズームは文書の差し替え前に設定する。旧文書側のズーム変更として
         // 通知されるため、ビュー側のズームアンカー補正（画面中心維持）は
         // 文書差し替え後のスクロール位置へ影響しない。

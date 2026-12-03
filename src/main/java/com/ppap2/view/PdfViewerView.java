@@ -21,6 +21,8 @@ import java.util.List;
 import java.util.function.UnaryOperator;
 
 import com.ppap2.adapter.PageRenderCache;
+import com.ppap2.ai.AiReviewItem;
+import com.ppap2.ai.AiReviewResult;
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.model.PdfDocument;
@@ -38,6 +40,7 @@ import javafx.geometry.Point2D;
 import javafx.geometry.Pos;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Cursor;
+import javafx.scene.Group;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
@@ -54,6 +57,7 @@ import javafx.scene.input.ScrollEvent;
 import javafx.scene.input.ZoomEvent;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
+import javafx.scene.shape.Rectangle;
 import javafx.util.StringConverter;
 
 /**
@@ -422,6 +426,9 @@ public final class PdfViewerView {
                         () -> ensureAnnotationVisible(nv)));
             }
         });
+        // AI校正結果は両方のビューに重ねて表示する（改修）
+        vm.aiReviewResultProperty().addListener((o, ov, nv) -> refreshAiReviewOverlays());
+        vm.aiReviewVisibleProperty().addListener((o, ov, nv) -> refreshAiReviewOverlays());
     }
 
     private void handlePageChange(int page1based) {
@@ -568,12 +575,63 @@ public final class PdfViewerView {
             node.setOverlayController(new AnnotationOverlayController(this, node));
         }
         int pageIndex = slot.pageIndex;
+        // 実体化したページへ AI校正結果を重ねる（改修）
+        applyAiReview(node, pageIndex);
         float scale = PageRenderCache.renderScaleFor(state.getZoom());
         mainVm.getRenderCache().requestRender(doc, pageIndex, scale, img -> {
             if (slot.node == node) {
                 node.setImage(img);
             }
         });
+    }
+
+    /** 実体化済みの全ページへ現在の AI校正結果を反映する（改修）。 */
+    private void refreshAiReviewOverlays() {
+        PdfDocument doc = vm.getDocument();
+        if (doc == null) {
+            return;
+        }
+        for (int i = 0; i < doc.getPageCount(); i++) {
+            PageLayoutEngine.Slot slot = engine.findSlot(i);
+            if (slot != null && slot.node != null) {
+                applyAiReview(slot.node, i);
+            }
+        }
+    }
+
+    /** 1ページ分の AI校正結果を表示専用オーバーレイへ描く（改修）。 */
+    private void applyAiReview(PageNode node, int pageIndex) {
+        Group overlay = node.getAiReviewOverlay();
+        overlay.getChildren().clear();
+        AiReviewResult result = vm.getAiReviewResult();
+        if (result == null || !vm.isAiReviewVisible()) {
+            return;
+        }
+        for (AiReviewItem item : result.items()) {
+            if (item.pageIndex() == pageIndex) {
+                overlay.getChildren().add(buildAiReviewNode(item));
+            }
+        }
+    }
+
+    /** 指摘1件（矩形＋メッセージ）の表示ノードを作る（改修）。 */
+    private static Node buildAiReviewNode(AiReviewItem item) {
+        Rectangle2D bounds = item.displayBounds();
+        Rectangle rect = new Rectangle(bounds.getMinX(), bounds.getMinY(),
+                Math.max(2, bounds.getWidth()), Math.max(2, bounds.getHeight()));
+        rect.getStyleClass().add("ai-review-rect");
+        Label label = new Label(item.message());
+        label.getStyleClass().add("ai-review-label");
+        label.setWrapText(true);
+        label.setMaxWidth(260);
+        double labelY = bounds.getMinY() - 22;
+        if (labelY < 0) {
+            // ページ上端に近い指摘は矩形の内側に置く
+            labelY = bounds.getMinY() + 2;
+        }
+        label.setLayoutX(bounds.getMinX() + 2);
+        label.setLayoutY(labelY);
+        return new Group(rect, label);
     }
 
     // --------------------------------------------------------------- input

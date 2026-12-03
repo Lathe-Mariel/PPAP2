@@ -871,6 +871,25 @@
     -fx-padding: 4;
 }
 
+/* ------------------------------------------------ AI校正オーバーレイ（改修） */
+
+.ai-review-rect {
+    -fx-fill: rgba(255, 193, 7, 0.18);
+    -fx-stroke: #e65100;
+    -fx-stroke-width: 1.5;
+    -fx-arc-width: 3;
+    -fx-arc-height: 3;
+}
+
+.ai-review-label {
+    -fx-background-color: rgba(255, 255, 255, 0.9);
+    -fx-border-color: #e65100;
+    -fx-border-width: 1;
+    -fx-padding: 1 4 1 4;
+    -fx-font-size: 9px;
+    -fx-text-fill: #3e2723;
+}
+
 /* ------------------------------------------------ settings dialog */
 
 .settings-tabs {
@@ -879,6 +898,19 @@
 
 .settings-box {
     -fx-padding: 10;
+}
+
+/* 設定ダイアログ内のラベル付きグループ（改修） */
+.settings-group {
+    -fx-padding: 8;
+    -fx-border-color: #c8c8c8;
+    -fx-border-width: 1;
+    -fx-border-radius: 4;
+    -fx-background-radius: 4;
+}
+
+.settings-group-label {
+    -fx-font-weight: bold;
 }
 
 /* ------------------------------------------------ properties dialog */

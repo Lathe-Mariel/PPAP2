@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -41,6 +42,8 @@ import com.ppap2.adapter.PdfAnnotationReader;
 import com.ppap2.adapter.PdfAnnotationWriter;
 import com.ppap2.adapter.PdfBoxDocumentAdapter;
 import com.ppap2.adapter.TextRectangleExtractor;
+import com.ppap2.ai.AiAgent;
+import com.ppap2.ai.AiReviewService;
 import com.ppap2.command.CancelWorkCommand;
 import com.ppap2.command.CompositeCommand;
 import com.ppap2.command.DeleteObjectCommand;
@@ -122,6 +125,13 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         t.setDaemon(true);
         return t;
     });
+    /** AI校正（改修）。実行中も通常作業を続けられるよう専用スレッドで動かす。 */
+    private final AiReviewService aiService = new AiReviewService();
+    private final BooleanProperty aiWorking = new SimpleBooleanProperty(false);
+    /** AI校正の失敗理由（MainView がエラーダイアログを表示してクリアする）。 */
+    private final StringProperty aiErrorMessage = new SimpleStringProperty("");
+    /** 文書切り替え時などに古い AI 応答を捨てるための識別子。 */
+    private long aiRequestSequence;
 
     private final PdfViewerViewModel viewer = new PdfViewerViewModel();
     private final UndoManager undoManager = new UndoManager();
@@ -293,6 +303,8 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
                 captureMissingSnapshots(doc);
             }
             search.clearAll();
+            // ページ構成・回転が変わると AI校正結果の座標が合わなくなるため消す（改修）
+            cancelAiProofreading();
             structureVersion.set(structureVersion.get() + 1);
         }
         if (doc != null) {
@@ -417,6 +429,103 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
      */
     public ObservableList<AnnotationEntry> getWorkItems() {
         return workItems;
+    }
+
+    // ------------------------------------------------------------- AI校正
+
+    /** AI校正の実行中か（タイトルバー表示・メニュー無効化に使う・改修）。 */
+    public BooleanProperty aiWorkingProperty() {
+        return aiWorking;
+    }
+
+    public boolean isAiWorking() {
+        return aiWorking.get();
+    }
+
+    /** AI校正の失敗理由（MainView がダイアログ表示後にクリアする・改修）。 */
+    public StringProperty aiErrorMessageProperty() {
+        return aiErrorMessage;
+    }
+
+    public void clearAiErrorMessage() {
+        aiErrorMessage.set("");
+    }
+
+    /**
+     * 現在開いている PDF を AI エージェントへ渡して校正を依頼する（改修）。
+     *
+     * <p>処理はバックグラウンドで行うため、応答を待つ間も通常作業ができる。
+     * 結果はビューワに重ねて表示するだけで、PDF は編集・保存しない。</p>
+     */
+    public void startAiProofreading() {
+        if (aiWorking.get()) {
+            return;
+        }
+        PdfDocument doc = viewer.getDocument();
+        Path file = currentFile.get();
+        if (doc == null || file == null) {
+            reportAiError("AI校正する PDF ファイルを開いてください。");
+            return;
+        }
+        String selectedName = AppPreferences.loadSelectedAiAgentName();
+        AiAgent agent = AppPreferences.loadAiAgents().stream()
+                .filter(candidate -> candidate.name().equals(selectedName))
+                .findFirst()
+                .orElse(null);
+        if (agent == null || agent.command().isBlank()) {
+            reportAiError("AIエージェントが設定されていません。\n"
+                    + "［設定］－［設定］の「AI」タブで AI エージェントを選択し、"
+                    + "「設定」ボタンから起動コードを設定してください。");
+            return;
+        }
+
+        long requestId = ++aiRequestSequence;
+        viewer.clearAiReviewResult();
+        aiWorking.set(true);
+        statusMessage.set("AI校正を実行中: " + agent.name());
+        int pageCount = doc.getPageCount();
+        Path pdf = file.toAbsolutePath().normalize();
+        aiService.review(agent, pdf, pageCount).whenComplete((result, error) ->
+                Platform.runLater(() -> {
+                    if (requestId != aiRequestSequence) {
+                        // 文書切り替え・中止などで古くなった応答は捨てる
+                        return;
+                    }
+                    aiWorking.set(false);
+                    if (error != null) {
+                        reportAiError(aiFailureMessage(error));
+                        return;
+                    }
+                    viewer.setAiReviewResult(result);
+                    statusMessage.set(result.isEmpty()
+                            ? "AI校正: 指摘はありませんでした"
+                            : "AI校正: " + result.size()
+                                    + "件の指摘を表示しています（PDFは変更していません）");
+                }));
+    }
+
+    /** 実行中の AI 校正を中止し、表示中の結果も消す（改修）。 */
+    private void cancelAiProofreading() {
+        aiRequestSequence++;
+        aiService.cancel();
+        aiWorking.set(false);
+        viewer.clearAiReviewResult();
+    }
+
+    private void reportAiError(String message) {
+        aiWorking.set(false);
+        aiErrorMessage.set(message == null || message.isBlank()
+                ? "AI校正に失敗しました。" : message);
+    }
+
+    private static String aiFailureMessage(Throwable error) {
+        Throwable cause = error;
+        while (cause instanceof CompletionException && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        String message = cause.getMessage();
+        return message == null || message.isBlank()
+                ? "AI校正に失敗しました。" : message;
     }
 
     /**
@@ -1139,6 +1248,8 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             statusMessage.set("読み込み中のため、しばらくお待ちください");
             return;
         }
+        // 別の PDF を開くので、実行中の AI 校正と表示中の結果を破棄する（改修）
+        cancelAiProofreading();
         loading.set(true);
         statusMessage.set("読み込み中: " + path.getFileName());
         ioExecutor.execute(() -> {
@@ -1158,6 +1269,9 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
                     undoManager.clear();
                     annotations.select(null, null);
                     search.clearAll();
+                    // 読み込み中に開始された AI 校正が新しい文書へ適用されないよう、
+                    // ここでも要求を無効化する（改修）
+                    cancelAiProofreading();
                     // 改修: 設定された起動時の既定ズーム倍率を文書読込時に適用する
                     viewer.setDefaultZoom(AppPreferences.loadDefaultZoom());
                     viewer.setDocument(doc);
@@ -1196,6 +1310,8 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         if (old == null) {
             return;
         }
+        // AI校正の実行・表示も文書と一緒に終了する（改修）
+        cancelAiProofreading();
         renderCache.invalidateDocument(old.getId());
         try {
             old.getPdDocument().close();
@@ -1313,6 +1429,8 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
 
     @Override
     public void close() {
+        aiRequestSequence++;
+        aiService.close();
         ioExecutor.shutdownNow();
         search.close();
         renderCache.close();

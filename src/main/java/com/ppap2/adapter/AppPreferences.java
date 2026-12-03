@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.prefs.Preferences;
 
+import com.ppap2.ai.AiAgent;
 import com.ppap2.model.LineEnding;
 
 import javafx.scene.paint.Color;
@@ -84,6 +85,15 @@ public final class AppPreferences {
     /** 青色判定範囲の既定値（色相・度）。青（240°）を中心にした範囲（改修）。 */
     private static final double DEFAULT_BLUE_HUE_1 = 200;
     private static final double DEFAULT_BLUE_HUE_2 = 280;
+    /** AI校正の AI エージェント設定（改修）。 */
+    private static final String KEY_AI_AGENT_COUNT = "ai.agent.count";
+    private static final String KEY_AI_AGENT_NAME = "ai.agent.name.";
+    private static final String KEY_AI_AGENT_COMMAND = "ai.agent.command.";
+    /** PDF を画像化して渡すか（改修）。 */
+    private static final String KEY_AI_AGENT_IMAGES = "ai.agent.images.";
+    private static final String KEY_AI_AGENT_SELECTED = "ai.agent.selected";
+    /** 登録できる AI エージェントの上限（異常データ対策）。 */
+    private static final int MAX_AI_AGENTS = 50;
     private static final int MAX_RECENT = 10;
 
     private AppPreferences() {
@@ -293,6 +303,72 @@ public final class AppPreferences {
     private static double normalizeHue(double hue) {
         double normalized = hue % 360.0;
         return normalized < 0 ? normalized + 360.0 : normalized;
+    }
+
+    // --------------------------------------------------- AI校正エージェント
+
+    /**
+     * 登録されている AI エージェント一覧（改修）。名前が空の項目は読み飛ばす。
+     * 同じ名前が重複している場合は最初の1件だけを返す。
+     */
+    public static List<AiAgent> loadAiAgents() {
+        int count = Math.max(0, Math.min(MAX_AI_AGENTS,
+                PREFS.getInt(KEY_AI_AGENT_COUNT, 0)));
+        List<AiAgent> agents = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            String name = PREFS.get(KEY_AI_AGENT_NAME + i, null);
+            if (name == null || name.isBlank()) {
+                continue;
+            }
+            String trimmed = name.strip();
+            if (names.contains(trimmed)) {
+                continue;
+            }
+            names.add(trimmed);
+            agents.add(new AiAgent(trimmed,
+                    PREFS.get(KEY_AI_AGENT_COMMAND + i, ""),
+                    PREFS.getBoolean(KEY_AI_AGENT_IMAGES + i, false)));
+        }
+        return agents;
+    }
+
+    /** AI エージェントの一覧を保存する（名前が空の項目は保存しない・改修）。 */
+    public static void saveAiAgents(List<AiAgent> agents) {
+        for (int i = 0; i < MAX_AI_AGENTS; i++) {
+            PREFS.remove(KEY_AI_AGENT_NAME + i);
+            PREFS.remove(KEY_AI_AGENT_COMMAND + i);
+            PREFS.remove(KEY_AI_AGENT_IMAGES + i);
+        }
+        int count = 0;
+        if (agents != null) {
+            for (AiAgent agent : agents) {
+                if (agent == null || agent.name().isEmpty() || count >= MAX_AI_AGENTS) {
+                    continue;
+                }
+                PREFS.put(KEY_AI_AGENT_NAME + count, agent.name());
+                PREFS.put(KEY_AI_AGENT_COMMAND + count, agent.command());
+                PREFS.putBoolean(KEY_AI_AGENT_IMAGES + count, agent.sendAsImages());
+                count++;
+            }
+        }
+        PREFS.putInt(KEY_AI_AGENT_COUNT, count);
+    }
+
+    /** 現在選択されている AI エージェント名（未設定なら空文字・改修）。 */
+    public static String loadSelectedAiAgentName() {
+        String name = PREFS.get(KEY_AI_AGENT_SELECTED, "");
+        return name == null ? "" : name.strip();
+    }
+
+    /** 選択中の AI エージェント名を保存する（空なら未設定・改修）。 */
+    public static void saveSelectedAiAgentName(String name) {
+        String trimmed = name == null ? "" : name.strip();
+        if (trimmed.isEmpty()) {
+            PREFS.remove(KEY_AI_AGENT_SELECTED);
+        } else {
+            PREFS.put(KEY_AI_AGENT_SELECTED, trimmed);
+        }
     }
 
     // ------------------------------------------------------------ 作成者名

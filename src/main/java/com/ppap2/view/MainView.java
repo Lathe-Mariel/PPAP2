@@ -245,11 +245,30 @@ public class MainView {
         // ON/OFFの切り替え（カーソルの隠蔽と2倍矢印の表示）は XeyesCursor が
         // シーンに対して行う（App.start でシーンへ attach する）
         stage.titleProperty().bind(Bindings.createStringBinding(() -> {
+            // 改修: AI校正の応答待ち中はタイトルバーで作業中を示す
+            // （待っている間も通常作業は可能）
+            if (vm.isAiWorking()) {
+                return "Notification Aided by Generative Artificail Intelligence is working...";
+            }
             Path file = vm.getCurrentFile();
             String mod = vm.isModified() ? " *" : "";
             return file == null ? "PPAP2 - PDF校正・レビュー"
                     : "PPAP2 - " + file.getFileName() + mod;
-        }, vm.currentFileProperty(), vm.modifiedProperty()));
+        }, vm.currentFileProperty(), vm.modifiedProperty(), vm.aiWorkingProperty()));
+
+        // 改修: AI校正の設定不足・実行失敗をエラーダイアログで知らせる
+        vm.aiErrorMessageProperty().addListener((o, ov, nv) -> {
+            if (nv == null || nv.isBlank()) {
+                return;
+            }
+            Alert alert = new Alert(Alert.AlertType.ERROR);
+            alert.initOwner(stage);
+            alert.setTitle("AI校正");
+            alert.setHeaderText(null);
+            alert.setContentText(nv);
+            alert.showAndWait();
+            vm.clearAiErrorMessage();
+        });
 
         // 改修: 未保存の変更がある状態で終了しようとしたら確認する
         stage.setOnCloseRequest(e -> {
@@ -456,6 +475,39 @@ public class MainView {
         });
         settingsMenu.getItems().add(settingsItem);
 
+        // 拡張メニュー（改修: AI校正）
+        Menu extensionMenu = new Menu("拡張");
+        MenuItem aiProofreadItem = new MenuItem("AI校正");
+        aiProofreadItem.setOnAction(e -> vm.startAiProofreading());
+        // 応答待ちの間は再実行できないようにする（通常作業は可能）
+        aiProofreadItem.disableProperty().bind(vm.aiWorkingProperty());
+
+        // AI校正結果の表示切替（結果が返ってきたときだけ表示する・改修）
+        MenuItem aiVisibilityItem = new MenuItem("AI校正非表示");
+        aiVisibilityItem.setOnAction(e -> vm.getViewer().setAiReviewVisible(
+                !vm.getViewer().isAiReviewVisible()));
+        extensionMenu.getItems().addAll(aiProofreadItem, aiVisibilityItem);
+
+        Runnable updateAiVisibilityItem = () -> {
+            boolean hasResult = vm.getViewer().getAiReviewResult() != null
+                    && !vm.isAiWorking();
+            aiVisibilityItem.setVisible(hasResult);
+            aiVisibilityItem.setText(vm.getViewer().isAiReviewVisible()
+                    ? "AI校正非表示" : "AI校正表示");
+        };
+
+        // 実行中は項目名を「AI校正実行中」にし、文字色を灰色にする（改修）
+        vm.aiWorkingProperty().addListener((o, ov, nv) -> {
+            aiProofreadItem.setText(nv ? "AI校正実行中" : "AI校正");
+            aiProofreadItem.setStyle(nv ? "-fx-text-fill: #808080;" : "");
+            updateAiVisibilityItem.run();
+        });
+        vm.getViewer().aiReviewResultProperty().addListener(
+                (o, ov, nv) -> updateAiVisibilityItem.run());
+        vm.getViewer().aiReviewVisibleProperty().addListener(
+                (o, ov, nv) -> updateAiVisibilityItem.run());
+        updateAiVisibilityItem.run();
+
         Menu helpMenu = new Menu("ヘルプ");
         MenuItem aboutItem = new MenuItem("バージョン情報");
         aboutItem.setOnAction(e -> {
@@ -477,7 +529,8 @@ public class MainView {
         helpMenu.getItems().add(splashItem);
 
         MenuBar menuBar = new MenuBar();
-        menuBar.getMenus().addAll(fileMenu, editMenu, pageMenu, viewMenu, settingsMenu, helpMenu);
+        menuBar.getMenus().addAll(fileMenu, editMenu, pageMenu, viewMenu,
+                settingsMenu, extensionMenu, helpMenu);
         return menuBar;
     }
 

@@ -16,13 +16,19 @@
 
 package com.ppap2.view;
 
+import java.util.List;
 import java.util.function.IntConsumer;
 
 import com.ppap2.adapter.AppPreferences;
+import com.ppap2.ai.AiAgent;
 import com.ppap2.viewmodel.ToolPanelViewModel;
+
+import javafx.collections.FXCollections;
+import javafx.collections.ObservableList;
 
 import javafx.beans.binding.Bindings;
 import javafx.geometry.Pos;
+import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
@@ -46,7 +52,8 @@ import javafx.util.StringConverter;
  * <p>タブ構成で、「表示」タブに文字サイズ・起動時の既定ズーム倍率・スプラッシュ表示設定・
  * ページフローティングパネルの常時表示設定・コンテキストメニューの
  * プロパティ表示設定・見開き表示の開始ページ位置設定を、「その他」タブに
- * 作成者名と青色テキストボックス判定の色相範囲（色相1・色相2のスライダー）を持つ。
+ * 作成者名と青色テキストボックス判定の色相範囲（色相1・色相2のスライダー）を、
+ * 「AI」タブに AI校正で使う AI エージェントの選択と起動コード設定を持つ。
  * OK で確定（{@link AppPreferences} へ永続化）、取消で破棄。
  * アプリケーションのフレーム内に表示する（改修）。</p>
  */
@@ -71,6 +78,12 @@ final class SettingsDialog extends Dialog<ButtonType> {
     private final Slider blueHue1Slider;
     private final Slider blueHue2Slider;
     private final ToolPanelViewModel tools;
+    /** ダイアログのオーナー（AIエージェント設定ダイアログへ引き継ぐ）。 */
+    private final Window owner;
+    /** AI校正で使う AI エージェント一覧（改修）。 */
+    private final ObservableList<AiAgent> aiAgents;
+    /** AIタブの AI エージェント選択コンボボックス（改修）。 */
+    private final ComboBox<String> aiAgentCombo;
 
     /** 文字サイズの選択肢（px）。 */
     private static final int[] UI_FONT_SIZES = {11, 13, 15, 17};
@@ -85,6 +98,8 @@ final class SettingsDialog extends Dialog<ButtonType> {
             IntConsumer onFontSizeChanged) {
         this.tools = tools;
         this.onFontSizeChanged = onFontSizeChanged;
+        this.owner = owner;
+        this.aiAgents = FXCollections.observableArrayList(AppPreferences.loadAiAgents());
         if (owner != null) {
             initOwner(owner);
         }
@@ -146,8 +161,32 @@ final class SettingsDialog extends Dialog<ButtonType> {
 
         // 改修: 見開き表示で1ページ目を左側に配置する（既定は右側。以降のページも
         // これに合わせて左右交互に配置される）
-        firstPageOnLeftCheck = new CheckBox("1ページ目を左側に配置する");
+        firstPageOnLeftCheck = new CheckBox("1ページ目を左側に配置する（見開き表示）");
         firstPageOnLeftCheck.setSelected(tools.isFirstPageOnLeft());
+
+        // AI校正で使う AI エージェント（改修）
+        aiAgentCombo = new ComboBox<>();
+        aiAgentCombo.setPrefWidth(240);
+        refreshAiAgentCombo(null);
+        Button aiConfigButton = new Button("設定");
+        aiConfigButton.setOnAction(e -> openAiAgentSettings());
+        HBox aiAgentRow = new HBox(8,
+                new Label("AIエージェント:"), aiAgentCombo, aiConfigButton);
+        aiAgentRow.setAlignment(Pos.CENTER_LEFT);
+        Label aiHint = new Label(
+                "AI エージェントの起動コマンドだけを設定してください。開いている PDF の"
+                + "パスはアプリが自動で渡します（環境変数 PPAP2_PDF でも参照できます）。"
+                + "校正結果は標準出力、または環境変数 PPAP2_RESULT_FILE が指すファイルへ、"
+                + "タブ区切りで page / x / y / width / height / message を"
+                + "1行1件出力してください。"
+                + "claude / ollama launch claude の場合は、非対話モードと校正プロンプトを"
+                + "自動で付けます。");
+        aiHint.setWrapText(true);
+        VBox aiBox = new VBox(10, aiAgentRow, aiHint);
+        aiBox.getStyleClass().add("settings-box");
+        Tab aiTab = new Tab("AI");
+        aiTab.setClosable(false);
+        aiTab.setContent(aiBox);
 
         // 青色テキストボックス判定の色相範囲（改修）。文字色の色相が
         // 色相1〜色相2の範囲内なら「青文字」とみなす。
@@ -168,10 +207,12 @@ final class SettingsDialog extends Dialog<ButtonType> {
         // 「その他」タブ: 表示以外の設定（作成者名など）
         Tab otherTab = new Tab("その他");
         otherTab.setClosable(false);
-        VBox otherBox = new VBox(10, authorRow, blueHue1Row, blueHue2Row);
+        // 改修: 2つの色相スライダーを「青文字の範囲」としてグルーピングする
+        VBox blueRangeBox = blueRangeGroup(blueHue1Row, blueHue2Row);
+        VBox otherBox = new VBox(10, authorRow, blueRangeBox);
         otherBox.getStyleClass().add("settings-box");
         otherTab.setContent(otherBox);
-        tabs.getTabs().addAll(displayTab, otherTab);
+        tabs.getTabs().addAll(displayTab, otherTab, aiTab);
 
         getDialogPane().setContent(tabs);
         getDialogPane().setPrefWidth(460);
@@ -206,6 +247,9 @@ final class SettingsDialog extends Dialog<ButtonType> {
             // 改修: 見開き表示の開始ページ位置
             tools.setFirstPageOnLeft(firstPageOnLeftCheck.isSelected());
             AppPreferences.saveFirstPageOnLeft(firstPageOnLeftCheck.isSelected());
+            // 改修: AI校正で使う AI エージェント
+            AppPreferences.saveAiAgents(aiAgents);
+            AppPreferences.saveSelectedAiAgentName(aiAgentCombo.getValue());
             // 改修: 青色テキストボックス判定の色相範囲
             tools.setBlueTextHue1(blueHue1Slider.getValue());
             tools.setBlueTextHue2(blueHue2Slider.getValue());
@@ -217,6 +261,15 @@ final class SettingsDialog extends Dialog<ButtonType> {
                 onFontSizeChanged.accept(fontSize);
             }
         });
+    }
+
+    /** 青文字判定の色相範囲スライダーをラベル付きでまとめる（改修）。 */
+    private static VBox blueRangeGroup(HBox hue1Row, HBox hue2Row) {
+        Label label = new Label("青文字の範囲");
+        label.getStyleClass().add("settings-group-label");
+        VBox group = new VBox(6, label, hue1Row, hue2Row);
+        group.getStyleClass().add("settings-group");
+        return group;
     }
 
     /** 色相スライダーの行（ラベル＋スライダー＋色見本＋度数）を作る（改修）。 */
@@ -235,6 +288,37 @@ final class SettingsDialog extends Dialog<ButtonType> {
         HBox row = new HBox(8, new Label(label), slider, swatch, value);
         row.setAlignment(Pos.CENTER_LEFT);
         return row;
+    }
+
+    /** AIエージェント選択コンボを現在の一覧へ更新する（改修）。 */
+    private void refreshAiAgentCombo(String previous) {
+        List<String> names = aiAgents.stream().map(AiAgent::name).toList();
+        String selected = previous;
+        if (selected == null || selected.isBlank()) {
+            selected = AppPreferences.loadSelectedAiAgentName();
+        }
+        aiAgentCombo.getItems().setAll(names);
+        if (!selected.isBlank() && names.contains(selected)) {
+            aiAgentCombo.setValue(selected);
+        } else if (!names.isEmpty()) {
+            aiAgentCombo.setValue(names.get(0));
+        } else {
+            aiAgentCombo.setValue(null);
+        }
+    }
+
+    /** AIエージェント名と起動コードの対応表ダイアログを開く（改修）。 */
+    private void openAiAgentSettings() {
+        String previous = aiAgentCombo.getValue();
+        // 設定ダイアログ自身をオーナーにして、その前面に表示する
+        Window dialogOwner = getDialogPane().getScene() == null
+                ? owner : getDialogPane().getScene().getWindow();
+        List<AiAgent> updated = new AiAgentSettingsDialog(dialogOwner, aiAgents).showAndApply();
+        if (updated == null) {
+            return; // 取消
+        }
+        aiAgents.setAll(updated);
+        refreshAiAgentCombo(previous);
     }
 
     /** 既定ズームの入力（"100" / "100%"）を 25〜400% の整数へ正規化する（改修）。 */

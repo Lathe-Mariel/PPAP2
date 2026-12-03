@@ -1,0 +1,153 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.ppap2.ai;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+/** AIエージェントの起動コードへ PDF パスを埋め込む処理のテスト（改修）。 */
+class AiReviewServiceCommandTest {
+
+    private static final Path PDF = Path.of("C:/work/校正 原稿.pdf")
+            .toAbsolutePath().normalize();
+
+    @Test
+    void replacesPlaceholderWithQuotedAbsolutePath() {
+        String command = AiReviewService.buildCommandLine(
+                "python agent.py --input {pdf}", PDF);
+        assertFalse(command.contains("{pdf}"));
+        assertTrue(command.contains("\"" + PDF + "\""), command);
+    }
+
+    @Test
+    void doesNotDoubleQuotePlaceholder() {
+        String command = AiReviewService.buildCommandLine(
+                "python agent.py \"{pdf}\"", PDF);
+        assertTrue(command.contains("\"" + PDF + "\""), command);
+        assertFalse(command.contains("\"\"" + PDF), command);
+    }
+
+    @Test
+    void appendsPathWhenPlaceholderIsMissing() {
+        String command = AiReviewService.buildCommandLine("python agent.py", PDF);
+        assertEquals("python agent.py \"" + PDF + "\"", command);
+    }
+
+    @Test
+    void makesOllamaLaunchClaudeNonInteractiveWithPrompt() {
+        String command = AiReviewService.buildCommandLine(
+                "ollama launch claude --model deepseek-v4.1-flash:cloud", PDF);
+        // Ollama の CI 用形式: --yes -- -p ...（非対話モード）
+        assertTrue(command.contains(" --yes -- -p "), command);
+        assertEquals(1, count(command, "--yes"), command);
+        assertEquals(1, count(command, " -p "), command);
+        assertTrue(command.contains("You are a PDF proofreader"), command);
+        assertTrue(command.contains(PDF.toString()), command);
+        // PDF 読み取りと pdftotext の実行を許可する
+        assertTrue(command.contains("--allowedTools \"Read\" \"Bash(pdftotext *)\""), command);
+        assertTrue(command.contains("Bash(pdftotext.exe *)"), command);
+        assertTrue(command.contains("--add-dir"), command);
+        // PDF パスを単独の引数として末尾に追加しない（プロンプト内に含める）
+        assertFalse(command.endsWith("\"" + PDF + "\""), command);
+    }
+
+    @Test
+    void keepsAlreadyConfiguredClaudeFlags() {
+        String command = AiReviewService.buildCommandLine(
+                "ollama launch claude --model x --yes -- -p", PDF);
+        assertEquals(1, count(command, "--yes"), command);
+        assertEquals(1, count(command, " -- "), command);
+        assertEquals(1, count(command, " -p "), command);
+        assertTrue(command.contains("-p \""
+                + AiReviewService.buildPrompt(PDF, 1) + "\""), command);
+    }
+
+    @Test
+    void makesPlainClaudeNonInteractive() {
+        String command = AiReviewService.buildCommandLine("claude --model x", PDF);
+        assertTrue(command.startsWith("claude --model x -p "), command);
+        assertTrue(command.contains("--allowedTools"), command);
+        assertFalse(command.contains("--yes"), command);
+    }
+
+    @Test
+    void replacesPromptPlaceholderForCustomCommand() {
+        String command = AiReviewService.buildCommandLine(
+                "python agent.py --task {prompt}", PDF);
+        assertTrue(command.startsWith("python agent.py --task \""), command);
+        assertTrue(command.contains("You are a PDF proofreader"), command);
+        assertFalse(command.endsWith("\"" + PDF + "\""), command);
+    }
+
+    @Test
+    void buildsImagePromptWithScaleAndPaths() {
+        Path imageDir = Path.of("C:/temp/ppap2-ai-pages-test");
+        AiPageImageRenderer.Images images =
+                new AiPageImageRenderer.Images(imageDir, 3, 2.0, List.of());
+        String prompt = AiReviewService.buildPrompt(PDF, 3, images);
+        assertTrue(prompt.contains(imageDir.toString()), prompt);
+        assertTrue(prompt.contains("page-0001.jpg"), prompt);
+        assertTrue(prompt.contains("page-0003.jpg"), prompt);
+        assertTrue(prompt.contains("normalized values from 0.0 to 1.0"), prompt);
+        assertTrue(prompt.contains("fractions of the image"), prompt);
+        assertTrue(prompt.contains(
+                "page<TAB>x<TAB>y<TAB>width<TAB>height<TAB>message"), prompt);
+    }
+
+    @Test
+    void addsImageDirectoryToClaudeAllowedDirectories() {
+        Path imageDir = Path.of("C:/temp/ppap2-ai-pages-test");
+        String command = AiReviewService.buildCommandLine(
+                "ollama launch claude --model x", PDF, "prompt", List.of(imageDir));
+        assertTrue(command.contains("--add-dir"), command);
+        assertTrue(command.contains("\"" + imageDir + "\""), command);
+        assertTrue(command.contains("\"" + PDF.getParent() + "\""), command);
+    }
+
+    @Test
+    void imageModeDoesNotAllowPdfToText() {
+        Path imageDir = Path.of("C:/temp/ppap2-ai-pages-test");
+        String command = AiReviewService.buildCommandLine(
+                "ollama launch claude --model x", PDF, "prompt",
+                List.of(imageDir), false);
+        assertTrue(command.contains("--allowedTools \"Read\""), command);
+        assertFalse(command.contains("pdftotext"), command);
+        assertTrue(command.contains("\"" + imageDir + "\""), command);
+    }
+
+    @Test
+    void agentDefaultsToTextMode() {
+        assertFalse(new AiAgent("n", "c").sendAsImages());
+        assertTrue(new AiAgent("n", "c", true).sendAsImages());
+    }
+
+    private static int count(String text, String token) {
+        int count = 0;
+        int index = 0;
+        while ((index = text.indexOf(token, index)) >= 0) {
+            count++;
+            index += token.length();
+        }
+        return count;
+    }
+}
