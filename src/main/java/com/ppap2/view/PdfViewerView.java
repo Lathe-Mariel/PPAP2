@@ -412,6 +412,16 @@ public final class PdfViewerView {
         mainVm.getSearch().focusedHitProperty().addListener((o, ov, nv) ->
                 Platform.runLater(() -> Platform.runLater(
                         () -> ensureSearchHitVisible(nv, true))));
+        // 赤入れ一覧・作業一覧のジャンプ（改修）: ページ移動後、対象注釈が
+        // 画面外なら必要最小限スクロールして見える状態にする
+        // ページ移動はプライマリビュー（A）が対象のため、スクロールもAのみ行う
+        // （ミラー表示ON時はスクロール同期でBも追従する）。
+        vm.revealRequestProperty().addListener((o, ov, nv) -> {
+            if (primary && nv != null) {
+                Platform.runLater(() -> Platform.runLater(
+                        () -> ensureAnnotationVisible(nv)));
+            }
+        });
     }
 
     private void handlePageChange(int page1based) {
@@ -949,6 +959,8 @@ public final class PdfViewerView {
 
     /** 検索フォーカスを画面端からどれだけ離すか（コンテンツpx）。 */
     private static final double SEARCH_FOCUS_MARGIN = 24;
+    /** 一覧ジャンプで対象注釈を画面端からどれだけ離すか（コンテンツpx・改修）。 */
+    private static final double ANNOTATION_REVEAL_MARGIN = 24;
 
     /**
      * 検索フォーカス（改修）: ズーム100%超のとき、検索対象がビューポートから
@@ -1026,6 +1038,89 @@ public final class PdfViewerView {
             scrollChangeFromState = false;
         }
         updateVisible();
+    }
+
+    /**
+     * 一覧からジャンプした注釈が見えるよう、必要最小限だけスクロールする（改修）。
+     *
+     * <p>ページが既に表示されていても、注釈がビューポートの外（上下左右）に
+     * ある場合はスクロールする。既に画面内なら何もしない。</p>
+     */
+    private void ensureAnnotationVisible(PdfViewerViewModel.RevealRequest request) {
+        PdfDocument doc = vm.getDocument();
+        Rectangle2D bounds = request.displayBounds();
+        int pageIndex = request.pageIndex();
+        if (doc == null || bounds == null
+                || pageIndex < 0 || pageIndex >= doc.getPageCount()) {
+            return;
+        }
+        PageLayoutEngine.Slot slot = engine.findSlot(pageIndex);
+        if (slot == null) {
+            return;
+        }
+        // 注釈矩形（コンテンツ座標）= スロット位置 + 表示空間矩形 × ズーム
+        Bounds engineBounds = engine.getBoundsInParent();
+        double zoom = state.getZoom();
+        double minX = engineBounds.getMinX() + slot.x + bounds.getMinX() * zoom;
+        double minY = engineBounds.getMinY() + slot.y + bounds.getMinY() * zoom;
+        double maxX = engineBounds.getMinX() + slot.x + bounds.getMaxX() * zoom;
+        double maxY = engineBounds.getMinY() + slot.y + bounds.getMaxY() * zoom;
+
+        Bounds viewport = scrollPane.getViewportBounds();
+        double viewW = viewport == null ? scrollPane.getWidth() : viewport.getWidth();
+        double viewH = viewport == null ? scrollPane.getHeight() : viewport.getHeight();
+        double maxW = Math.max(0, content.getWidth() - viewW);
+        double maxH = Math.max(0, content.getHeight() - viewH);
+        double scrollX = scrollPane.getHvalue() * maxW;
+        double scrollY = scrollPane.getVvalue() * maxH;
+        double[] target = minimalScrollToReveal(minX, minY, maxX, maxY,
+                scrollX, scrollY, viewW, viewH, ANNOTATION_REVEAL_MARGIN);
+        if (target == null) {
+            return; // 既に画面内 → スクロールしない
+        }
+        scrollChangeFromState = true;
+        try {
+            if (target[0] != scrollX) {
+                scrollPane.setHvalue(maxW <= 0 ? 0 : clamp01(target[0] / maxW));
+            }
+            if (target[1] != scrollY) {
+                scrollPane.setVvalue(maxH <= 0 ? 0 : clamp01(target[1] / maxH));
+            }
+        } finally {
+            scrollChangeFromState = false;
+        }
+        // モデル側にも実際のスクロール位置を反映する（ビュー入れ替え・ミラー同期用）
+        state.setScrollPosition(scrollPane.getVvalue());
+        updateVisible();
+    }
+
+    /**
+     * 対象矩形がビューポート内に収まる最小スクロール位置を返す（改修）。
+     * 既に見えている場合は null。戻り値はコンテンツ座標の {x, y}。
+     */
+    static double[] minimalScrollToReveal(double minX, double minY, double maxX,
+            double maxY, double scrollX, double scrollY, double viewW, double viewH,
+            double margin) {
+        boolean outLeft = minX - margin < scrollX;
+        boolean outRight = maxX + margin > scrollX + viewW;
+        boolean outTop = minY - margin < scrollY;
+        boolean outBottom = maxY + margin > scrollY + viewH;
+        if (!(outLeft || outRight || outTop || outBottom)) {
+            return null;
+        }
+        double newX = scrollX;
+        double newY = scrollY;
+        if (outLeft) {
+            newX = minX - margin;
+        } else if (outRight) {
+            newX = maxX + margin - viewW;
+        }
+        if (outTop) {
+            newY = minY - margin;
+        } else if (outBottom) {
+            newY = maxY + margin - viewH;
+        }
+        return new double[]{newX, newY};
     }
 
     /**

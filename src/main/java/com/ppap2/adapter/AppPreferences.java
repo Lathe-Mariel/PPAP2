@@ -59,6 +59,13 @@ public final class AppPreferences {
     private static final String KEY_UI_FONT_SIZE = "ui.fontSize";
     /** 見開き表示で1ページ目（開始ページ）を左側に配置するか（改修）。 */
     private static final String KEY_FIRST_PAGE_ON_LEFT = "view.firstPageOnLeft";
+    /** アプリケーション起動時（PDFを開いたとき）の既定ズーム倍率（改修）。 */
+    private static final String KEY_DEFAULT_ZOOM = "view.defaultZoom";
+    /** 既定ズーム倍率の範囲（25%〜400%）。 */
+    public static final double MIN_DEFAULT_ZOOM = 0.25;
+    public static final double MAX_DEFAULT_ZOOM = 4.0;
+    /** 既定ズーム倍率の初期値（100%）。 */
+    public static final double DEFAULT_ZOOM = 1.0;
     private static final String KEY_WINDOW_WIDTH = "window.width";
     private static final String KEY_WINDOW_HEIGHT = "window.height";
     /** PDF表示領域と右サイドパネルの分割位置（PDF表示側の比率・改修）。 */
@@ -367,6 +374,27 @@ public final class AppPreferences {
     /** 見開き表示で1ページ目を左側に配置するかを永続化する（改修）。 */
     public static void saveFirstPageOnLeft(boolean firstPageOnLeft) {
         PREFS.putBoolean(KEY_FIRST_PAGE_ON_LEFT, firstPageOnLeft);
+    }
+
+    // ------------------------------------------------ 起動時の既定ズーム倍率
+
+    /**
+     * アプリケーション起動時（PDFを開いたとき）の既定ズーム倍率（改修）。
+     * 1.0 = 100%。未設定・不正なら 1.0 を返す。
+     */
+    public static double loadDefaultZoom() {
+        double value = PREFS.getDouble(KEY_DEFAULT_ZOOM, DEFAULT_ZOOM);
+        return Double.isFinite(value)
+                ? Math.max(MIN_DEFAULT_ZOOM, Math.min(MAX_DEFAULT_ZOOM, value))
+                : DEFAULT_ZOOM;
+    }
+
+    /** 起動時の既定ズーム倍率を永続化する（25%〜400%のみ・改修）。 */
+    public static void saveDefaultZoom(double zoom) {
+        if (Double.isFinite(zoom)
+                && zoom >= MIN_DEFAULT_ZOOM && zoom <= MAX_DEFAULT_ZOOM) {
+            PREFS.putDouble(KEY_DEFAULT_ZOOM, zoom);
+        }
     }
 
     // ------------------------------------------------------ ウィンドウサイズ

@@ -17,6 +17,7 @@
 package com.ppap2.viewmodel;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -30,6 +31,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.ppap2.adapter.PdfBoxDocumentAdapter;
 import com.ppap2.model.PdfDocument;
 import com.ppap2.model.SquareAnnotation;
+import com.ppap2.service.PageCoordinateMapper;
 import com.ppap2.testutil.TestPdfGenerator;
 
 import javafx.geometry.Rectangle2D;
@@ -74,6 +76,37 @@ class MainViewModelMultiSelectionTest {
                     "フォーカス行のページが選択ページになる");
             assertEquals(2, vm.getViewer().getState().getPage(),
                     "フォーカス行のページへ移動する");
+        } finally {
+            vm.close();
+        }
+    }
+
+    @Test
+    void jumpToEntryRequestsRevealOfAnnotationBounds() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("reveal.pdf"), 1);
+        PdfDocument doc = new PdfBoxDocumentAdapter().load(source);
+        SquareAnnotation annotation = new SquareAnnotation(
+                new Rectangle2D(100, 300, 50, 50), RED, 2f);
+        doc.getPage(0).getAnnotations().add(annotation);
+
+        MainViewModel vm = new MainViewModel();
+        try {
+            vm.getViewer().setDocument(doc);
+            vm.refreshRedlines();
+            MainViewModel.AnnotationEntry entry = vm.getRedlines().get(0);
+
+            vm.jumpToEntries(List.of(entry), entry);
+
+            PdfViewerViewModel.RevealRequest request =
+                    vm.getViewer().revealRequestProperty().get();
+            assertNotNull(request, "一覧ジャンプで表示要求が出る");
+            assertEquals(0, request.pageIndex());
+            Rectangle2D expected = PageCoordinateMapper.rectToDisplay(
+                    annotation.getBounds(), doc.getPage(0));
+            assertEquals(expected.getMinX(), request.displayBounds().getMinX(), 1e-9);
+            assertEquals(expected.getMinY(), request.displayBounds().getMinY(), 1e-9);
+            assertEquals(expected.getWidth(), request.displayBounds().getWidth(), 1e-9);
+            assertEquals(expected.getHeight(), request.displayBounds().getHeight(), 1e-9);
         } finally {
             vm.close();
         }

@@ -61,6 +61,7 @@ import com.ppap2.model.SquareAnnotation;
 import com.ppap2.model.StrikeoutAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
 import com.ppap2.model.UnsupportedAnnotation;
+import com.ppap2.service.PageCoordinateMapper;
 
 import javafx.application.Platform;
 import javafx.beans.property.BooleanProperty;
@@ -73,6 +74,7 @@ import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+import javafx.geometry.Rectangle2D;
 import javafx.scene.paint.Color;
 
 /**
@@ -788,6 +790,7 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             viewer.goToPage(jumpTarget.pageIndex() + 1);
         }
         List<PdfAnnotationObject> targets = new ArrayList<>();
+        List<PdfAnnotationObject> anchorTargets = new ArrayList<>();
         PdfPage firstPage = null;
         PdfPage anchorPage = null;
         for (AnnotationEntry entry : entries) {
@@ -800,6 +803,9 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             for (PdfAnnotationObject member : entry.members()) {
                 if (page.getAnnotations().contains(member)) {
                     targets.add(member);
+                    if (anchor != null && entry == anchor) {
+                        anchorTargets.add(member);
+                    }
                     added = true;
                 }
             }
@@ -819,6 +825,47 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
             return;
         }
         annotations.selectMultiple(targets, anchorPage != null ? anchorPage : firstPage);
+        // 改修: ページが表示されていても対象が画面外なら、ビューをスクロールして
+        // 見える状態にする（ズーム100%以下でも対象が可視範囲外なら移動する）
+        PdfPage revealPage = anchorPage != null ? anchorPage : firstPage;
+        List<PdfAnnotationObject> revealTargets =
+                anchorTargets.isEmpty() ? targets : anchorTargets;
+        Rectangle2D revealBounds = displayBoundsUnion(revealPage, revealTargets);
+        if (revealPage != null && revealBounds != null) {
+            viewer.requestReveal(revealPage.getPageIndex(), revealBounds);
+        }
+    }
+
+    /**
+     * 指定ページ上の注釈の表示空間矩形をまとめた外接矩形を返す（改修）。
+     * 対象がない場合は null。
+     */
+    private static Rectangle2D displayBoundsUnion(PdfPage page,
+            List<PdfAnnotationObject> annotations) {
+        if (page == null) {
+            return null;
+        }
+        double minX = Double.POSITIVE_INFINITY;
+        double minY = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY;
+        double maxY = Double.NEGATIVE_INFINITY;
+        boolean found = false;
+        for (PdfAnnotationObject annotation : annotations) {
+            if (!page.getAnnotations().contains(annotation)) {
+                continue;
+            }
+            Rectangle2D display =
+                    PageCoordinateMapper.rectToDisplay(annotation.getBounds(), page);
+            if (display == null) {
+                continue;
+            }
+            minX = Math.min(minX, display.getMinX());
+            minY = Math.min(minY, display.getMinY());
+            maxX = Math.max(maxX, display.getMaxX());
+            maxY = Math.max(maxY, display.getMaxY());
+            found = true;
+        }
+        return found ? new Rectangle2D(minX, minY, maxX - minX, maxY - minY) : null;
     }
 
     /** 一覧（赤入れ一覧・作業一覧）の種別表示名。プロパティ表示でも共用する。 */
@@ -1111,6 +1158,8 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
                     undoManager.clear();
                     annotations.select(null, null);
                     search.clearAll();
+                    // 改修: 設定された起動時の既定ズーム倍率を文書読込時に適用する
+                    viewer.setDefaultZoom(AppPreferences.loadDefaultZoom());
                     viewer.setDocument(doc);
                     currentFile.set(path);
                     modified.set(false);

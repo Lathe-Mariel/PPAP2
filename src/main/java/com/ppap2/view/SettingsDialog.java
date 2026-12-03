@@ -38,11 +38,12 @@ import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.Rectangle;
 import javafx.stage.Window;
+import javafx.util.StringConverter;
 
 /**
  * 設定ダイアログ（改修）。
  *
- * <p>タブ構成で、「表示」タブに文字サイズ・スプラッシュ表示設定・
+ * <p>タブ構成で、「表示」タブに文字サイズ・起動時の既定ズーム倍率・スプラッシュ表示設定・
  * ページフローティングパネルの常時表示設定・コンテキストメニューの
  * プロパティ表示設定・見開き表示の開始ページ位置設定を、「その他」タブに
  * 作成者名と青色テキストボックス判定の色相範囲（色相1・色相2のスライダー）を持つ。
@@ -60,6 +61,8 @@ final class SettingsDialog extends Dialog<ButtonType> {
     private final CheckBox firstPageOnLeftCheck;
     /** アプリ全体の文字サイズ（改修）。 */
     private final ComboBox<String> fontSizeCombo;
+    /** 起動時の既定ズーム倍率（%・改修）。 */
+    private final ComboBox<Integer> defaultZoomCombo;
     /** 文字サイズ変更時に呼ぶ処理（改修）。 */
     private final IntConsumer onFontSizeChanged;
     /** 作成者名の入力欄（改修。コメント作成者として使う）。 */
@@ -72,6 +75,11 @@ final class SettingsDialog extends Dialog<ButtonType> {
     /** 文字サイズの選択肢（px）。 */
     private static final int[] UI_FONT_SIZES = {11, 13, 15, 17};
     private static final String[] UI_FONT_LABELS = {"小", "標準", "大", "特大"};
+    /** 既定ズーム倍率の選択肢（%）と範囲（改修）。 */
+    private static final Integer[] DEFAULT_ZOOM_PRESETS =
+            {25, 50, 75, 100, 125, 150, 200, 250, 300, 400};
+    private static final int MIN_DEFAULT_ZOOM_PERCENT = 25;
+    private static final int MAX_DEFAULT_ZOOM_PERCENT = 400;
 
     SettingsDialog(Window owner, ToolPanelViewModel tools,
             IntConsumer onFontSizeChanged) {
@@ -101,6 +109,30 @@ final class SettingsDialog extends Dialog<ButtonType> {
         HBox fontSizeRow = new HBox(8, fontSizeLabel, fontSizeCombo);
         fontSizeRow.setAlignment(Pos.CENTER_LEFT);
 
+        // 起動時の既定ズーム倍率（改修）。25〜400% の任意値を入力できる。
+        defaultZoomCombo = new ComboBox<>();
+        defaultZoomCombo.setEditable(true);
+        defaultZoomCombo.setPrefWidth(100);
+        defaultZoomCombo.getItems().addAll(DEFAULT_ZOOM_PRESETS);
+        defaultZoomCombo.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(Integer value) {
+                return value == null ? "" : value + "%";
+            }
+
+            @Override
+            public Integer fromString(String text) {
+                return parseDefaultZoomPercent(text);
+            }
+        });
+        int defaultZoomPercent =
+                (int) Math.round(AppPreferences.loadDefaultZoom() * 100);
+        defaultZoomCombo.setValue(defaultZoomPercent);
+        defaultZoomCombo.getEditor().setText(defaultZoomPercent + "%");
+        Label defaultZoomLabel = new Label("デフォルトズーム:");
+        HBox defaultZoomRow = new HBox(8, defaultZoomLabel, defaultZoomCombo);
+        defaultZoomRow.setAlignment(Pos.CENTER_LEFT);
+
         splashCheck = new CheckBox("スプラッシュを表示");
         splashCheck.setSelected(AppPreferences.loadShowSplash());
 
@@ -129,7 +161,7 @@ final class SettingsDialog extends Dialog<ButtonType> {
         // 「表示」タブ: 画面表示に関する設定
         Tab displayTab = new Tab("表示");
         displayTab.setClosable(false);
-        VBox displayBox = new VBox(10, fontSizeRow, splashCheck,
+        VBox displayBox = new VBox(10, fontSizeRow, defaultZoomRow, splashCheck,
                 floatingPanelCheck, propertiesCheck, firstPageOnLeftCheck);
         displayBox.getStyleClass().add("settings-box");
         displayTab.setContent(displayBox);
@@ -154,6 +186,15 @@ final class SettingsDialog extends Dialog<ButtonType> {
             tools.setAuthor(authorField.getText());
             AppPreferences.saveAuthorName(tools.getAuthor());
             AppPreferences.saveShowSplash(splashCheck.isSelected());
+            // 改修: 起動時の既定ズーム倍率
+            Integer defaultZoomPercent = parseDefaultZoomPercent(
+                    defaultZoomCombo.getEditor().getText());
+            if (defaultZoomPercent == null) {
+                defaultZoomPercent = defaultZoomCombo.getValue();
+            }
+            if (defaultZoomPercent != null) {
+                AppPreferences.saveDefaultZoom(defaultZoomPercent / 100.0);
+            }
             // 改修: ページフローティングパネルの常時表示
             tools.setAlwaysShowPagePanel(floatingPanelCheck.isSelected());
             AppPreferences.saveAlwaysShowPagePanel(
@@ -194,6 +235,20 @@ final class SettingsDialog extends Dialog<ButtonType> {
         HBox row = new HBox(8, new Label(label), slider, swatch, value);
         row.setAlignment(Pos.CENTER_LEFT);
         return row;
+    }
+
+    /** 既定ズームの入力（"100" / "100%"）を 25〜400% の整数へ正規化する（改修）。 */
+    static Integer parseDefaultZoomPercent(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        try {
+            int value = Integer.parseInt(text.replace("%", "").trim());
+            return Math.max(MIN_DEFAULT_ZOOM_PERCENT,
+                    Math.min(MAX_DEFAULT_ZOOM_PERCENT, value));
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /** 保存値に最も近い選択肢のラベルを返す。 */

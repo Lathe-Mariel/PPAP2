@@ -24,6 +24,7 @@ import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.property.SimpleIntegerProperty;
 import javafx.beans.property.SimpleObjectProperty;
+import javafx.geometry.Rectangle2D;
 
 /**
  * PDF Viewerの状態を管理する ViewModel（View→ViewModel→UndoManager→Command→Model）。
@@ -63,6 +64,11 @@ public final class PdfViewerViewModel {
 
     /** ミラー同期の再帰防止ガード。 */
     private boolean mirroring;
+    /** 文書を開いたときの既定ズーム倍率（設定で変更・改修）。 */
+    private double defaultZoom = 1.0;
+    /** 一覧ジャンプで対象注釈を画面内へ表示する要求（改修）。 */
+    private final ObjectProperty<RevealRequest> revealRequest =
+            new SimpleObjectProperty<>();
 
     public PdfViewerViewModel() {
         installMirrorSync();
@@ -143,6 +149,46 @@ public final class PdfViewerViewModel {
         }
     }
 
+    /**
+     * 一覧（赤入れ一覧・作業一覧）からジャンプした注釈を画面内へ表示する要求
+     * （改修）。ビューがページのレイアウト確定後に必要最小限スクロールする。
+     */
+    public static final class RevealRequest {
+        private final int pageIndex;
+        private final Rectangle2D displayBounds;
+
+        private RevealRequest(int pageIndex, Rectangle2D displayBounds) {
+            this.pageIndex = pageIndex;
+            this.displayBounds = displayBounds;
+        }
+
+        /** 対象注釈のページ（0始まり）。 */
+        public int pageIndex() {
+            return pageIndex;
+        }
+
+        /** 対象注釈の表示空間矩形（ページ回転・ズーム適用前）。 */
+        public Rectangle2D displayBounds() {
+            return displayBounds;
+        }
+    }
+
+    public ObjectProperty<RevealRequest> revealRequestProperty() {
+        return revealRequest;
+    }
+
+    /**
+     * 対象注釈を画面内へ表示するようビューへ要求する（改修）。
+     *
+     * <p>毎回新しい要求オブジェクトを設定するため、同じ対象を続けて選んでも
+     * スクロール要求が通知される。</p>
+     */
+    public void requestReveal(int pageIndex, Rectangle2D displayBounds) {
+        if (displayBounds != null) {
+            revealRequest.set(new RevealRequest(pageIndex, displayBounds));
+        }
+    }
+
     /** 上下ビューの内容を入れ替える。 */
     public void swapViews() {
         int pageA = viewA.getPage();
@@ -210,13 +256,26 @@ public final class PdfViewerViewModel {
 
     // ------------------------------------------------------------ controls
 
+    /**
+     * 文書を開いたときの既定ズーム倍率を設定する（改修）。
+     * 次に {@link #setDocument(PdfDocument)} した文書へ適用される。
+     */
+    public void setDefaultZoom(double zoom) {
+        defaultZoom = clamp(zoom, MIN_ZOOM, MAX_ZOOM);
+    }
+
     /** 文書を設定する（読込・閉じ直し用）。 */
     public void setDocument(PdfDocument doc) {
+        // 改修: ズームは文書の差し替え前に設定する。旧文書側のズーム変更として
+        // 通知されるため、ビュー側のズームアンカー補正（画面中心維持）は
+        // 文書差し替え後のスクロール位置へ影響しない。
+        for (ViewerState state : new ViewerState[]{viewA, viewB}) {
+            state.setZoom(defaultZoom);
+        }
         document.set(doc);
         pageCount.set(doc == null ? 0 : doc.getPageCount());
         for (ViewerState state : new ViewerState[]{viewA, viewB}) {
             state.setPage(1);
-            state.setZoom(1.0);
             state.setScrollPosition(0.0);
         }
     }
