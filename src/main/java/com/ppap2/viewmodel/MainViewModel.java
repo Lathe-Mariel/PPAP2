@@ -132,6 +132,9 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     private final StringProperty aiErrorMessage = new SimpleStringProperty("");
     /** 文書切り替え時などに古い AI 応答を捨てるための識別子。 */
     private long aiRequestSequence;
+    /** 現在の AI 校正を表示するターミナル（改修）。 */
+    private final ObjectProperty<AiTerminalSession> aiTerminalSession =
+            new SimpleObjectProperty<>();
 
     private final PdfViewerViewModel viewer = new PdfViewerViewModel();
     private final UndoManager undoManager = new UndoManager();
@@ -442,6 +445,11 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         return aiWorking.get();
     }
 
+    /** 現在（または直近）の AI 校正ターミナル（改修）。 */
+    public ObjectProperty<AiTerminalSession> aiTerminalSessionProperty() {
+        return aiTerminalSession;
+    }
+
     /** AI校正の失敗理由（MainView がダイアログ表示後にクリアする・改修）。 */
     public StringProperty aiErrorMessageProperty() {
         return aiErrorMessage;
@@ -480,23 +488,36 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         }
 
         long requestId = ++aiRequestSequence;
+        // 実行内容を表示するターミナルを開く（改修）
+        AiTerminalSession session = new AiTerminalSession(
+                agent.name(), agent.command(), agent.sendAsImages());
+        aiTerminalSession.set(session);
         viewer.clearAiReviewResult();
         aiWorking.set(true);
         statusMessage.set("AI校正を実行中: " + agent.name());
         int pageCount = doc.getPageCount();
         Path pdf = file.toAbsolutePath().normalize();
-        aiService.review(agent, pdf, pageCount).whenComplete((result, error) ->
-                Platform.runLater(() -> {
+        aiService.review(agent, pdf, pageCount,
+                (standardError, line) -> session.appendOutput(standardError, line))
+                .whenComplete((result, error) -> Platform.runLater(() -> {
                     if (requestId != aiRequestSequence) {
                         // 文書切り替え・中止などで古くなった応答は捨てる
+                        if (session.isRunning()) {
+                            session.finish("中止");
+                        }
                         return;
                     }
                     aiWorking.set(false);
                     if (error != null) {
-                        reportAiError(aiFailureMessage(error));
+                        String message = aiFailureMessage(error);
+                        session.appendSystem(message);
+                        session.finish("エラー");
+                        reportAiError(message);
                         return;
                     }
                     viewer.setAiReviewResult(result);
+                    session.finish(result.isEmpty() ? "完了（指摘なし）"
+                            : "完了（" + result.size() + "件の指摘）");
                     statusMessage.set(result.isEmpty()
                             ? "AI校正: 指摘はありませんでした"
                             : "AI校正: " + result.size()
@@ -510,6 +531,11 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         aiService.cancel();
         aiWorking.set(false);
         viewer.clearAiReviewResult();
+        AiTerminalSession session = aiTerminalSession.get();
+        if (session != null && session.isRunning()) {
+            session.appendSystem("AI校正を中止しました。");
+            session.finish("中止");
+        }
     }
 
     private void reportAiError(String message) {

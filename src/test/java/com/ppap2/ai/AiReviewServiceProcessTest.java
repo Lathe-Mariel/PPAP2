@@ -24,6 +24,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -92,6 +95,27 @@ class AiReviewServiceProcessTest {
             Path imagesDirectory = Path.of(result.items().get(0).message());
             assertFalse(Files.exists(imagesDirectory),
                     "一時画像ディレクトリは実行後に削除される");
+        }
+    }
+
+    @Test
+    void streamsStdoutAndStderrToListener() throws Exception {
+        assumeWindows();
+        Path pdf = Files.createFile(tempDir.resolve("dummy.pdf"));
+        AiAgent agent = new AiAgent("stream",
+                "echo 1	0	0	10	10	ok & echo err 1>&2 & rem {pdf}");
+        List<String> standardOutput = Collections.synchronizedList(new ArrayList<>());
+        List<String> standardError = Collections.synchronizedList(new ArrayList<>());
+        try (AiReviewService service = new AiReviewService()) {
+            AiReviewResult result = service.review(agent, pdf, 1,
+                    (isError, line) -> (isError ? standardError : standardOutput).add(line))
+                    .get(30, TimeUnit.SECONDS);
+            assertEquals(1, result.size());
+            assertTrue(standardOutput.stream().anyMatch(
+                    line -> line.startsWith("1	0	0	10	10	ok")),
+                    standardOutput.toString());
+            assertTrue(standardError.stream().anyMatch(
+                    line -> line.strip().startsWith("err")), standardError.toString());
         }
     }
 

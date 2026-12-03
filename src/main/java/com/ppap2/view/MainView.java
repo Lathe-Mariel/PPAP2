@@ -108,6 +108,8 @@ public class MainView {
     private final AnnotationListView workList;
     /** 赤入れ一覧パネル（改修。デフォルト非表示）。 */
     private final AnnotationListView redlineList;
+    /** AI校正の実行内容を表示するターミナル（改修）。 */
+    private AiTerminalWindow aiTerminalWindow;
     /** 右サイドのパネルを束ねる SplitPane（表示切替で項目を増減）。 */
     private final SplitPane rightPanel;
     /** PDF表示領域と右サイドパネルの幅を調整する横方向 SplitPane（改修）。 */
@@ -245,15 +247,16 @@ public class MainView {
         // ON/OFFの切り替え（カーソルの隠蔽と2倍矢印の表示）は XeyesCursor が
         // シーンに対して行う（App.start でシーンへ attach する）
         stage.titleProperty().bind(Bindings.createStringBinding(() -> {
-            // 改修: AI校正の応答待ち中はタイトルバーで作業中を示す
-            // （待っている間も通常作業は可能）
-            if (vm.isAiWorking()) {
-                return "Notification Aided by Generative Artificail Intelligence is working...";
-            }
+            // 改修: AI校正の応答待ち中は、既存のタイトル（ファイル名）の右側に
+            // 作業中であることを追加表示する（待っている間も通常作業は可能）
             Path file = vm.getCurrentFile();
             String mod = vm.isModified() ? " *" : "";
-            return file == null ? "PPAP2 - PDF校正・レビュー"
+            String title = file == null ? "PPAP2 - PDF校正・レビュー"
                     : "PPAP2 - " + file.getFileName() + mod;
+            return vm.isAiWorking()
+                    ? title + " - Notification Aided by Generative Artificail "
+                            + "Intelligence is working..."
+                    : title;
         }, vm.currentFileProperty(), vm.modifiedProperty(), vm.aiWorkingProperty()));
 
         // 改修: AI校正の設定不足・実行失敗をエラーダイアログで知らせる
@@ -270,6 +273,18 @@ public class MainView {
             vm.clearAiErrorMessage();
         });
 
+        // 改修: AI校正を実行するターミナルウィンドウを表示する
+        vm.aiTerminalSessionProperty().addListener((o, ov, session) -> {
+            if (session == null) {
+                return;
+            }
+            if (aiTerminalWindow != null) {
+                aiTerminalWindow.close();
+            }
+            aiTerminalWindow = new AiTerminalWindow(stage, session);
+            aiTerminalWindow.show();
+        });
+
         // 改修: 未保存の変更がある状態で終了しようとしたら確認する
         stage.setOnCloseRequest(e -> {
             if (!confirmCloseOrSave("終了")) {
@@ -277,6 +292,7 @@ public class MainView {
                 return;
             }
             vm.close();
+            closeAiTerminal();
         });
         // 改修: PDF表示領域と右サイドパネルの分割位置、および右サイドパネル内の
         // 各パネルの高さを終了時に永続化する
@@ -289,6 +305,14 @@ public class MainView {
 
     public BorderPane getRoot() {
         return root;
+    }
+
+    /** AI校正ターミナルを閉じる（改修）。 */
+    private void closeAiTerminal() {
+        if (aiTerminalWindow != null) {
+            aiTerminalWindow.close();
+            aiTerminalWindow = null;
+        }
     }
 
     /** アプリ全体のUI基準文字サイズ（px）を適用する（改修）。 */
@@ -334,6 +358,7 @@ public class MainView {
         exitItem.setOnAction(e -> {
             if (confirmCloseOrSave("終了")) {
                 vm.close();
+                closeAiTerminal();
                 stage.close();
             }
         });

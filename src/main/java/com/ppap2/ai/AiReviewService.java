@@ -80,9 +80,19 @@ public final class AiReviewService implements AutoCloseable {
      * @param pageCount PDF のページ数（結果のページ番号検証用）
      */
     public CompletableFuture<AiReviewResult> review(AiAgent agent, Path pdf, int pageCount) {
+        return review(agent, pdf, pageCount, null);
+    }
+
+    /**
+     * AI校正を実行し、エージェントの出力を1行ずつ {@code listener} へ流す（改修）。
+     *
+     * @param listener 出力リスナー（null 可）。呼び出しは読み取りスレッドで行われる
+     */
+    public CompletableFuture<AiReviewResult> review(AiAgent agent, Path pdf, int pageCount,
+            AiOutputListener listener) {
         return CompletableFuture.supplyAsync(() -> {
             try {
-                return run(agent, pdf, pageCount);
+                return run(agent, pdf, pageCount, listener);
             } catch (AiReviewException e) {
                 throw new CompletionException(e);
             } catch (IOException | RuntimeException e) {
@@ -92,7 +102,8 @@ public final class AiReviewService implements AutoCloseable {
         }, executor);
     }
 
-    private AiReviewResult run(AiAgent agent, Path pdf, int pageCount)
+    private AiReviewResult run(AiAgent agent, Path pdf, int pageCount,
+            AiOutputListener listener)
             throws IOException, AiReviewException {
         if (agent == null || !agent.isConfigured()) {
             throw new AiReviewException("AIエージェントが設定されていません。");
@@ -137,15 +148,21 @@ public final class AiReviewService implements AutoCloseable {
                 throw e;
             }
             running = process;
+            // 非対話実行: エージェントが標準入力待ちで止まらないよう EOF を送る
+            try {
+                process.getOutputStream().close();
+            } catch (IOException ignore) {
+                // クローズ失敗は無視する
+            }
             try {
                 ByteArrayOutputStream stdout = new ByteArrayOutputStream();
                 ByteArrayOutputStream stderr = new ByteArrayOutputStream();
                 Thread stdoutReader = Thread.ofVirtual()
                         .name("ppap2-ai-stdout")
-                        .start(() -> drain(process.getInputStream(), stdout));
+                        .start(() -> drain(process.getInputStream(), stdout, false, listener));
                 Thread stderrReader = Thread.ofVirtual()
                         .name("ppap2-ai-stderr")
-                        .start(() -> drain(process.getErrorStream(), stderr));
+                        .start(() -> drain(process.getErrorStream(), stderr, true, listener));
                 boolean exited = process.waitFor(TIMEOUT_MINUTES, TimeUnit.MINUTES);
                 if (!exited) {
                     process.destroyForcibly();
@@ -524,12 +541,59 @@ public final class AiReviewService implements AutoCloseable {
                 .contains("win");
     }
 
-    private static void drain(InputStream input, ByteArrayOutputStream output) {
+    /**
+     * プロセスの出力を読み取る。{@code listener} があれば改行単位で通知する（改修）。
+     * 結果解析用の生データは常に {@code output} へ蓄積する。
+     */
+    private static void drain(InputStream input, ByteArrayOutputStream output,
+            boolean standardError, AiOutputListener listener) {
+        if (listener == null) {
+            try (input) {
+                input.transferTo(output);
+            } catch (IOException ignore) {
+                // プロセス停止時の読み取り失敗は無視する
+            }
+            return;
+        }
+        byte[] buffer = new byte[4096];
+        ByteArrayOutputStream line = new ByteArrayOutputStream();
+        boolean lastWasCarriageReturn = false;
         try (input) {
-            input.transferTo(output);
+            int read;
+            while ((read = input.read(buffer)) >= 0) {
+                output.write(buffer, 0, read);
+                for (int i = 0; i < read; i++) {
+                    byte value = buffer[i];
+                    if (value == '\r') {
+                        // 進捗表示などの CR 区切りも1行として表示する（改修）
+                        if (line.size() > 0) {
+                            emitLine(line, standardError, listener);
+                        }
+                        lastWasCarriageReturn = true;
+                    } else if (value == '\n') {
+                        if (!lastWasCarriageReturn) {
+                            emitLine(line, standardError, listener);
+                        }
+                        lastWasCarriageReturn = false;
+                    } else {
+                        line.write(value);
+                        lastWasCarriageReturn = false;
+                    }
+                }
+            }
+            if (line.size() > 0) {
+                emitLine(line, standardError, listener);
+            }
         } catch (IOException ignore) {
             // プロセス停止時の読み取り失敗は無視する
         }
+    }
+
+    private static void emitLine(ByteArrayOutputStream line, boolean standardError,
+            AiOutputListener listener) {
+        String text = decode(line.toByteArray());
+        line.reset();
+        listener.onOutput(standardError, text);
     }
 
     private static void joinQuietly(Thread thread) {

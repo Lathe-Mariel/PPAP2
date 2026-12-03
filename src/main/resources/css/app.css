@@ -871,6 +871,34 @@
     -fx-padding: 4;
 }
 
+/* ------------------------------------------------ AI校正ターミナル（改修） */
+
+.ai-terminal {
+    -fx-background-color: #1e1e1e;
+}
+
+.ai-terminal-text {
+    -fx-font-family: "Consolas", "Courier New", monospace;
+    -fx-font-size: 12px;
+    -fx-control-inner-background: #1e1e1e;
+    -fx-text-fill: #d4d4d4;
+}
+
+.ai-terminal-text .content {
+    -fx-background-color: #1e1e1e;
+}
+
+.ai-terminal-text .text {
+    -fx-fill: #d4d4d4;
+}
+
+.ai-terminal-status {
+    -fx-padding: 5 8 5 8;
+    -fx-font-weight: bold;
+    -fx-background-color: #2d2d2d;
+    -fx-text-fill: #f0f0f0;
+}
+
 /* ------------------------------------------------ AI校正オーバーレイ（改修） */
 
 .ai-review-rect {
