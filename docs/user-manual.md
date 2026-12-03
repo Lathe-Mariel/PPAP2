@@ -430,7 +430,9 @@ Undo/Redo の履歴はファイルには保存されない。
   ページの表示サイズを掛けて表示ポイントへ自動換算します。
 
 - 起動コードには、AI エージェントを起動するコマンドだけを入力してください。
-  開いている PDF の絶対パスはアプリが自動で末尾に渡します。起動コードは OS のシェルで実行されます。
+  開いている PDF の絶対パスはアプリが自動で末尾に渡します。起動コードは OS のシェルで実行されます
+  （Windows では PowerShell を使用します。`pwsh` があれば PowerShell 7、無ければ
+  Windows PowerShell で実行します）。
   例: `ollama launch claude --model deepseek-v4.1-flash:cloud`
   - `claude` / `ollama launch claude` の場合は、対話モードで止まらないよう
     非対話モード（`--yes -- -p "<プロンプト>"`）と、PDF の読み取り・TSV 出力を
@@ -438,6 +440,12 @@ Undo/Redo の履歴はファイルには保存されない。
     あわせて `--allowedTools "Read" "Bash(pdftotext *)"` と PDF のフォルダの
     `--add-dir` も自動で付与します（「画像で渡す」ON のときは `Read` のみ、
     画像フォルダも `--add-dir` に追加します）。
+  - `copilot`（GitHub Copilot CLI）の場合は、非対話実行用の `-p "<プロンプト>"` と
+    `--allow-all-tools`、PDF のフォルダの `--add-dir` をアプリが自動で付与します
+    （「画像で渡す」ON のときは画像フォルダも追加します）。
+    GitHub Copilot CLI が未インストールの場合は
+    `winget install GitHub.Copilot` でインストールしてください
+    （初回は `copilot` を起動して `/login` で認証します）。
 - PDF のテキストと座標の抽出には **Poppler の `pdftotext`** を使用します
   （Winget パッケージ `oschwartz10612.Poppler`）。アプリは AI 実行時に
   `pdftotext.exe` の場所を自動で PATH に補完します。
@@ -482,6 +490,8 @@ Undo/Redo の履歴はファイルには保存されない。
 - 校正結果は PDF ビューワに黄色の半透明矩形とメッセージの**別レイヤー**として
   重ねて表示されます。**表示のみ**で、開いている PDF ファイルは編集・保存されません。
 - AI エージェントが未設定の場合や実行に失敗した場合は、エラーダイアログが表示されます。
+  起動コードのコマンドが見つからない場合（例: `copilot` が未インストール）は、
+  インストール方法や設定の変更先を示すメッセージを表示します。
   別の PDF を開いたとき、ページ編集（挿入・削除・回転など）をしたとき、
   再度 AI 校正を実行したときは、以前の表示結果は消去されます。
 

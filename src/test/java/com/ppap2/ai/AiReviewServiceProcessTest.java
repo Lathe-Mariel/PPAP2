@@ -38,7 +38,7 @@ import com.ppap2.testutil.TestPdfGenerator;
 
 /**
  * AIエージェントの起動コード実行（シェル・標準出力・終了コード）のテスト（改修）。
- * Windows の {@code cmd.exe} を前提とする。
+ * Windows の PowerShell を前提とする。
  */
 class AiReviewServiceProcessTest {
 
@@ -49,16 +49,22 @@ class AiReviewServiceProcessTest {
     void runsCommandAndParsesStdout() throws Exception {
         assumeWindows();
         Path pdf = Files.createFile(tempDir.resolve("dummy.pdf"));
-        AiAgent agent = new AiAgent("test", "echo 1\t0\t0\t10\t10\tok");
+        AiAgent agent = new AiAgent("test",
+                "Write-Output \"1`t0`t0`t10`t10`tok\"");
+        List<String> standardOutput = Collections.synchronizedList(new ArrayList<>());
         try (AiReviewService service = new AiReviewService()) {
-            AiReviewResult result = service.review(agent, pdf, 1)
-                    .get(30, TimeUnit.SECONDS);
+            AiReviewResult result = service.review(agent, pdf, 1,
+                    (isError, line) -> {
+                        if (!isError) {
+                            standardOutput.add(line);
+                        }
+                    }).get(30, TimeUnit.SECONDS);
             assertEquals(1, result.size());
             assertEquals(0, result.items().get(0).pageIndex());
-            assertTrue(result.items().get(0).message().startsWith("ok"));
+            assertEquals("ok", result.items().get(0).message());
             // 起動コマンドに {pdf} が無くても PDF のパスが自動で渡される
-            assertTrue(result.items().get(0).message().contains("dummy.pdf"),
-                    result.items().get(0).message());
+            assertTrue(standardOutput.stream().anyMatch(
+                    line -> line.contains("dummy.pdf")), standardOutput.toString());
         }
     }
 
@@ -68,7 +74,8 @@ class AiReviewServiceProcessTest {
         Path pdf = Files.createFile(tempDir.resolve("dummy.pdf"));
         // 標準出力ではなく、アプリが用意した結果ファイルへ出力する
         AiAgent agent = new AiAgent("test",
-                "echo 1	0	0	10	10	fromfile> \"%PPAP2_RESULT_FILE%\" & rem {pdf}");
+                "Set-Content -LiteralPath $env:PPAP2_RESULT_FILE"
+                + " -Value \"1`t0`t0`t10`t10`tfromfile\" -Encoding UTF8 # {pdf}");
         try (AiReviewService service = new AiReviewService()) {
             AiReviewResult result = service.review(agent, pdf, 1)
                     .get(30, TimeUnit.SECONDS);
@@ -84,10 +91,10 @@ class AiReviewServiceProcessTest {
         // 画像が生成されていなければ異常終了し、生成されていれば画像ディレクトリを
         // 結果メッセージとして返す（実行後に一時ディレクトリが消えることも確認する）
         AiAgent agent = new AiAgent("images",
-                "if exist \"%PPAP2_IMAGES_DIR%\\page-0001.jpg\" "
-                + "(echo 1	0	0	10	10	%PPAP2_IMAGES_DIR%"
-                + " > \"%PPAP2_RESULT_FILE%\") else (exit /b 9)"
-                + " & rem {pdf}", true);
+                "if (Test-Path (Join-Path $env:PPAP2_IMAGES_DIR 'page-0001.jpg')) {"
+                + " Set-Content -LiteralPath $env:PPAP2_RESULT_FILE"
+                + " -Value (\"1`t0`t0`t10`t10`t\" + $env:PPAP2_IMAGES_DIR)"
+                + " -Encoding UTF8 } else { exit 9 } # {pdf}", true);
         try (AiReviewService service = new AiReviewService()) {
             AiReviewResult result = service.review(agent, pdf, 1)
                     .get(30, TimeUnit.SECONDS);
@@ -103,7 +110,8 @@ class AiReviewServiceProcessTest {
         assumeWindows();
         Path pdf = Files.createFile(tempDir.resolve("dummy.pdf"));
         AiAgent agent = new AiAgent("stream",
-                "echo 1	0	0	10	10	ok & echo err 1>&2 & rem {pdf}");
+                "Write-Output \"1`t0`t0`t10`t10`tok\";"
+                + " [Console]::Error.WriteLine('err') # {pdf}");
         List<String> standardOutput = Collections.synchronizedList(new ArrayList<>());
         List<String> standardError = Collections.synchronizedList(new ArrayList<>());
         try (AiReviewService service = new AiReviewService()) {
@@ -123,12 +131,60 @@ class AiReviewServiceProcessTest {
     void reportsNonZeroExitCode() throws Exception {
         assumeWindows();
         Path pdf = Files.createFile(tempDir.resolve("dummy.pdf"));
-        AiAgent agent = new AiAgent("fail", "exit /b 3 & rem {pdf}");
+        AiAgent agent = new AiAgent("fail", "exit 3 # {pdf}");
         try (AiReviewService service = new AiReviewService()) {
             service.review(agent, pdf, 1).get(30, TimeUnit.SECONDS);
             fail("異常終了はエラーになる");
         } catch (ExecutionException e) {
             assertTrue(rootMessage(e).contains("終了コード 3"), rootMessage(e));
+        }
+    }
+
+    @Test
+    void reportsMissingLauncherClearly() throws Exception {
+        Path pdf = Files.createFile(tempDir.resolve("dummy.pdf"));
+        AiAgent agent = new AiAgent("missing", "ppap2-no-such-agent-command");
+        try (AiReviewService service = new AiReviewService()) {
+            service.review(agent, pdf, 1).get(30, TimeUnit.SECONDS);
+            fail("存在しないコマンドはエラーになる");
+        } catch (ExecutionException e) {
+            String message = rootMessage(e);
+            assertTrue(message.contains("見つかりません"), message);
+            assertTrue(message.contains("ppap2-no-such-agent-command"), message);
+        }
+    }
+
+    @Test
+    void explainsCopilotAuthenticationError() throws Exception {
+        assumeWindows();
+        Path pdf = Files.createFile(tempDir.resolve("dummy.pdf"));
+        AiAgent agent = new AiAgent("auth",
+                "[Console]::Error.WriteLine('Error: No authentication information found.');"
+                + " exit 1 # {pdf}");
+        try (AiReviewService service = new AiReviewService()) {
+            service.review(agent, pdf, 1).get(30, TimeUnit.SECONDS);
+            fail("認証エラーは失敗として扱う");
+        } catch (ExecutionException e) {
+            String message = rootMessage(e);
+            assertTrue(message.contains("認証が必要"), message);
+            assertTrue(message.contains("copilot login"), message);
+        }
+    }
+
+    @Test
+    void decodesWindowsConsoleOutputWithNativeEncoding() throws Exception {
+        assumeWindows();
+        assumeTrue(System.getProperty("native.encoding", "")
+                .toUpperCase(Locale.ROOT).contains("932"),
+                "日本語 Windows（CP932）の cmd.exe 出力を前提とするテスト");
+        Path pdf = Files.createFile(tempDir.resolve("dummy.pdf"));
+        AiAgent agent = new AiAgent("encoding",
+                "Write-Output \"1`t0`t0`t10`t10`tテスト\" # {pdf}");
+        try (AiReviewService service = new AiReviewService()) {
+            AiReviewResult result = service.review(agent, pdf, 1)
+                    .get(30, TimeUnit.SECONDS);
+            assertEquals(1, result.size());
+            assertEquals("テスト", result.items().get(0).message());
         }
     }
 

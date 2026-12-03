@@ -91,6 +91,39 @@ class AiReviewServiceCommandTest {
     }
 
     @Test
+    void makesCopilotNonInteractiveWithPromptAndAllowedDirectories() {
+        String command = AiReviewService.buildCommandLine("copilot", PDF);
+        assertTrue(command.startsWith("copilot -p \""), command);
+        assertTrue(command.contains("You are a PDF proofreader"), command);
+        assertTrue(command.contains("--allow-all-tools"), command);
+        assertTrue(command.contains("--silent"), command);
+        assertTrue(command.contains("--no-color"), command);
+        assertTrue(command.contains("--add-dir \"" + PDF.getParent() + "\""), command);
+        // PDF パスを単独の引数として末尾に追加しない（プロンプト内に含める）
+        assertFalse(command.endsWith("\"" + PDF + "\""), command);
+    }
+
+    @Test
+    void keepsCopilotOptionsAndAddsImageDirectory() {
+        Path imageDir = Path.of("C:/temp/ppap2-ai-pages-test");
+        String command = AiReviewService.buildCommandLine(
+                "copilot --model gpt-5 --allow-all-tools", PDF, "prompt",
+                List.of(imageDir));
+        assertTrue(command.contains("--model gpt-5"), command);
+        assertTrue(command.contains("-p \"prompt\""), command);
+        assertEquals(1, count(command, "--allow-all-tools"), command);
+        assertTrue(command.contains("--add-dir \"" + imageDir + "\""), command);
+        assertTrue(command.contains("--add-dir \"" + PDF.getParent() + "\""), command);
+    }
+
+    @Test
+    void copilotDoesNotDuplicatePromptFlag() {
+        String command = AiReviewService.buildCommandLine("copilot -p", PDF);
+        assertEquals(1, count(command, " -p "), command);
+        assertTrue(command.contains("-p \"You are a PDF proofreader"), command);
+    }
+
+    @Test
     void replacesPromptPlaceholderForCustomCommand() {
         String command = AiReviewService.buildCommandLine(
                 "python agent.py --task {prompt}", PDF);

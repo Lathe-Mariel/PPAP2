@@ -29,8 +29,10 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
@@ -40,12 +42,15 @@ import java.util.concurrent.TimeUnit;
 /**
  * 設定された起動コードで AI エージェントを実行し、校正結果を受け取る（改修）。
  *
- * <p>起動コードは OS のシェルで実行する。{@code {pdf}} を開いている PDF の
+ * <p>起動コードは OS のシェルで実行する（Windows は PowerShell、それ以外は
+ * {@code /bin/sh}・改修）。{@code {pdf}} を開いている PDF の
  * 絶対パス（引用符付き）に置き換える。{@code {pdf}} が無い場合は末尾に
  * PDF のパスを追加するため、利用者は「AI エージェントの起動コマンド」だけを
  * 設定すればよい。{@code claude} / {@code ollama launch claude} の場合は、
  * 対話モードで止まらないよう非対話モード（{@code --yes -- -p "<prompt>"}）と
- * 校正プロンプトを自動で付ける。実行時には環境変数 {@code PPAP2_PDF}（PDFの絶対パス）、
+ * 校正プロンプトを自動で付ける。{@code copilot}（GitHub Copilot CLI）の場合は
+ * {@code -p "<prompt>" --allow-all-tools} と PDF フォルダの {@code --add-dir} を
+ * 自動で付ける（改修）。実行時には環境変数 {@code PPAP2_PDF}（PDFの絶対パス）、
  * {@code PPAP2_PAGE_COUNT}、{@code PPAP2_RESULT_FORMAT=tsv}、
  * {@code PPAP2_RESULT_FILE}（結果の出力先ファイル）も設定する。</p>
  *
@@ -124,6 +129,9 @@ public final class AiReviewService implements AutoCloseable {
                     ? List.of() : List.of(images.directory());
             String commandLine = buildCommandLine(
                     agent.command(), pdf, prompt, extraDirs, images == null);
+            // 起動コマンドが見つからない場合、cmd.exe の分かりにくいエラーではなく
+            // 対処方法を示すメッセージにする（改修）
+            verifyLauncher(commandLine);
             // 結果ファイル（任意）。エージェントが標準出力にログ等を混ぜる場合でも、
             // このファイルへ TSV を書けばアプリが自動で読む（改修）
             Path resultFile = Files.createTempFile("ppap2-ai-result-", ".tsv");
@@ -177,7 +185,8 @@ public final class AiReviewService implements AutoCloseable {
                     String diagnostics = (decode(stderr.toByteArray()) + "\n"
                             + decode(stdout.toByteArray())).strip();
                     throw new AiReviewException("AIエージェントが異常終了しました"
-                            + "（終了コード " + exitCode + "）。" + tail(diagnostics));
+                            + "（終了コード " + exitCode + "）。"
+                            + authenticationHint(diagnostics) + tail(diagnostics));
                 }
                 // 結果ファイルが書かれていればそちらを優先し、無ければ標準出力を使う
                 byte[] result = Files.isRegularFile(resultFile)
@@ -243,6 +252,9 @@ public final class AiReviewService implements AutoCloseable {
         String quotedPath = quote(pdf.toAbsolutePath().normalize().toString());
         if (isClaudeLauncher(command)) {
             return buildClaudeCommand(command, prompt, pdf, extraDirs, allowPdfToText);
+        }
+        if (isCopilotLauncher(command)) {
+            return buildCopilotCommand(command, prompt, pdf, extraDirs);
         }
         if (command.contains("{prompt}")) {
             String quotedPrompt = quote(prompt);
@@ -372,6 +384,96 @@ public final class AiReviewService implements AutoCloseable {
                 built = built + " \"Bash(pdftotext *)\" \"Bash(pdftotext.exe *)\"";
             }
         }
+        List<Path> directories = collectDirectories(pdf, extraDirs);
+        if (!directories.isEmpty() && !tokens.contains("--add-dir")) {
+            built = built + " --add-dir";
+            for (Path directory : directories) {
+                built = built + " " + quote(directory.toString());
+            }
+        }
+        return built;
+    }
+
+    /**
+     * GitHub Copilot CLI の起動コマンドか（改修）。
+     *
+     * <p>プログラムモード用の {@code -p} / {@code --prompt} が無ければ追加し、
+     * ツール実行の確認で止まらないよう {@code --allow-all-tools} を付ける。
+     * PDF と画像のフォルダは {@code --add-dir} で参照を許可する。</p>
+     */
+    private static boolean isCopilotLauncher(String command) {
+        List<String> tokens = tokenize(command);
+        return !tokens.isEmpty() && "copilot".equals(executableName(tokens.get(0)));
+    }
+
+    private static String buildCopilotCommand(String command, String prompt, Path pdf,
+            List<Path> extraDirs) {
+        String built = command;
+        List<String> tokens = tokenize(built);
+        boolean hasPromptFlag = false;
+        for (String token : tokens) {
+            if ("-p".equals(token) || "--prompt".equals(token)
+                    || token.startsWith("--prompt=")) {
+                hasPromptFlag = true;
+                break;
+            }
+        }
+        // {prompt} / {pdf} を書いている場合はその位置へ埋め込む
+        boolean hasPromptPlaceholder = built.contains("{prompt}");
+        if (built.contains("{pdf}")) {
+            built = replacePdf(built, quote(pdf.toAbsolutePath().normalize().toString()));
+        }
+        if (hasPromptPlaceholder) {
+            built = replacePrompt(built, quote(prompt));
+        } else if (hasPromptFlag) {
+            // -p / --prompt の値が無い場合だけ校正プロンプトを続ける
+            boolean promptFollows = !tokens.isEmpty()
+                    && ("-p".equals(tokens.get(tokens.size() - 1))
+                        || "--prompt".equals(tokens.get(tokens.size() - 1)));
+            if (promptFollows) {
+                built = built + " " + quote(prompt);
+            }
+        } else {
+            built = built + " -p " + quote(prompt);
+        }
+        boolean allowAllTools = tokens.contains("--allow-all-tools")
+                || tokens.contains("--allow-all")
+                || tokens.contains("--yolo")
+                || tokens.contains("--dangerously-skip-permissions");
+        if (!allowAllTools) {
+            built = built + " --allow-all-tools";
+        }
+        // 校正結果（TSV）だけを標準出力へ出し、統計や色のエスケープを混ぜない
+        if (!tokens.contains("--silent") && !tokens.contains("-s")) {
+            built = built + " --silent";
+        }
+        if (!tokens.contains("--no-color")) {
+            built = built + " --no-color";
+        }
+        if (!tokens.contains("--allow-all-paths")) {
+            for (Path directory : collectDirectories(pdf, extraDirs)) {
+                built = built + " --add-dir " + quote(directory.toString());
+            }
+        }
+        return built;
+    }
+
+    /** プロンプトのプレースホルダーを置換する（引用符付き・引用符なしの両方）。 */
+    private static String replacePrompt(String command, String quotedPrompt) {
+        return command.replace("\"{prompt}\"", quotedPrompt)
+                .replace("'{prompt}'", quotedPrompt)
+                .replace("{prompt}", quotedPrompt);
+    }
+
+    /** PDF パスのプレースホルダーを置換する（引用符付き・引用符なしの両方）。 */
+    private static String replacePdf(String command, String quotedPath) {
+        return command.replace("\"{pdf}\"", quotedPath)
+                .replace("'{pdf}'", quotedPath)
+                .replace("{pdf}", quotedPath);
+    }
+
+    /** PDF のフォルダと追加フォルダ（画像の一時フォルダ等）を重複なく集める。 */
+    private static List<Path> collectDirectories(Path pdf, List<Path> extraDirs) {
         List<Path> directories = new ArrayList<>();
         Path parent = pdf.toAbsolutePath().normalize().getParent();
         if (parent != null) {
@@ -388,14 +490,195 @@ public final class AiReviewService implements AutoCloseable {
                 }
             }
         }
-        if (!directories.isEmpty() && !tokens.contains("--add-dir")) {
-            built = built + " --add-dir";
-            for (Path directory : directories) {
-                built = built + " " + quote(directory.toString());
+        return directories;
+    }
+
+    /**
+     * 起動コードの先頭コマンドが起動できるか確認する（改修）。
+     *
+     * <p>見つからない場合は、シェルの「コマンドが見つかりません」というメッセージ
+     * ではなく、利用者が対処できる説明を返す。シェルの組み込みコマンドや
+     * PowerShell のコマンドレット（{@code Get-Command} で解決できるもの）は
+     * チェックしない。</p>
+     */
+    private static void verifyLauncher(String commandLine) throws AiReviewException {
+        List<String> tokens = tokenize(commandLine);
+        if (tokens.isEmpty()) {
+            return;
+        }
+        String token = tokens.get(0);
+        // 環境変数展開や PowerShell の式・文（[Console]::... など）はシェルに任せる
+        if (token.indexOf('%') >= 0 || SHELL_SYNTAX.matcher(token).find()) {
+            return;
+        }
+        String name = executableName(token);
+        if (isShellBuiltin(name) || resolveExecutable(token) != null
+                || (isWindows() && resolvesInPowerShell(token))) {
+            return;
+        }
+        StringBuilder message = new StringBuilder()
+                .append("AIエージェントの起動コード「").append(token)
+                .append("」が見つかりません。")
+                .append("コマンドがインストールされているか、PATH が通っているか")
+                .append("確認してください。");
+        if ("copilot".equals(name)) {
+            message.append("GitHub Copilot CLI は `winget install GitHub.Copilot` で")
+                    .append("インストールできます（初回は copilot を起動して /login）。");
+        }
+        message.append("起動コードは 設定 → 設定 → AI タブの「設定」で変更できます。");
+        throw new AiReviewException(message.toString());
+    }
+
+    /** 単純なコマンド名ではない（式・文・変数を含む）ことを判定する文字（改修）。 */
+    private static final java.util.regex.Pattern SHELL_SYNTAX =
+            java.util.regex.Pattern.compile("[\\[\\]{}()$'\"|;&@=+,!`]");
+
+    /**
+     * PowerShell のコマンド（コマンドレット・エイリアス・関数など）として解決できるか（改修）。
+     * ファイルとして見つからない場合のフォールバック。
+     */
+    private static boolean resolvesInPowerShell(String token) {
+        String script = "if (Get-Command '" + token.replace("'", "''")
+                + "' -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }";
+        String encoded = Base64.getEncoder().encodeToString(
+                script.getBytes(StandardCharsets.UTF_16LE));
+        Process process = null;
+        try {
+            process = new ProcessBuilder(powerShellExecutable(), "-NoLogo", "-NoProfile",
+                    "-NonInteractive", "-EncodedCommand", encoded)
+                    .redirectErrorStream(true)
+                    .start();
+            process.getOutputStream().close();
+            process.getInputStream().transferTo(java.io.OutputStream.nullOutputStream());
+            return process.waitFor(10, TimeUnit.SECONDS) && process.exitValue() == 0;
+        } catch (IOException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } finally {
+            if (process != null && process.isAlive()) {
+                process.destroyForcibly();
             }
         }
-        return built;
     }
+
+    /** PATH（Windows では PATHEXT も）から実行ファイルを探す（改修）。 */
+    private static Path resolveExecutable(String token) {
+        String name = token;
+        if (name.isEmpty()) {
+            return null;
+        }
+        boolean hasSeparator = name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
+                || name.indexOf(':') >= 0;
+        if (hasSeparator) {
+            return findFile(name);
+        }
+        String pathValue = System.getenv("PATH");
+        if (pathValue != null) {
+            for (String entry : pathValue.split(java.util.regex.Pattern.quote(File.pathSeparator))) {
+                Path found = findFileIn(entry, name);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        // cmd.exe はカレントディレクトリも検索する
+        if (isWindows()) {
+            return findFileIn(System.getProperty("user.dir", "."), name);
+        }
+        return null;
+    }
+
+    private static Path findFile(String path) {
+        try {
+            Path file = Path.of(path);
+            if (isRunnable(file)) {
+                return file;
+            }
+            if (isWindows() && !hasExtension(path)) {
+                for (String extension : pathExtensions()) {
+                    Path candidate = Path.of(path + extension);
+                    if (isRunnable(candidate)) {
+                        return candidate;
+                    }
+                }
+            }
+        } catch (RuntimeException ignore) {
+            // 不正なパスは見つからない扱いにする
+        }
+        return null;
+    }
+
+    private static Path findFileIn(String directory, String name) {
+        if (directory == null || directory.isBlank()) {
+            return null;
+        }
+        for (String extension : pathExtensions()) {
+            try {
+                Path candidate = Path.of(directory, name + extension);
+                if (isRunnable(candidate)) {
+                    return candidate;
+                }
+            } catch (RuntimeException ignore) {
+                // 不正な PATH 要素は無視する
+            }
+        }
+        return null;
+    }
+
+    private static boolean isRunnable(Path file) {
+        return Files.isRegularFile(file) && (isWindows() || Files.isExecutable(file));
+    }
+
+    /** 実行ファイルとして探す拡張子（Windows は PATHEXT、それ以外は拡張子なし）。 */
+    private static List<String> pathExtensions() {
+        if (!isWindows()) {
+            return List.of("");
+        }
+        List<String> extensions = new ArrayList<>();
+        extensions.add("");
+        String value = System.getenv("PATHEXT");
+        if (value != null) {
+            for (String extension : value.split(";")) {
+                String trimmed = extension.strip();
+                if (!trimmed.isEmpty() && !extensions.contains(trimmed.toLowerCase(Locale.ROOT))) {
+                    extensions.add(trimmed.toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        for (String extension : List.of(".com", ".exe", ".bat", ".cmd")) {
+            if (!extensions.contains(extension)) {
+                extensions.add(extension);
+            }
+        }
+        return extensions;
+    }
+
+    private static boolean hasExtension(String name) {
+        int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        String fileName = slash >= 0 ? name.substring(slash + 1) : name;
+        int dot = fileName.lastIndexOf('.');
+        return dot > 0 && dot < fileName.length() - 1;
+    }
+
+    /** cmd.exe / sh の組み込みコマンドか（見つからなくても起動できる）。 */
+    private static boolean isShellBuiltin(String name) {
+        return WINDOWS_BUILTINS.contains(name) || POSIX_BUILTINS.contains(name);
+    }
+
+    private static final Set<String> WINDOWS_BUILTINS = Set.of(
+            "assoc", "break", "call", "cd", "chdir", "cls", "color", "copy", "date",
+            "del", "dir", "dpath", "echo", "endlocal", "erase", "exit", "for", "ftype",
+            "goto", "if", "keys", "md", "mkdir", "mklink", "move", "path", "pause",
+            "popd", "prompt", "pushd", "rd", "rem", "ren", "rename", "rmdir", "set",
+            "setlocal", "shift", "start", "time", "title", "type", "ver", "verify", "vol");
+
+    private static final Set<String> POSIX_BUILTINS = Set.of(
+            ".", ":", "[", "alias", "bg", "break", "cd", "command", "continue", "echo",
+            "eval", "exec", "exit", "export", "false", "fg", "getopts", "hash", "jobs",
+            "kill", "local", "printf", "pwd", "read", "return", "set", "shift", "test",
+            "times", "trap", "true", "type", "ulimit", "umask", "unalias", "unset", "wait");
 
     /** 実行ファイル名（パス・拡張子を除いて小文字化）。 */
     private static String executableName(String token) {
@@ -463,11 +746,40 @@ public final class AiReviewService implements AutoCloseable {
         return "\"" + value.replace("\"", "\\\"") + "\"";
     }
 
+    /**
+     * コマンドを実行するシェルを作る（改修）。
+     *
+     * <p>Windows では cmd.exe ではなく PowerShell を使う。PowerShell 7
+     * （{@code pwsh}）があれば優先し、無ければ Windows PowerShell を使う。
+     * 対話プロンプトやプロファイルの影響を避けるため
+     * {@code -NoLogo -NoProfile -NonInteractive} で起動する。</p>
+     */
     private static ProcessBuilder newProcessBuilder(String commandLine) {
         if (isWindows()) {
-            return new ProcessBuilder("cmd.exe", "/c", commandLine);
+            // -Command へ文字列を渡すと引用符の解釈が崩れることがあるため、
+            // UTF-16LE の Base64（-EncodedCommand）でスクリプトを渡す（改修）
+            String encoded = Base64.getEncoder().encodeToString(
+                    withPowerShellExitCode(commandLine)
+                            .getBytes(StandardCharsets.UTF_16LE));
+            return new ProcessBuilder(powerShellExecutable(), "-NoLogo", "-NoProfile",
+                    "-NonInteractive", "-EncodedCommand", encoded);
         }
         return new ProcessBuilder("/bin/sh", "-c", commandLine);
+    }
+
+    /** 利用する PowerShell の実行ファイル名（PowerShell 7 を優先）。 */
+    private static String powerShellExecutable() {
+        return resolveExecutable("pwsh") != null ? "pwsh" : "powershell.exe";
+    }
+
+    /**
+     * PowerShell の終了コードを、最後に実行した外部コマンドの結果へ合わせる（改修）。
+     * これを付けないと、エージェントが失敗しても PowerShell が 0 で終了する。
+     */
+    private static String withPowerShellExitCode(String commandLine) {
+        return commandLine + "\n"
+                + "if ($LASTEXITCODE -ne $null -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE } "
+                + "elseif (-not $?) { exit 1 } else { exit 0 }";
     }
 
     /**
@@ -604,7 +916,14 @@ public final class AiReviewService implements AutoCloseable {
         }
     }
 
-    /** UTF-8 を優先し、不正なバイト列なら OS の既定文字コードで読む。 */
+    /**
+     * UTF-8 を優先し、不正なバイト列なら OS の既定文字コードで読む（改修）。
+     *
+     * <p>JDK 18 以降 {@link Charset#defaultCharset()} は UTF-8 のため、
+     * これだけでは Windows のシェルやツールが出力する日本語（CP932）が
+     * 文字化けする。JVM のネイティブ文字コード（{@code native.encoding}）へ
+     * フォールバックする。</p>
+     */
     private static String decode(byte[] bytes) {
         try {
             return StandardCharsets.UTF_8.newDecoder()
@@ -613,8 +932,33 @@ public final class AiReviewService implements AutoCloseable {
                     .decode(ByteBuffer.wrap(bytes))
                     .toString();
         } catch (CharacterCodingException e) {
-            return new String(bytes, Charset.defaultCharset());
+            return new String(bytes, nativeCharset());
         }
+    }
+
+    /** JVM が動いている OS のネイティブ文字コード（取得できなければ UTF-8）。 */
+    private static Charset nativeCharset() {
+        for (String key : List.of("native.encoding", "sun.jnu.encoding")) {
+            String name = System.getProperty(key);
+            if (name == null || name.isBlank()) {
+                continue;
+            }
+            try {
+                return Charset.forName(name);
+            } catch (RuntimeException ignore) {
+                // 不正な文字コード名は無視する
+            }
+        }
+        return StandardCharsets.UTF_8;
+    }
+
+    /** 認証切れなど、利用者が対処できる代表的なエラーへの補足（改修）。 */
+    private static String authenticationHint(String diagnostics) {
+        if (diagnostics.contains("No authentication information found")) {
+            return "\n\nGitHub Copilot CLI の認証が必要です。"
+                    + "ターミナルで `copilot login` を実行して認証してください。";
+        }
+        return "";
     }
 
     private static String tail(String text) {
