@@ -113,4 +113,53 @@ class AiReviewParserTest {
         assertThrows(AiReviewException.class,
                 () -> AiReviewParser.parse("1\tNaN\t0\t10\t10\tmsg\n", 1));
     }
+
+    @Test
+    void parsesCorrectionMarksWhenEnabled() throws Exception {
+        String output = "1\t10\t20\t100\t18\tdelete\t\n"
+                + "1\t10\t50\t100\t18\treplace\tテスト・ケース\n"
+                + "2\t10\t60\t100\t18\t挿入\t追記する\n"
+                + "2\t0\t0\t10\t10\tnote\t確認してください\n";
+        AiReviewResult result = AiReviewParser.parse(output, 2, null, true);
+
+        assertEquals(4, result.size());
+        assertEquals(AiReviewMark.DELETE, result.items().get(0).mark());
+        assertEquals("", result.items().get(0).message());
+        assertEquals(AiReviewMark.REPLACE, result.items().get(1).mark());
+        assertEquals("テスト・ケース", result.items().get(1).message());
+        assertEquals(AiReviewMark.INSERT, result.items().get(2).mark());
+        assertEquals("追記する", result.items().get(2).message());
+        assertEquals(AiReviewMark.NOTE, result.items().get(3).mark());
+    }
+
+    @Test
+    void sixFieldLineIsPlainFindingInCorrectionMode() throws Exception {
+        AiReviewResult result = AiReviewParser.parse(
+                "1\t0\t0\t10\t10\tmsg\n", 1, null, true);
+        assertEquals(AiReviewMark.NONE, result.items().get(0).mark());
+        assertEquals("msg", result.items().get(0).message());
+    }
+
+    @Test
+    void correctionModeKeepsTabsInsideText() throws Exception {
+        AiReviewResult result = AiReviewParser.parse(
+                "1\t0\t0\t10\t10\tnote\t左\t右\n", 1, null, true);
+        assertEquals(AiReviewMark.NOTE, result.items().get(0).mark());
+        assertEquals("左\t右", result.items().get(0).message());
+    }
+
+    @Test
+    void rejectsUnknownCorrectionMark() {
+        assertThrows(AiReviewException.class,
+                () -> AiReviewParser.parse(
+                        "1\t0\t0\t10\t10\tmove\tx\n", 1, null, true));
+    }
+
+    @Test
+    void emptyMarkTokenIsPlainFinding() throws Exception {
+        AiReviewResult result = AiReviewParser.parse(
+                "1\t0\t0\t10\t10\t\tmsg\n", 1, null, true);
+        assertEquals(AiReviewMark.NONE, result.items().get(0).mark());
+        assertEquals("msg", result.items().get(0).message());
+    }
 }

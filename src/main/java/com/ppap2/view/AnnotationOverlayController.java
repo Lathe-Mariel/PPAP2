@@ -777,7 +777,10 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         boolean lassoMoveStart = tools.getSelectedTool() == ToolType.LASSO
                 && e.getButton() == MouseButton.PRIMARY && !lassoAdditive
                 && hitMoveableSelected(toDisplay(e)) != null;
-        if (tools.getSelectedTool() != ToolType.SELECT
+        // 改修: テキストツールでは、選択中のテキストメモを選択矩形のドラッグで
+        // 移動できるよう選択を維持する（選択解除は TEXT_MEMO 分岐で判定する）。
+        boolean textMemoTool = tools.getSelectedTool() == ToolType.TEXT_MEMO;
+        if (tools.getSelectedTool() != ToolType.SELECT && !textMemoTool
                 && !lassoMoveStart && !lassoAdditive) {
             annotations.deselectTextMemos();
         }
@@ -898,6 +901,25 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                     textSelection.beginDrag(page, display);
                     textSelecting = true;
                     textSelectLastMoveNanos = System.nanoTime();
+                }
+            }
+            case TEXT_MEMO -> {
+                // 改修: 選択中のテキストメモの選択矩形内を押したら、新規作成せずに
+                // 選択全体のドラッグ移動を開始する。選択矩形の外を押した場合は
+                // 新規作成せず選択解除だけを行う（解除後のクリックで新規作成できる）。
+                PdfAnnotationObject hit = e.isControlDown() ? null : hitSelected(display);
+                if (hit instanceof TextMemoAnnotation) {
+                    if (isMoveable(hit)) {
+                        moveTargets = List.copyOf(annotations.getSelection());
+                        lastDisplay = display;
+                        totalUserDx = 0;
+                        totalUserDy = 0;
+                        dragMoved = false;
+                    }
+                } else if (hasSelectedTextMemo()) {
+                    annotations.select(null, null);
+                } else {
+                    createStart = display;
                 }
             }
             case LINE, ARROW -> {
@@ -1288,6 +1310,16 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         return false;
     }
 
+    /** 選択中にテキストメモが含まれるか（テキストツールの選択解除判定・改修）。 */
+    private boolean hasSelectedTextMemo() {
+        for (PdfAnnotationObject selected : annotations.getSelection()) {
+            if (selected instanceof TextMemoAnnotation) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void createTextMemo(Rectangle2D displayRect) {
         Rectangle2D userRect = PageCoordinateMapper.rectToUser(displayRect, page);
         // 改修: テキスト設定ダイアログで指定したフォント・サイズ・行間を使う
@@ -1411,7 +1443,10 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         boolean lassoMoveStart = tools.getSelectedTool() == ToolType.LASSO
                 && e.getButton() == MouseButton.PRIMARY && !lassoAdditive
                 && hitMoveableSelected(toDisplay(e)) != null;
-        if (tools.getSelectedTool() != ToolType.SELECT
+        // 改修: テキストツールでは、選択中のテキストメモを選択矩形のドラッグで
+        // 移動できるよう選択を維持する（選択解除は TEXT_MEMO 分岐で判定する）。
+        boolean textMemoTool = tools.getSelectedTool() == ToolType.TEXT_MEMO;
+        if (tools.getSelectedTool() != ToolType.SELECT && !textMemoTool
                 && !lassoMoveStart && !lassoAdditive) {
             annotations.deselectTextMemos();
         }
@@ -1453,6 +1488,20 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             // （生成直後の画像をそのまま位置調整できる）。
             if (tools.getSelectedTool() == ToolType.IMAGE
                     && model instanceof ImageAnnotation
+                    && e.getButton() == MouseButton.PRIMARY
+                    && annotations.isSelected(model) && isMoveable(model)) {
+                moveTargets = List.copyOf(annotations.getSelection());
+                lastDisplay = toDisplay(e);
+                totalUserDx = 0;
+                totalUserDy = 0;
+                dragMoved = false;
+                e.consume();
+                return;
+            }
+            // 改修: テキストツール選択中でも、選択中のテキストメモは選択矩形の
+            // ドラッグで移動できる（生成直後の位置調整）。
+            if (tools.getSelectedTool() == ToolType.TEXT_MEMO
+                    && model instanceof TextMemoAnnotation
                     && e.getButton() == MouseButton.PRIMARY
                     && annotations.isSelected(model) && isMoveable(model)) {
                 moveTargets = List.copyOf(annotations.getSelection());
@@ -1670,9 +1719,13 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         // 改修: 画像ツール選択中でも、選択中の画像のハンドルでサイズ変更できる
         boolean imageToolResize = tool == ToolType.IMAGE
                 && model instanceof ImageAnnotation;
+        // 改修: テキストツール選択中でも、選択中のテキストメモのハンドルで
+        // サイズ変更できる（選択矩形の内側ドラッグは移動、ハンドルはリサイズ）
+        boolean textMemoToolResize = tool == ToolType.TEXT_MEMO
+                && model instanceof TextMemoAnnotation;
         if (tool != ToolType.SELECT && tool != ToolType.SQUARE
                 && tool != ToolType.CIRCLE && tool != ToolType.LINE
-                && !lassoMemoResize && !imageToolResize) {
+                && !lassoMemoResize && !imageToolResize && !textMemoToolResize) {
             // その他の作成ツールではハンドル上でもページ操作（作成）を行う
             handlePagePressed(e);
             return true;

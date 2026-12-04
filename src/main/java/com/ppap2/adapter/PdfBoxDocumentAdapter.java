@@ -127,6 +127,27 @@ public final class PdfBoxDocumentAdapter {
     }
 
     /**
+     * 参照用のコピーを書き出す（AI校正の入力用・改修）。
+     *
+     * <p>未保存のページ編集（削除・並べ替え・回転・挿入など）を反映した
+     * 現在のページ構成で PDF を書き出す。読み込み元のファイルを AI に渡すと、
+     * 未保存のページ編集が反映されず、AI が返すページ番号とビューワの
+     * ページ番号がずれる（ページ番号が範囲外になる）。</p>
+     *
+     * <p>annotation モデルの変更は反映しない（校正はページ内容のテキストを
+     * 対象とするため）。書き出し先を読み込み元と変えても、元ファイルの
+     * 内容は変更されない。</p>
+     */
+    public void saveSnapshot(PdfDocument doc, Path target) throws IOException {
+        doc.getLock().writeLock().lock();
+        try {
+            doc.getPdDocument().save(target.toFile());
+        } finally {
+            doc.getLock().writeLock().unlock();
+        }
+    }
+
+    /**
      * 復号できない埋め込みフォントプログラムを文書から取り除く。
      *
      * <p>旧バージョンの上書き保存でフォントストリームが破損したPDFを開くと、

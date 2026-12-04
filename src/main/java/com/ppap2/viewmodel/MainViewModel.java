@@ -16,7 +16,9 @@
 
 package com.ppap2.viewmodel;
 
+import java.io.IOException;
 import java.nio.file.FileSystemException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -490,16 +492,48 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         long requestId = ++aiRequestSequence;
         // 実行内容を表示するターミナルを開く（改修）
         AiTerminalSession session = new AiTerminalSession(
-                agent.name(), agent.command(), agent.sendAsImages());
+                agent.name(), agent.command(), agent.sendAsImages(),
+                AppPreferences.loadShowAiTerminal());
         aiTerminalSession.set(session);
+        if (agent.correctionMarks()) {
+            session.appendSystem("赤入れ: 校正記号（削除・挿入・訂正・注記）で表示します。");
+        }
         viewer.clearAiReviewResult();
         aiWorking.set(true);
         statusMessage.set("AI校正を実行中: " + agent.name());
         int pageCount = doc.getPageCount();
         Path pdf = file.toAbsolutePath().normalize();
-        aiService.review(agent, pdf, pageCount,
+        // 未保存のページ編集（削除・並べ替え・回転など）がある場合、ディスク上の
+        // ファイルは編集前のままなので、AI が返すページ番号とビューワのページ番号が
+        // ずれて「ページ番号が範囲外」になる。現在のページ構成を一時ファイルへ
+        // 書き出して AI にはそちらを渡す（改修）。
+        Path snapshot = null;
+        if (modified.get()) {
+            try {
+                snapshot = Files.createTempFile("ppap2-ai-", ".pdf");
+                snapshot.toFile().deleteOnExit();
+                adapter.saveSnapshot(doc, snapshot);
+                pdf = snapshot;
+                session.appendSystem(
+                        "未保存の変更を反映した一時 PDF で校正します。");
+            } catch (IOException | RuntimeException e) {
+                deleteQuietly(snapshot);
+                String message = "AI校正用の一時 PDF を作成できませんでした: "
+                        + (e.getMessage() == null
+                                ? e.getClass().getSimpleName() : e.getMessage());
+                session.appendSystem(message);
+                session.finish("エラー");
+                reportAiError(message);
+                return;
+            }
+        }
+        final Path snapshotFile = snapshot;
+        // 設定ダイアログで入力された追加の校正指示（改修）
+        String userPrompt = AppPreferences.loadAiPrompt();
+        aiService.review(agent, pdf, pageCount, userPrompt,
                 (standardError, line) -> session.appendOutput(standardError, line))
                 .whenComplete((result, error) -> Platform.runLater(() -> {
+                    deleteQuietly(snapshotFile);
                     if (requestId != aiRequestSequence) {
                         // 文書切り替え・中止などで古くなった応答は捨てる
                         if (session.isRunning()) {
@@ -542,6 +576,18 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         aiWorking.set(false);
         aiErrorMessage.set(message == null || message.isBlank()
                 ? "AI校正に失敗しました。" : message);
+    }
+
+    /** 一時ファイルを削除する（失敗は無視・改修）。 */
+    private static void deleteQuietly(Path file) {
+        if (file == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException ignore) {
+            // 削除失敗は無視する（deleteOnExit でも削除される）
+        }
     }
 
     private static String aiFailureMessage(Throwable error) {

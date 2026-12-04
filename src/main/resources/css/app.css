@@ -918,6 +918,22 @@
     -fx-text-fill: #3e2723;
 }
 
+/* 校正記号の赤入れ（AI校正・改修） */
+.ai-mark-line {
+    -fx-stroke: #d32f2f;
+    -fx-stroke-width: 1.6;
+    -fx-fill: transparent;
+}
+
+.ai-mark-text {
+    -fx-background-color: rgba(255, 255, 255, 0.9);
+    -fx-border-color: #d32f2f;
+    -fx-border-width: 1;
+    -fx-padding: 1 4 1 4;
+    -fx-font-size: 9px;
+    -fx-text-fill: #b71c1c;
+}
+
 /* ------------------------------------------------ settings dialog */
 
 .settings-tabs {

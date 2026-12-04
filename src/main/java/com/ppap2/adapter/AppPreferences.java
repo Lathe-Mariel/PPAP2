@@ -91,7 +91,13 @@ public final class AppPreferences {
     private static final String KEY_AI_AGENT_COMMAND = "ai.agent.command.";
     /** PDF を画像化して渡すか（改修）。 */
     private static final String KEY_AI_AGENT_IMAGES = "ai.agent.images.";
+    /** 校正記号（赤入れ）で指摘させるか（改修）。 */
+    private static final String KEY_AI_AGENT_MARKS = "ai.agent.marks.";
     private static final String KEY_AI_AGENT_SELECTED = "ai.agent.selected";
+    /** AI校正のプロンプトへ追加する利用者の指示（改修）。 */
+    private static final String KEY_AI_PROMPT = "ai.prompt";
+    /** AI校正の実行中にターミナルを表示するか（改修）。 */
+    private static final String KEY_AI_TERMINAL_SHOW = "ai.terminal.show";
     /** 登録できる AI エージェントの上限（異常データ対策）。 */
     private static final int MAX_AI_AGENTS = 50;
     private static final int MAX_RECENT = 10;
@@ -328,7 +334,8 @@ public final class AppPreferences {
             names.add(trimmed);
             agents.add(new AiAgent(trimmed,
                     PREFS.get(KEY_AI_AGENT_COMMAND + i, ""),
-                    PREFS.getBoolean(KEY_AI_AGENT_IMAGES + i, false)));
+                    PREFS.getBoolean(KEY_AI_AGENT_IMAGES + i, false),
+                    PREFS.getBoolean(KEY_AI_AGENT_MARKS + i, false)));
         }
         return agents;
     }
@@ -339,6 +346,7 @@ public final class AppPreferences {
             PREFS.remove(KEY_AI_AGENT_NAME + i);
             PREFS.remove(KEY_AI_AGENT_COMMAND + i);
             PREFS.remove(KEY_AI_AGENT_IMAGES + i);
+            PREFS.remove(KEY_AI_AGENT_MARKS + i);
         }
         int count = 0;
         if (agents != null) {
@@ -349,6 +357,7 @@ public final class AppPreferences {
                 PREFS.put(KEY_AI_AGENT_NAME + count, agent.name());
                 PREFS.put(KEY_AI_AGENT_COMMAND + count, agent.command());
                 PREFS.putBoolean(KEY_AI_AGENT_IMAGES + count, agent.sendAsImages());
+                PREFS.putBoolean(KEY_AI_AGENT_MARKS + count, agent.correctionMarks());
                 count++;
             }
         }
@@ -369,6 +378,32 @@ public final class AppPreferences {
         } else {
             PREFS.put(KEY_AI_AGENT_SELECTED, trimmed);
         }
+    }
+
+    /** 利用者が入力した AI校正のプロンプト（追加指示・改修）。未設定なら空文字。 */
+    public static String loadAiPrompt() {
+        String prompt = PREFS.get(KEY_AI_PROMPT, "");
+        return prompt == null ? "" : prompt.strip();
+    }
+
+    /** AI校正のプロンプト（追加指示）を永続化する（空なら未設定に戻す・改修）。 */
+    public static void saveAiPrompt(String prompt) {
+        String trimmed = prompt == null ? "" : prompt.strip();
+        if (trimmed.isEmpty()) {
+            PREFS.remove(KEY_AI_PROMPT);
+        } else {
+            PREFS.put(KEY_AI_PROMPT, trimmed);
+        }
+    }
+
+    /** AI校正の実行中にターミナルを表示するか（未設定なら表示・改修）。 */
+    public static boolean loadShowAiTerminal() {
+        return PREFS.getBoolean(KEY_AI_TERMINAL_SHOW, true);
+    }
+
+    /** AI校正のターミナル表示設定を永続化する（改修）。 */
+    public static void saveShowAiTerminal(boolean show) {
+        PREFS.putBoolean(KEY_AI_TERMINAL_SHOW, show);
     }
 
     // ------------------------------------------------------------ 作成者名

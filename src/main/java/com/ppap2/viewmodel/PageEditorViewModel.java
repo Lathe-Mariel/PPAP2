@@ -95,6 +95,26 @@ public final class PageEditorViewModel {
         undoManager.execute(new DeletePagesCommand(doc(), List.of(index)));
     }
 
+    /**
+     * 指定ページをまとめて削除する（サムネイルの複数選択・改修）。
+     * 1回の操作で1 Undo。重複・順不同・範囲外は無視する。
+     */
+    public void deletePages(List<Integer> indices) {
+        PdfDocument doc = doc();
+        if (!ready() || indices == null || indices.isEmpty()) {
+            return;
+        }
+        List<Integer> valid = indices.stream()
+                .filter(index -> index != null && index >= 0
+                        && index < doc.getPageCount())
+                .distinct()
+                .toList();
+        if (valid.isEmpty()) {
+            return;
+        }
+        undoManager.execute(new DeletePagesCommand(doc, valid));
+    }
+
     /** 現在ページを削除する。 */
     public void deleteCurrentPage() {
         deletePage(currentPage());

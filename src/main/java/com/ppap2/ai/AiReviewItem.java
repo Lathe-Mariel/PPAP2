@@ -24,11 +24,19 @@ import javafx.geometry.Rectangle2D;
  * @param pageIndex     ページ（0始まり）
  * @param displayBounds 表示空間の矩形（左上原点・ページ回転適用後・100%時の
  *                      ポイント。ビューワのページ画像と同じ座標系）
- * @param message       指摘内容
+ * @param message       指摘内容（校正記号では挿入・訂正する文字、または注記）
+ * @param mark          赤入れ（校正記号）の種類（改修）
  */
-public record AiReviewItem(int pageIndex, Rectangle2D displayBounds, String message) {
+public record AiReviewItem(int pageIndex, Rectangle2D displayBounds, String message,
+        AiReviewMark mark) {
 
     public AiReviewItem {
         message = message == null ? "" : message;
+        mark = mark == null ? AiReviewMark.NONE : mark;
+    }
+
+    /** 校正記号なしの指摘（従来の矩形＋メッセージ表示）。 */
+    public AiReviewItem(int pageIndex, Rectangle2D displayBounds, String message) {
+        this(pageIndex, displayBounds, message, AiReviewMark.NONE);
     }
 }

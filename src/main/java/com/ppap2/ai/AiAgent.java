@@ -19,20 +19,27 @@ package com.ppap2.ai;
 /**
  * AI校正に使う AI エージェントの設定（改修）。
  *
- * @param name        設定ダイアログのコンボボックスに表示する名前
- * @param command     起動コード（{@code {pdf}} を開いている PDF のパスに置換する）
- * @param sendAsImages PDF をページ画像に変換して渡すか（改修）
+ * @param name            設定ダイアログのコンボボックスに表示する名前
+ * @param command         起動コード（{@code {pdf}} を開いている PDF のパスに置換する）
+ * @param sendAsImages    PDF をページ画像に変換して渡すか（改修）
+ * @param correctionMarks 校正記号（赤入れ）で指摘させるか（改修）
  */
-public record AiAgent(String name, String command, boolean sendAsImages) {
+public record AiAgent(String name, String command, boolean sendAsImages,
+        boolean correctionMarks) {
 
     public AiAgent {
         name = name == null ? "" : name.strip();
         command = command == null ? "" : command.strip();
     }
 
-    /** 画像を渡さない従来の設定。 */
+    /** 画像も校正記号も使わない従来の設定。 */
     public AiAgent(String name, String command) {
-        this(name, command, false);
+        this(name, command, false, false);
+    }
+
+    /** 校正記号を使わない設定。 */
+    public AiAgent(String name, String command, boolean sendAsImages) {
+        this(name, command, sendAsImages, false);
     }
 
     /** 名前と起動コードがそろっているか。 */

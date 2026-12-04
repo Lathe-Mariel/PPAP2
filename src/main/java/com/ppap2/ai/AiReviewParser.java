@@ -18,6 +18,7 @@ package com.ppap2.ai;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import javafx.geometry.Rectangle2D;
 
@@ -32,6 +33,14 @@ import javafx.geometry.Rectangle2D;
  * <p>{@code page} は1始まり。{@code x, y, width, height} は表示空間の座標
  * （表示ページの左上原点、ページ回転適用後、100%時のポイント）。ビューワに
  * 表示されるページ画像と同じ座標系で、{@code y} は下向き。</p>
+ *
+ * <p>「校正記号で赤入れ」が ON のエージェントでは、7項目の形式も受け付ける（改修）:</p>
+ * <pre>
+ * page&lt;TAB&gt;x&lt;TAB&gt;y&lt;TAB&gt;width&lt;TAB&gt;height&lt;TAB&gt;mark&lt;TAB&gt;text
+ * </pre>
+ * <p>{@code mark} は {@code delete} / {@code insert} / {@code replace} /
+ * {@code note}（日本語の「削除」「挿入」「訂正」等も可）。6項目の行は
+ * 種類なしの指摘として扱う。</p>
  */
 public final class AiReviewParser {
 
@@ -58,6 +67,21 @@ public final class AiReviewParser {
      */
     public static AiReviewResult parse(String output, int pageCount,
             List<Rectangle2D> pageSizes) throws AiReviewException {
+        return parse(output, pageCount, pageSizes, false);
+    }
+
+    /**
+     * 校正記号（赤入れ）を受け付けるか指定して解析する（改修）。
+     *
+     * @param output           AIエージェントの標準出力
+     * @param pageCount        開いている PDF のページ数
+     * @param pageSizes        各ページの表示サイズ（画像モードのみ。テキストモードは null）
+     * @param correctionMarks  「校正記号で赤入れ」が ON のエージェントか。
+     *                         7項目（page, x, y, width, height, mark, text）を
+     *                         校正記号として受け付ける
+     */
+    public static AiReviewResult parse(String output, int pageCount,
+            List<Rectangle2D> pageSizes, boolean correctionMarks) throws AiReviewException {
         List<AiReviewItem> items = new ArrayList<>();
         if (output == null || output.isBlank()) {
             return new AiReviewResult(items);
@@ -81,7 +105,8 @@ public final class AiReviewParser {
                 sawProse = true;
                 continue;
             }
-            String[] fields = rawLine.split("\t", 6);
+            String[] fields = correctionMarks
+                    ? rawLine.split("\t", 7) : rawLine.split("\t", 6);
             if (fields.length < 6) {
                 throw formatError(lineNumber,
                         "タブ区切りの6項目（page, x, y, width, height, message）が必要です");
@@ -109,12 +134,23 @@ public final class AiReviewParser {
                     || width < 0 || height < 0) {
                 throw formatError(lineNumber, "座標・サイズが不正です");
             }
-            String message = fields[5].strip();
-            if (message.isEmpty()) {
+            // 7項目目があれば校正記号（赤入れ）として扱う（改修）
+            AiReviewMark mark = AiReviewMark.NONE;
+            String message;
+            if (correctionMarks && fields.length >= 7) {
+                String markToken = fields[5].strip();
+                mark = markToken.isEmpty()
+                        ? AiReviewMark.NONE : parseMark(markToken, lineNumber);
+                message = fields[6].strip();
+            } else {
+                message = fields[5].strip();
+            }
+            // 削除は追加する文字を持たないため、メッセージ無しを許可する
+            if (message.isEmpty() && mark != AiReviewMark.DELETE) {
                 throw formatError(lineNumber, "指摘内容が空です");
             }
             items.add(new AiReviewItem(page - 1,
-                    mapBounds(page - 1, x, y, width, height, pageSizes), message));
+                    mapBounds(page - 1, x, y, width, height, pageSizes), message, mark));
         }
         if (items.isEmpty() && sawProse) {
             throw new AiReviewException(
@@ -122,6 +158,19 @@ public final class AiReviewParser {
                     + "AIエージェントの出力形式を確認してください。");
         }
         return new AiReviewResult(items);
+    }
+
+    /** 校正記号の種類を解析する（英語・日本語の別名を受け付ける・改修）。 */
+    private static AiReviewMark parseMark(String token, int lineNumber)
+            throws AiReviewException {
+        return switch (token.toLowerCase(Locale.ROOT)) {
+            case "delete", "削除", "トル", "toru" -> AiReviewMark.DELETE;
+            case "insert", "挿入", "イレ", "ire" -> AiReviewMark.INSERT;
+            case "replace", "訂正", "修正", "置換", "change" -> AiReviewMark.REPLACE;
+            case "note", "comment", "コメント", "注記" -> AiReviewMark.NOTE;
+            default -> throw formatError(lineNumber,
+                    "校正記号の種類が不正です（delete/insert/replace/note）: " + token);
+        };
     }
 
     /** 画像モードの正規化座標をページ表示座標へ変換する。 */

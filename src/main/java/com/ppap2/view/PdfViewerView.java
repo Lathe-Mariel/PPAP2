@@ -22,6 +22,7 @@ import java.util.function.UnaryOperator;
 
 import com.ppap2.adapter.PageRenderCache;
 import com.ppap2.ai.AiReviewItem;
+import com.ppap2.ai.AiReviewMark;
 import com.ppap2.ai.AiReviewResult;
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.PdfAnnotationObject;
@@ -36,12 +37,14 @@ import com.ppap2.viewmodel.ViewerState;
 
 import javafx.application.Platform;
 import javafx.geometry.Bounds;
+import javafx.geometry.Orientation;
 import javafx.geometry.Point2D;
 import javafx.geometry.Pos;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Cursor;
 import javafx.scene.Group;
 import javafx.scene.Node;
+import javafx.scene.Parent;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
@@ -57,6 +60,9 @@ import javafx.scene.input.ScrollEvent;
 import javafx.scene.input.ZoomEvent;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
+import javafx.scene.shape.Ellipse;
+import javafx.scene.shape.Line;
+import javafx.scene.shape.Polyline;
 import javafx.scene.shape.Rectangle;
 import javafx.util.StringConverter;
 
@@ -73,6 +79,8 @@ public final class PdfViewerView {
     private static final double[] ZOOM_PRESETS = {0.25, 0.5, 1.0, 1.5, 2.0, 4.0};
     /** フローティングパネルの高さ（px）。 */
     private static final double PANEL_HEIGHT = 30;
+    /** フローティングパネルと横スクロールバーの間隔（px・改修）。 */
+    private static final double PANEL_BOTTOM_GAP = 4;
     /** フローティングパネルの幅（ビューア幅に対する比率）。 */
     private static final double PANEL_WIDTH_RATIO = 0.8;
 
@@ -88,6 +96,8 @@ public final class PdfViewerView {
     private final PageLayoutEngine engine;
     /** このビューア専用のページ選択・ズームのフローティングパネル。 */
     private final FloatingPanelView floatingPanel;
+    /** 位置調整のため高さを監視している横スクロールバー（改修）。 */
+    private ScrollBar observedHorizontalBar;
     private final ComboBox<Double> zoomCombo;
     private final TextField pageField;
     private final Label pageCountLabel;
@@ -201,7 +211,15 @@ public final class PdfViewerView {
     /** フローティングパネルの表示トリガーと、ページ・ズーム表示の同期を設定する。 */
     private void installFloatingPanel() {
         // パネル外クリックで非表示にする検出はシーン確定後に付け外す
-        root.sceneProperty().addListener((o, ov, scene) -> floatingPanel.attach(scene));
+        root.sceneProperty().addListener((o, ov, scene) -> {
+            floatingPanel.attach(scene);
+            // シーン確定後はスキン（横スクロールバー）の高さで位置を調整できる
+            updateFloatingPanelPosition();
+        });
+        // スキン生成後にも位置を合わせる（横スクロールバーの高さはスキン依存・改修）
+        scrollPane.skinProperty().addListener(
+                (o, ov, skin) -> updateFloatingPanelPosition());
+        updateFloatingPanelPosition();
         // スクロール（縦・横）でこのビューアのパネルを表示
         scrollPane.vvalueProperty().addListener((o, ov, nv) -> floatingPanel.showTransient());
         scrollPane.hvalueProperty().addListener((o, ov, nv) -> floatingPanel.showTransient());
@@ -223,6 +241,56 @@ public final class PdfViewerView {
             floatingPanel.showTransient();
         });
         syncZoomEditor(state.getZoom());
+    }
+
+    /**
+     * フローティングパネルを横スクロールバーに重ならない高さへ移動する（改修）。
+     *
+     * <p>パネルはビューア下端中央に重ねているため、そのままだと横スクロールバーを
+     * 覆ってしまう。横スクロールバーが表示されているときはその高さ＋余白だけ、
+     * 表示されていないときは余白だけ上へ移動する。スクロールバーの表示・高さが
+     * 変わったときも追従する。</p>
+     */
+    private void updateFloatingPanelPosition() {
+        Node panel = floatingPanel.getNode();
+        ScrollBar horizontalBar = findHorizontalScrollBar(scrollPane);
+        double barHeight = horizontalBar != null && horizontalBar.isVisible()
+                ? horizontalBar.getHeight() : 0;
+        panel.setTranslateY(floatingPanelOffset(barHeight));
+        if (horizontalBar != null && horizontalBar != observedHorizontalBar) {
+            observedHorizontalBar = horizontalBar;
+            // 横スクロールバーの出現・消失・高さ変更に追従する
+            horizontalBar.visibleProperty().addListener(
+                    (o, ov, nv) -> updateFloatingPanelPosition());
+            horizontalBar.heightProperty().addListener(
+                    (o, ov, nv) -> updateFloatingPanelPosition());
+        }
+    }
+
+    /**
+     * 横スクロールバーの高さからフローティングパネルの移動量（上方向は負）を求める（改修）。
+     *
+     * @param horizontalBarHeight 表示中の横スクロールバーの高さ（非表示・未生成なら 0）
+     */
+    static double floatingPanelOffset(double horizontalBarHeight) {
+        return -(Math.max(0, horizontalBarHeight) + PANEL_BOTTOM_GAP);
+    }
+
+    /** ScrollPane のスキン内から横スクロールバーを探す（改修）。 */
+    private static ScrollBar findHorizontalScrollBar(Parent parent) {
+        for (Node child : parent.getChildrenUnmodifiable()) {
+            if (child instanceof ScrollBar bar
+                    && bar.getOrientation() == Orientation.HORIZONTAL) {
+                return bar;
+            }
+            if (child instanceof Parent nested) {
+                ScrollBar found = findHorizontalScrollBar(nested);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
     }
 
     /** ズームのコンボボックスを生成する（このビューアの状態にのみ作用）。 */
@@ -614,8 +682,18 @@ public final class PdfViewerView {
         }
     }
 
-    /** 指摘1件（矩形＋メッセージ）の表示ノードを作る（改修）。 */
+    /** 指摘1件を表示するノードを作る（校正記号の種類で描き分ける・改修）。 */
     private static Node buildAiReviewNode(AiReviewItem item) {
+        return switch (item.mark()) {
+            case DELETE -> buildDeleteMark(item);
+            case INSERT -> buildInsertMark(item);
+            case REPLACE -> buildReplaceMark(item);
+            case NONE, NOTE -> buildNoteMark(item);
+        };
+    }
+
+    /** 従来の指摘（矩形＋メッセージ）を描く。 */
+    private static Node buildNoteMark(AiReviewItem item) {
         Rectangle2D bounds = item.displayBounds();
         Rectangle rect = new Rectangle(bounds.getMinX(), bounds.getMinY(),
                 Math.max(2, bounds.getWidth()), Math.max(2, bounds.getHeight()));
@@ -632,6 +710,72 @@ public final class PdfViewerView {
         label.setLayoutX(bounds.getMinX() + 2);
         label.setLayoutY(labelY);
         return new Group(rect, label);
+    }
+
+    /** 削除（トル）: 対象を囲むループと斜線で表す（改修）。 */
+    private static Node buildDeleteMark(AiReviewItem item) {
+        Rectangle2D bounds = item.displayBounds();
+        double centerX = bounds.getMinX() + bounds.getWidth() / 2;
+        double centerY = bounds.getMinY() + bounds.getHeight() / 2;
+        Ellipse loop = new Ellipse(centerX, centerY,
+                Math.max(6, bounds.getWidth() / 2 + 4),
+                Math.max(5, bounds.getHeight() / 2 + 3));
+        loop.setRotate(-18);
+        loop.getStyleClass().add("ai-mark-line");
+        Line slash = new Line(bounds.getMinX() - 2, bounds.getMaxY() + 3,
+                bounds.getMaxX() + 2, bounds.getMinY() - 3);
+        slash.getStyleClass().add("ai-mark-line");
+        Group group = new Group(loop, slash);
+        if (!item.message().isEmpty()) {
+            group.getChildren().add(markLabel(item.message(), bounds));
+        }
+        return group;
+    }
+
+    /** 挿入（イレ）: 対象位置に∧記号と挿入する文字を描く（改修）。 */
+    private static Node buildInsertMark(AiReviewItem item) {
+        Rectangle2D bounds = item.displayBounds();
+        double centerX = bounds.getMinX() + bounds.getWidth() / 2;
+        double baseY = bounds.getMaxY() + 8;
+        Polyline caret = new Polyline(
+                centerX - 6, baseY + 6, centerX, baseY, centerX + 6, baseY + 6);
+        caret.getStyleClass().add("ai-mark-line");
+        Group group = new Group(caret);
+        if (!item.message().isEmpty()) {
+            group.getChildren().add(markLabel(item.message(), bounds));
+        }
+        return group;
+    }
+
+    /** 訂正: 対象を囲み、正しい文字を添える（改修）。 */
+    private static Node buildReplaceMark(AiReviewItem item) {
+        Rectangle2D bounds = item.displayBounds();
+        Rectangle frame = new Rectangle(bounds.getMinX() - 2, bounds.getMinY() - 2,
+                Math.max(4, bounds.getWidth() + 4),
+                Math.max(4, bounds.getHeight() + 4));
+        frame.setArcWidth(10);
+        frame.setArcHeight(10);
+        frame.getStyleClass().add("ai-mark-line");
+        Group group = new Group(frame);
+        if (!item.message().isEmpty()) {
+            group.getChildren().add(markLabel(item.message(), bounds));
+        }
+        return group;
+    }
+
+    /** 校正記号の文字（挿入・訂正する文字、注記）を指摘位置の上に置く。 */
+    private static Label markLabel(String text, Rectangle2D bounds) {
+        Label label = new Label(text);
+        label.getStyleClass().add("ai-mark-text");
+        label.setWrapText(true);
+        label.setMaxWidth(260);
+        double labelY = bounds.getMinY() - 22;
+        if (labelY < 0) {
+            labelY = bounds.getMinY() + 2;
+        }
+        label.setLayoutX(bounds.getMinX());
+        label.setLayoutY(labelY);
+        return label;
     }
 
     // --------------------------------------------------------------- input

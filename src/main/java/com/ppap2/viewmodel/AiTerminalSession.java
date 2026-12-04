@@ -37,6 +37,8 @@ public final class AiTerminalSession {
     private static final int MAX_LOG_CHARS = 300_000;
 
     private final String agentName;
+    /** ターミナルウィンドウを表示するか（設定の「ターミナルを表示」・改修）。 */
+    private final boolean terminalVisible;
     private final StringProperty log = new SimpleStringProperty("");
     private final StringProperty status = new SimpleStringProperty("実行中...");
     private final BooleanProperty running = new SimpleBooleanProperty(true);
@@ -49,7 +51,19 @@ public final class AiTerminalSession {
      * @param imageMode PDF を画像で渡すモードか
      */
     public AiTerminalSession(String agentName, String command, boolean imageMode) {
+        this(agentName, command, imageMode, true);
+    }
+
+    /**
+     * @param agentName       表示するエージェント名
+     * @param command         設定されている起動コード
+     * @param imageMode       PDF を画像で渡すモードか
+     * @param terminalVisible ターミナルウィンドウを表示するか（改修）
+     */
+    public AiTerminalSession(String agentName, String command, boolean imageMode,
+            boolean terminalVisible) {
         this.agentName = agentName == null ? "" : agentName;
+        this.terminalVisible = terminalVisible;
         StringBuilder header = new StringBuilder();
         header.append("=== AI校正を開始 ===\n");
         header.append("エージェント: ").append(this.agentName).append('\n');
@@ -62,6 +76,11 @@ public final class AiTerminalSession {
 
     public String agentName() {
         return agentName;
+    }
+
+    /** ターミナルウィンドウを表示する設定か（改修）。 */
+    public boolean isTerminalVisible() {
+        return terminalVisible;
     }
 
     public StringProperty logProperty() {

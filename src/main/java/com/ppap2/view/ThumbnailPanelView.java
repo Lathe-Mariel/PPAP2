@@ -17,6 +17,7 @@
 package com.ppap2.view;
 
 import java.io.File;
+import java.util.List;
 
 import com.ppap2.model.PdfDocument;
 import com.ppap2.viewmodel.MainViewModel;
@@ -31,10 +32,13 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
 import javafx.scene.control.MenuItem;
+import javafx.scene.control.SelectionMode;
 import javafx.scene.Node;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.DataFormat;
 import javafx.scene.input.Dragboard;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.input.TransferMode;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.BorderPane;
@@ -46,6 +50,7 @@ import javafx.stage.FileChooser;
  * サムネイル一覧パネル。クリックで対象ページへ移動でき、
  * ドラッグ＆ドロップでページの並べ替えができる（仕様21: 並べ替え）。
  * 右クリックでページ編集のコンテキストメニュー（ページ削除・空白ページ挿入・別PDF挿入）。
+ * Ctrl/Shift クリックで複数ページを選択でき、複数選択時のメニューは「ページ削除」のみ（改修）。
  * ListViewの仮想化に合わせ、表示されたセルのみサムネイルをレンダリングする。
  */
 public final class ThumbnailPanelView {
@@ -66,6 +71,8 @@ public final class ThumbnailPanelView {
     private boolean selectingFromModel;
     /** サムネイル一覧内の操作でページ移動した際、一覧自体のスクロールを防ぐガード（改修）。 */
     private boolean navigatingFromList;
+    /** 右クリック直前の複数選択（ListView の既定操作で崩れた場合の復元用・改修）。 */
+    private List<Integer> selectionBeforeRightClick = List.of();
     /** WeakInvalidationListener に渡すための強参照（GCによる動作停止を防ぐ）。 */
     @SuppressWarnings("unused")
     private final InvalidationListener pageSyncListener;
@@ -83,6 +90,19 @@ public final class ThumbnailPanelView {
 
         list = new ListView<>();
         list.getStyleClass().add("thumbnail-list");
+        // 改修: Ctrl/Shift クリックで複数ページを選択できるようにする
+        list.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
+        // 改修: 右クリックで ListView が選択を単一に変えても、直前の複数選択を
+        // 復元できるよう、プレス時点の選択を控える（キャプチャ段階で実行）
+        list.addEventFilter(MouseEvent.MOUSE_PRESSED, e -> {
+            if (e.getButton() == MouseButton.SECONDARY) {
+                selectionBeforeRightClick =
+                        List.copyOf(list.getSelectionModel().getSelectedIndices());
+            } else {
+                // 通常クリックで選択が変わったら、古い右クリック時の記憶は捨てる
+                selectionBeforeRightClick = List.of();
+            }
+        });
         list.setCellFactory(v -> new ThumbnailCell());
         list.setItems(thumbnailVm.getThumbnails());
 
@@ -115,8 +135,11 @@ public final class ThumbnailPanelView {
         thumbnailVm.currentPageProperty().addListener(new WeakInvalidationListener(pageSyncListener));
 
         // ページ編集後の一覧再構築でも現在ページの選択を維持する
-        thumbnailVm.getThumbnails().addListener((ListChangeListener<PageThumbnail>) c ->
-                syncSelectionToCurrentPage());
+        // （構成が変わった古い複数選択は解除する・改修）
+        thumbnailVm.getThumbnails().addListener((ListChangeListener<PageThumbnail>) c -> {
+            list.getSelectionModel().clearSelection();
+            syncSelectionToCurrentPage();
+        });
 
         node.setCenter(list);
     }
@@ -125,15 +148,62 @@ public final class ThumbnailPanelView {
         return node;
     }
 
+    /**
+     * 右クリック時点の複数選択を返す（右クリックしたページが選択に含まれる場合のみ・改修）。
+     * 含まれない場合や単一選択の場合は null。
+     */
+    private List<Integer> multiSelectionForRightClick(PdfDocument doc, int pageIndex) {
+        List<Integer> before = validIndices(selectionBeforeRightClick, doc);
+        if (before.size() > 1 && before.contains(pageIndex)) {
+            return before;
+        }
+        List<Integer> current = validIndices(
+                list.getSelectionModel().getSelectedIndices(), doc);
+        return current.size() > 1 && current.contains(pageIndex) ? current : null;
+    }
+
+    /** 文書の範囲内のページインデックスだけを昇順で返す（改修）。 */
+    private static List<Integer> validIndices(List<Integer> indices, PdfDocument doc) {
+        if (indices == null) {
+            return List.of();
+        }
+        return indices.stream()
+                .filter(index -> index != null && index >= 0
+                        && index < doc.getPageCount())
+                .sorted()
+                .toList();
+    }
+
+    /** 複数選択を復元する（選択変更によるページ移動は抑止する・改修）。 */
+    private void restoreSelection(List<Integer> indices) {
+        if (indices.isEmpty()) {
+            return;
+        }
+        selectingFromModel = true;
+        try {
+            list.getSelectionModel().clearSelection();
+            list.getSelectionModel().selectIndices(indices.get(0),
+                    indices.subList(1, indices.size()).stream()
+                            .mapToInt(Integer::intValue).toArray());
+        } finally {
+            selectingFromModel = false;
+        }
+    }
+
     /** 現在ページに対応するセルを選択する（選択→移動のフィードバックループをガードで防ぐ）。 */
     private void syncSelectionToCurrentPage() {
         int page = thumbnailVm.getCurrentPage();
         if (page <= 0 || page > list.getItems().size()) {
             return;
         }
+        // 改修: 現在ページが複数選択の1つなら、その選択を維持する
+        // （サムネイルクリックによるページ移動で複数選択が解除されるのを防ぐ）
+        if (list.getSelectionModel().getSelectedIndices().contains(page - 1)) {
+            return;
+        }
         selectingFromModel = true;
         try {
-            list.getSelectionModel().select(page - 1);
+            list.getSelectionModel().clearAndSelect(page - 1);
         } finally {
             selectingFromModel = false;
         }
@@ -220,9 +290,22 @@ public final class ThumbnailPanelView {
                         || item.getPageIndex() >= doc.getPageCount()) {
                     return;
                 }
-                // 右クリックしたページを選択し、操作対象を示す
-                list.getSelectionModel().select(item.getPageIndex());
                 int pageIndex = item.getPageIndex();
+                // 改修: 複数選択中にその選択内を右クリックした場合は、
+                // 選択を復元して維持し、メニューは「ページ削除」だけにする
+                List<Integer> multi = multiSelectionForRightClick(doc, pageIndex);
+                if (multi != null) {
+                    restoreSelection(multi);
+                    MenuItem delete = new MenuItem("ページ削除");
+                    delete.setOnAction(ev ->
+                            mainVm.getPageEditor().deletePages(multi));
+                    ContextMenu menu = new ContextMenu(delete);
+                    ContextMenuTracker.show(menu, this, e.getScreenX(), e.getScreenY());
+                    e.consume();
+                    return;
+                }
+                // 右クリックしたページを選択し、操作対象を示す（単一選択）
+                list.getSelectionModel().clearAndSelect(pageIndex);
                 MenuItem delete = new MenuItem("ページ削除");
                 delete.setOnAction(ev -> mainVm.getPageEditor().deletePage(pageIndex));
                 MenuItem blank = new MenuItem("空白ページを挿入");

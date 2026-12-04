@@ -53,7 +53,7 @@ final class ContextMenuBuilder {
 
     /** 色メニューの基本色（塗りつぶし色・境界線色用）。 */
     private static final Color[] INK_COLORS = {
-            Color.rgb(220, 40, 40), Color.rgb(30, 90, 220), Color.rgb(20, 130, 60),
+            Color.web("#FF0000"), Color.rgb(30, 90, 220), Color.rgb(20, 130, 60),
             Color.rgb(40, 40, 40)};
 
     /** 「色」メニューのラベル（改修: 黄を追加）。 */

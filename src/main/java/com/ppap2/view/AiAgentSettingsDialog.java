@@ -43,7 +43,8 @@ import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 
 /**
- * AIエージェント名・起動コード・「画像で渡す」の対応表を編集するダイアログ（改修）。
+ * AIエージェント名・起動コード・「画像で渡す」・「校正記号で赤入れ」の
+ * 対応表を編集するダイアログ（改修）。
  *
  * <p>「設定」ボタンから開く。表の行をダブルクリックして編集し、「追加」「削除」で
  * 行を増減できる。OK で {@link #showAndApply()} が新しい一覧を返す。</p>
@@ -85,19 +86,26 @@ final class AiAgentSettingsDialog extends Dialog<ButtonType> {
         imagesColumn.setEditable(true);
         imagesColumn.setPrefWidth(90);
 
-        table.getColumns().addAll(nameColumn, commandColumn, imagesColumn);
+        // 校正記号（赤入れ）で指摘させるか（改修）
+        TableColumn<AgentRow, Boolean> marksColumn = new TableColumn<>("校正記号で赤入れ");
+        marksColumn.setCellValueFactory(cell -> cell.getValue().correctionMarks);
+        marksColumn.setCellFactory(CheckBoxTableCell.forTableColumn(marksColumn));
+        marksColumn.setEditable(true);
+        marksColumn.setPrefWidth(120);
+
+        table.getColumns().addAll(nameColumn, commandColumn, imagesColumn, marksColumn);
 
         if (agents != null) {
             for (AiAgent agent : agents) {
                 table.getItems().add(new AgentRow(agent.name(), agent.command(),
-                        agent.sendAsImages()));
+                        agent.sendAsImages(), agent.correctionMarks()));
             }
         }
 
         Button addButton = new Button("追加");
         addButton.setOnAction(e -> {
             AgentRow row = new AgentRow(
-                    "AIエージェント" + (table.getItems().size() + 1), "", false);
+                    "AIエージェント" + (table.getItems().size() + 1), "", false, false);
             table.getItems().add(row);
             table.getSelectionModel().select(row);
             table.scrollTo(row);
@@ -115,13 +123,16 @@ final class AiAgentSettingsDialog extends Dialog<ButtonType> {
         Label hint = new Label("行をダブルクリックして編集します。AI エージェントを"
                 + "起動するコマンドだけを入力してください。開いている PDF のパスは"
                 + "アプリが自動で渡します。「画像で渡す」を ON にすると、PDF を"
-                + "ページ画像（JPEG）に変換して AI エージェントへ渡します。");
+                + "ページ画像（JPEG）に変換して AI エージェントへ渡します。"
+                + "「校正記号で赤入れ」を ON にすると、AI は訂正箇所を校正記号"
+                + "（削除・挿入・訂正・注記）付きで返し、PDF を変更せずに"
+                + "ビューワへ重ねて表示します。");
         hint.setWrapText(true);
 
         VBox content = new VBox(8, table, buttons, hint);
         VBox.setVgrow(table, Priority.ALWAYS);
         getDialogPane().setContent(content);
-        getDialogPane().setPrefWidth(640);
+        getDialogPane().setPrefWidth(760);
         getDialogPane().setPrefHeight(380);
         getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
 
@@ -152,7 +163,8 @@ final class AiAgentSettingsDialog extends Dialog<ButtonType> {
             if (name.isEmpty() && command.isEmpty()) {
                 continue;
             }
-            agents.add(new AiAgent(name, command, row.sendAsImages.get()));
+            agents.add(new AiAgent(name, command, row.sendAsImages.get(),
+                    row.correctionMarks.get()));
         }
         return agents;
     }
@@ -184,11 +196,15 @@ final class AiAgentSettingsDialog extends Dialog<ButtonType> {
         private final SimpleStringProperty name;
         private final SimpleStringProperty command;
         private final BooleanProperty sendAsImages;
+        /** 校正記号（赤入れ）で指摘させるか（改修）。 */
+        private final BooleanProperty correctionMarks;
 
-        private AgentRow(String name, String command, boolean sendAsImages) {
+        private AgentRow(String name, String command, boolean sendAsImages,
+                boolean correctionMarks) {
             this.name = new SimpleStringProperty(name);
             this.command = new SimpleStringProperty(command);
             this.sendAsImages = new SimpleBooleanProperty(sendAsImages);
+            this.correctionMarks = new SimpleBooleanProperty(correctionMarks);
         }
     }
 }

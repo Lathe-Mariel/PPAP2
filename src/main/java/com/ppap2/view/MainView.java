@@ -19,6 +19,7 @@ package com.ppap2.view;
 import java.io.File;
 import java.nio.file.Path;
 import java.text.MessageFormat;
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,6 +54,11 @@ import javafx.scene.control.TextField;
 import javafx.scene.control.TextInputControl;
 import javafx.scene.control.Toggle;
 import javafx.scene.control.ToggleGroup;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
+import javafx.scene.image.PixelReader;
+import javafx.scene.image.PixelWriter;
+import javafx.scene.image.WritableImage;
 import javafx.scene.input.Dragboard;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
@@ -248,14 +254,13 @@ public class MainView {
         // シーンに対して行う（App.start でシーンへ attach する）
         stage.titleProperty().bind(Bindings.createStringBinding(() -> {
             // 改修: AI校正の応答待ち中は、既存のタイトル（ファイル名）の右側に
-            // 作業中であることを追加表示する（待っている間も通常作業は可能）
+            // 生成 AI の支援を受けていることを追加表示する（待っている間も通常作業は可能）
             Path file = vm.getCurrentFile();
             String mod = vm.isModified() ? " *" : "";
             String title = file == null ? "PPAP2 - PDF校正・レビュー"
                     : "PPAP2 - " + file.getFileName() + mod;
             return vm.isAiWorking()
-                    ? title + " - Notification Aided by Generative Artificail "
-                            + "Intelligence is working..."
+                    ? title + " - Notification Aided by Generative Artificial Intelligence"
                     : title;
         }, vm.currentFileProperty(), vm.modifiedProperty(), vm.aiWorkingProperty()));
 
@@ -274,8 +279,14 @@ public class MainView {
         });
 
         // 改修: AI校正を実行するターミナルウィンドウを表示する
+        // （設定の「ターミナルを表示」が OFF のときは表示しない）
         vm.aiTerminalSessionProperty().addListener((o, ov, session) -> {
             if (session == null) {
+                return;
+            }
+            if (!session.isTerminalVisible()) {
+                // 前回の実行で開いていたターミナルも閉じる
+                closeAiTerminal();
                 return;
             }
             if (aiTerminalWindow != null) {
@@ -681,6 +692,16 @@ public class MainView {
         alert.setHeaderText("変更が保存されていません");
         alert.setContentText("「" + name + "」に保存されていない変更があります。"
                 + action + "前に保存しますか？");
+        // 改修: 既定の「？」アイコンを question2.png に置き換える
+        // （白い背景は透明にしてダイアログの背景色を見せる）
+        Image iconImage = questionIcon();
+        if (iconImage != null) {
+            ImageView icon = new ImageView(iconImage);
+            icon.setFitWidth(64);
+            icon.setFitHeight(64);
+            icon.setPreserveRatio(true);
+            alert.getDialogPane().setGraphic(icon);
+        }
         alert.getButtonTypes().setAll(saveButton, discardButton, cancelButton);
         alert.showAndWait();
         ButtonType result = alert.getResult();
@@ -692,6 +713,86 @@ public class MainView {
             return false;
         }
         return result == discardButton;
+    }
+
+    /** 「変更が保存されていません」ダイアログ用アイコン（白背景を透明化して1度だけ生成・改修）。 */
+    private static Image questionIcon;
+
+    /** ダイアログ用アイコンを返す（見つからなければ null・改修）。 */
+    private static Image questionIcon() {
+        if (questionIcon == null) {
+            var url = MainView.class.getResource("/image/question2.png");
+            if (url == null) {
+                return null;
+            }
+            questionIcon = removeWhiteBackground(new Image(url.toExternalForm()));
+        }
+        return questionIcon;
+    }
+
+    /** 背景とみなす白の下限（RGB 各成分・改修）。 */
+    private static final int WHITE_BACKGROUND_MIN = 250;
+
+    /**
+     * 画像の外周につながっている白い背景を透明にする（改修）。
+     *
+     * <p>アイコンの白い四角がダイアログの背景色から浮かないよう、画像の縁から
+     * 連結している白だけを消す。ペンギンのおなかや目の白など、黒い輪郭に囲まれた
+     * 白はそのまま残る。</p>
+     */
+    static Image removeWhiteBackground(Image source) {
+        int width = (int) Math.round(source.getWidth());
+        int height = (int) Math.round(source.getHeight());
+        PixelReader reader = source.getPixelReader();
+        if (reader == null || width <= 0 || height <= 0) {
+            return source;
+        }
+        WritableImage result = new WritableImage(width, height);
+        PixelWriter writer = result.getPixelWriter();
+        writer.setPixels(0, 0, width, height, reader, 0, 0);
+
+        boolean[] background = new boolean[width * height];
+        ArrayDeque<Integer> queue = new ArrayDeque<>();
+        for (int x = 0; x < width; x++) {
+            enqueueBackgroundPixel(reader, width, height, background, queue, x, 0);
+            enqueueBackgroundPixel(reader, width, height, background, queue, x, height - 1);
+        }
+        for (int y = 0; y < height; y++) {
+            enqueueBackgroundPixel(reader, width, height, background, queue, 0, y);
+            enqueueBackgroundPixel(reader, width, height, background, queue, width - 1, y);
+        }
+        while (!queue.isEmpty()) {
+            int index = queue.removeFirst();
+            int x = index % width;
+            int y = index / width;
+            writer.setArgb(x, y, 0);
+            enqueueBackgroundPixel(reader, width, height, background, queue, x - 1, y);
+            enqueueBackgroundPixel(reader, width, height, background, queue, x + 1, y);
+            enqueueBackgroundPixel(reader, width, height, background, queue, x, y - 1);
+            enqueueBackgroundPixel(reader, width, height, background, queue, x, y + 1);
+        }
+        return result;
+    }
+
+    /** 白い背景の画素なら透明化対象としてキューへ入れる（重複しない・改修）。 */
+    private static void enqueueBackgroundPixel(PixelReader reader, int width, int height,
+            boolean[] background, ArrayDeque<Integer> queue, int x, int y) {
+        if (x < 0 || y < 0 || x >= width || y >= height) {
+            return;
+        }
+        int index = y * width + x;
+        if (background[index]) {
+            return;
+        }
+        int argb = reader.getArgb(x, y);
+        int red = (argb >> 16) & 0xFF;
+        int green = (argb >> 8) & 0xFF;
+        int blue = argb & 0xFF;
+        if (red >= WHITE_BACKGROUND_MIN && green >= WHITE_BACKGROUND_MIN
+                && blue >= WHITE_BACKGROUND_MIN) {
+            background[index] = true;
+            queue.addLast(index);
+        }
     }
 
     /** 保存失敗のエラーダイアログ（改修）。suffix は操作中止の補足（無ければ null）。 */

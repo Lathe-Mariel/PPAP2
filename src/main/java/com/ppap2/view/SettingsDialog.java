@@ -37,9 +37,11 @@ import javafx.scene.control.Label;
 import javafx.scene.control.Slider;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
+import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.Rectangle;
@@ -53,7 +55,8 @@ import javafx.util.StringConverter;
  * ページフローティングパネルの常時表示設定・コンテキストメニューの
  * プロパティ表示設定・見開き表示の開始ページ位置設定を、「その他」タブに
  * 作成者名と青色テキストボックス判定の色相範囲（色相1・色相2のスライダー）を、
- * 「AI」タブに AI校正で使う AI エージェントの選択と起動コード設定を持つ。
+ * 「AI」タブに AI校正で使う AI エージェントの選択・起動コード設定と、
+ * AI校正のプロンプトへ追加する指示の入力欄を持つ。
  * OK で確定（{@link AppPreferences} へ永続化）、取消で破棄。
  * アプリケーションのフレーム内に表示する（改修）。</p>
  */
@@ -84,6 +87,10 @@ final class SettingsDialog extends Dialog<ButtonType> {
     private final ObservableList<AiAgent> aiAgents;
     /** AIタブの AI エージェント選択コンボボックス（改修）。 */
     private final ComboBox<String> aiAgentCombo;
+    /** AI校正のプロンプトへ追加する利用者の指示（改修。複数行入力）。 */
+    private final TextArea aiPromptField;
+    /** AI校正の実行中にターミナルを表示するか（改修）。 */
+    private final CheckBox aiTerminalCheck;
 
     /** 文字サイズの選択肢（px）。 */
     private static final int[] UI_FONT_SIZES = {11, 13, 15, 17};
@@ -173,6 +180,26 @@ final class SettingsDialog extends Dialog<ButtonType> {
         HBox aiAgentRow = new HBox(8,
                 new Label("AIエージェント:"), aiAgentCombo, aiConfigButton);
         aiAgentRow.setAlignment(Pos.CENTER_LEFT);
+
+        // AI校正のプロンプトへ追加する指示（改修）。入力内容は永続化する。
+        // 改修: 複数行の指示を入力できるようテキストエリアにする
+        aiPromptField = new TextArea(AppPreferences.loadAiPrompt());
+        aiPromptField.setPromptText(
+                "例: 「テストケース」の表記を「テスト・ケース」に統一する");
+        aiPromptField.setWrapText(true);
+        aiPromptField.setPrefRowCount(3);
+        aiPromptField.setPrefColumnCount(30);
+        aiPromptField.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(aiPromptField, Priority.ALWAYS);
+        Label aiPromptLabel = new Label("プロンプト入力:");
+        aiPromptLabel.setMinWidth(Region.USE_PREF_SIZE);
+        HBox aiPromptRow = new HBox(8, aiPromptLabel, aiPromptField);
+        aiPromptRow.setAlignment(Pos.TOP_LEFT);
+
+        // AI校正の実行中にターミナルを表示するか（改修）
+        aiTerminalCheck = new CheckBox("ターミナルを表示");
+        aiTerminalCheck.setSelected(AppPreferences.loadShowAiTerminal());
+
         Label aiHint = new Label(
                 "AI エージェントの起動コマンドだけを設定してください。開いている PDF の"
                 + "パスはアプリが自動で渡します（環境変数 PPAP2_PDF でも参照できます）。"
@@ -180,9 +207,14 @@ final class SettingsDialog extends Dialog<ButtonType> {
                 + "タブ区切りで page / x / y / width / height / message を"
                 + "1行1件出力してください。"
                 + "claude / ollama launch claude の場合は、非対話モードと校正プロンプトを"
-                + "自動で付けます。");
+                + "自動で付けます。"
+                + "「設定」では、エージェントごとに「画像で渡す」「校正記号で赤入れ」を"
+                + "切り替えられます。"
+                + "「ターミナルを表示」を ON にすると、実行中の出力と状態を別ウィンドウに"
+                + "表示します。"
+                + "「プロンプト入力」の内容は、校正プロンプトへの追加指示として使われます。");
         aiHint.setWrapText(true);
-        VBox aiBox = new VBox(10, aiAgentRow, aiHint);
+        VBox aiBox = new VBox(10, aiAgentRow, aiPromptRow, aiTerminalCheck, aiHint);
         aiBox.getStyleClass().add("settings-box");
         Tab aiTab = new Tab("AI");
         aiTab.setClosable(false);
@@ -207,7 +239,7 @@ final class SettingsDialog extends Dialog<ButtonType> {
         // 「その他」タブ: 表示以外の設定（作成者名など）
         Tab otherTab = new Tab("その他");
         otherTab.setClosable(false);
-        // 改修: 2つの色相スライダーを「青文字の範囲」としてグルーピングする
+        // 改修: 2つの色相スライダーを「青文字として認識する色の範囲」としてグルーピングする
         VBox blueRangeBox = blueRangeGroup(blueHue1Row, blueHue2Row);
         VBox otherBox = new VBox(10, authorRow, blueRangeBox);
         otherBox.getStyleClass().add("settings-box");
@@ -216,7 +248,7 @@ final class SettingsDialog extends Dialog<ButtonType> {
 
         getDialogPane().setContent(tabs);
         getDialogPane().setPrefWidth(460);
-        getDialogPane().setPrefHeight(360);
+        getDialogPane().setPrefHeight(450);
         getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
     }
 
@@ -250,6 +282,10 @@ final class SettingsDialog extends Dialog<ButtonType> {
             // 改修: AI校正で使う AI エージェント
             AppPreferences.saveAiAgents(aiAgents);
             AppPreferences.saveSelectedAiAgentName(aiAgentCombo.getValue());
+            // 改修: AI校正のプロンプトへ追加する指示
+            AppPreferences.saveAiPrompt(aiPromptField.getText());
+            // 改修: AI校正の実行中にターミナルを表示するか
+            AppPreferences.saveShowAiTerminal(aiTerminalCheck.isSelected());
             // 改修: 青色テキストボックス判定の色相範囲
             tools.setBlueTextHue1(blueHue1Slider.getValue());
             tools.setBlueTextHue2(blueHue2Slider.getValue());
@@ -265,7 +301,7 @@ final class SettingsDialog extends Dialog<ButtonType> {
 
     /** 青文字判定の色相範囲スライダーをラベル付きでまとめる（改修）。 */
     private static VBox blueRangeGroup(HBox hue1Row, HBox hue2Row) {
-        Label label = new Label("青文字の範囲");
+        Label label = new Label("青文字として認識する色の範囲");
         label.getStyleClass().add("settings-group-label");
         VBox group = new VBox(6, label, hue1Row, hue2Row);
         group.getStyleClass().add("settings-group");

@@ -148,6 +148,69 @@ class AiReviewServiceCommandTest {
     }
 
     @Test
+    void includesUserPromptInTextPrompt() {
+        String userPrompt = "「テストケース」の表記を「テスト・ケース」に統一する";
+        String prompt = AiReviewService.buildPrompt(PDF, 2, null, userPrompt);
+        assertTrue(prompt.contains("additional instructions from the user"), prompt);
+        assertTrue(prompt.contains(userPrompt), prompt);
+        // 座標・TSV 形式の指示は維持される
+        assertTrue(prompt.contains(
+                "page<TAB>x<TAB>y<TAB>width<TAB>height<TAB>message"), prompt);
+    }
+
+    @Test
+    void includesUserPromptInImagePrompt() {
+        Path imageDir = Path.of("C:/temp/ppap2-ai-pages-test");
+        AiPageImageRenderer.Images images =
+                new AiPageImageRenderer.Images(imageDir, 1, 2.0, List.of());
+        String userPrompt = "誤字を優先して指摘する";
+        String prompt = AiReviewService.buildPrompt(PDF, 1, images, userPrompt);
+        assertTrue(prompt.contains(userPrompt), prompt);
+        assertTrue(prompt.contains("normalized values from 0.0 to 1.0"), prompt);
+    }
+
+    @Test
+    void blankUserPromptKeepsDefaultPrompt() {
+        assertEquals(AiReviewService.buildPrompt(PDF, 2),
+                AiReviewService.buildPrompt(PDF, 2, null, "   "));
+    }
+
+    @Test
+    void correctionMarkPromptRequestsSevenFieldTsv() {
+        String prompt = AiReviewService.buildPrompt(PDF, 2, null, null, true);
+        assertTrue(prompt.contains("校正記号"), prompt);
+        assertTrue(prompt.contains(
+                "page<TAB>x<TAB>y<TAB>width<TAB>height<TAB>mark<TAB>text"), prompt);
+        assertTrue(prompt.contains("delete: delete the text"), prompt);
+        assertTrue(prompt.contains("insert: insert `text`"), prompt);
+        assertTrue(prompt.contains("replace: replace the text"), prompt);
+        assertTrue(prompt.contains("note: a general comment"), prompt);
+        assertFalse(prompt.contains(
+                "page<TAB>x<TAB>y<TAB>width<TAB>height<TAB>message"), prompt);
+    }
+
+    @Test
+    void imageCorrectionMarkPromptRequestsMarks() {
+        Path imageDir = Path.of("C:/temp/ppap2-ai-pages-test");
+        AiPageImageRenderer.Images images =
+                new AiPageImageRenderer.Images(imageDir, 1, 2.0, List.of());
+        String prompt = AiReviewService.buildPrompt(PDF, 1, images, null, true);
+        assertTrue(prompt.contains(
+                "page<TAB>x<TAB>y<TAB>width<TAB>height<TAB>mark<TAB>text"), prompt);
+        assertTrue(prompt.contains("normalized values from 0.0 to 1.0"), prompt);
+        assertTrue(prompt.contains("校正記号"), prompt);
+    }
+
+    @Test
+    void agentDefaultsToPlainReview() {
+        AiAgent plain = new AiAgent("n", "c");
+        assertFalse(plain.sendAsImages());
+        assertFalse(plain.correctionMarks());
+        assertFalse(new AiAgent("n", "c", true).correctionMarks());
+        assertTrue(new AiAgent("n", "c", false, true).correctionMarks());
+    }
+
+    @Test
     void addsImageDirectoryToClaudeAllowedDirectories() {
         Path imageDir = Path.of("C:/temp/ppap2-ai-pages-test");
         String command = AiReviewService.buildCommandLine(

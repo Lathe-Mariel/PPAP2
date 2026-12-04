@@ -62,6 +62,11 @@ import java.util.concurrent.TimeUnit;
  * JPEG 化して一時フォルダへ置き、そのフォルダをプロンプトと環境変数で渡す。
  * 結果の座標は画像内の正規化座標（0.0〜1.0）として受け取り、ページ表示サイズを
  * 掛けて表示ポイントへ換算する（画像の縮小表示に影響されない・改修）。</p>
+ *
+ * <p>「校正記号で赤入れ」設定が ON の場合は、校正記号
+ * （delete / insert / replace / note）付きの7項目形式で結果を要求し、
+ * {@link AiReviewParser} が {@link AiReviewMark} として解析する（改修）。
+ * 結果は PDF へ保存せず、ビューワの表示専用オーバーレイに描画する。</p>
  */
 public final class AiReviewService implements AutoCloseable {
 
@@ -95,9 +100,20 @@ public final class AiReviewService implements AutoCloseable {
      */
     public CompletableFuture<AiReviewResult> review(AiAgent agent, Path pdf, int pageCount,
             AiOutputListener listener) {
+        return review(agent, pdf, pageCount, null, listener);
+    }
+
+    /**
+     * AI校正を実行する（利用者の追加プロンプト付き・改修）。
+     *
+     * @param userPrompt 校正プロンプトへ追加する利用者の指示（null・空なら既定のみ）
+     * @param listener   出力リスナー（null 可）。呼び出しは読み取りスレッドで行われる
+     */
+    public CompletableFuture<AiReviewResult> review(AiAgent agent, Path pdf, int pageCount,
+            String userPrompt, AiOutputListener listener) {
         return CompletableFuture.supplyAsync(() -> {
             try {
-                return run(agent, pdf, pageCount, listener);
+                return run(agent, pdf, pageCount, userPrompt, listener);
             } catch (AiReviewException e) {
                 throw new CompletionException(e);
             } catch (IOException | RuntimeException e) {
@@ -108,7 +124,7 @@ public final class AiReviewService implements AutoCloseable {
     }
 
     private AiReviewResult run(AiAgent agent, Path pdf, int pageCount,
-            AiOutputListener listener)
+            String userPrompt, AiOutputListener listener)
             throws IOException, AiReviewException {
         if (agent == null || !agent.isConfigured()) {
             throw new AiReviewException("AIエージェントが設定されていません。");
@@ -124,7 +140,8 @@ public final class AiReviewService implements AutoCloseable {
                             "PDFの画像化に失敗しました: " + messageOf(e), e);
                 }
             }
-            String prompt = buildPrompt(pdf, pageCount, images);
+            String prompt = buildPrompt(pdf, pageCount, images, userPrompt,
+                    agent.correctionMarks());
             List<Path> extraDirs = images == null
                     ? List.of() : List.of(images.directory());
             String commandLine = buildCommandLine(
@@ -195,7 +212,8 @@ public final class AiReviewService implements AutoCloseable {
                         : stdout.toByteArray();
                 // 画像モードでは正規化座標をページ表示サイズへ掛けて表示ポイントへ直す
                 return AiReviewParser.parse(decode(result), pageCount,
-                        images == null ? null : images.pageSizes());
+                        images == null ? null : images.pageSizes(),
+                        agent.correctionMarks());
             } catch (InterruptedException e) {
                 process.destroyForcibly();
                 Thread.currentThread().interrupt();
@@ -273,7 +291,7 @@ public final class AiReviewService implements AutoCloseable {
 
     /** AI エージェントへ渡す校正プロンプト（改修）。 */
     static String buildPrompt(Path pdf, int pageCount) {
-        return buildPrompt(pdf, pageCount, null);
+        return buildPrompt(pdf, pageCount, null, null, false);
     }
 
     /**
@@ -282,56 +300,130 @@ public final class AiReviewService implements AutoCloseable {
      */
     static String buildPrompt(Path pdf, int pageCount,
             AiPageImageRenderer.Images images) {
+        return buildPrompt(pdf, pageCount, images, null, false);
+    }
+
+    /**
+     * 校正プロンプトを組み立てる（利用者の追加指示付き・改修）。
+     *
+     * @param userPrompt 設定ダイアログで入力された追加の校正指示（null・空なら既定のみ）
+     */
+    static String buildPrompt(Path pdf, int pageCount,
+            AiPageImageRenderer.Images images, String userPrompt) {
+        return buildPrompt(pdf, pageCount, images, userPrompt, false);
+    }
+
+    /**
+     * 校正プロンプトを組み立てる（校正記号の赤入れ対応・改修）。
+     *
+     * @param userPrompt     設定ダイアログで入力された追加の校正指示（null・空なら既定のみ）
+     * @param correctionMarks 「校正記号で赤入れ」が ON のエージェントか。
+     *                        ON なら校正記号付きの7項目形式を指示する
+     */
+    static String buildPrompt(Path pdf, int pageCount,
+            AiPageImageRenderer.Images images, String userPrompt,
+            boolean correctionMarks) {
         if (images != null) {
-            return buildImagePrompt(pdf, pageCount, images);
+            return buildImagePrompt(pdf, pageCount, images, userPrompt, correctionMarks);
         }
         String path = pdf.toAbsolutePath().normalize().toString();
-        return "You are a PDF proofreader. Proofread the PDF file at `" + path + "` ("
-                + pageCount + " pages). "
-                + "First run `pdftotext -bbox -enc UTF-8 <PDF path, quoted if it contains "
-                + "spaces> -` to read the PDF with word coordinates. "
-                + "If the output is too large, process one page at a time with "
-                + "`-f PAGE -l PAGE`. If pdftotext is unavailable, use the Read tool. "
-                + "The output contains word elements like "
-                + "<word xMin=NUMBER yMin=NUMBER xMax=NUMBER yMax=NUMBER>text</word>. "
-                + "These coordinates are already in the output coordinate system "
-                + "(top-left origin, page rotation applied, 100% zoom, y increasing downward). "
-                + "Use them as-is; the page element's width/height may be unrotated. "
-                + "Find typos, omissions, inconsistent notation, and other proofreading issues. "
-                + "Output ONLY TSV lines, one finding per line, with no header, no commentary, "
-                + "and no Markdown code fences. Separate the six fields with actual TAB "
-                + "characters: page<TAB>x<TAB>y<TAB>width<TAB>height<TAB>message. "
-                + "page is 1-based. For x, y, width, height use x=xMin, y=yMin, "
-                + "width=xMax-xMin, height=yMax-yMin from the word coordinates "
-                + "(for a finding spanning several words, use the union of their boxes). "
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("You are a PDF proofreader. Proofread the PDF file at `")
+                .append(path).append("` (").append(pageCount).append(" pages). ")
+                .append("First run `pdftotext -bbox -enc UTF-8 <PDF path, quoted if it contains ")
+                .append("spaces> -` to read the PDF with word coordinates. ")
+                .append("If the output is too large, process one page at a time with ")
+                .append("`-f PAGE -l PAGE`. If pdftotext is unavailable, use the Read tool. ")
+                .append("The output contains word elements like ")
+                .append("<word xMin=NUMBER yMin=NUMBER xMax=NUMBER yMax=NUMBER>text</word>. ")
+                .append("These coordinates are already in the output coordinate system ")
+                .append("(top-left origin, page rotation applied, 100% zoom, y increasing downward). ")
+                .append("Use them as-is; the page element's width/height may be unrotated. ")
+                .append("Find typos, omissions, inconsistent notation, and other proofreading issues. ")
+                .append(customInstruction(userPrompt));
+        if (correctionMarks) {
+            prompt.append(correctionMarkInstructions(
+                    "For x, y, width, height use x=xMin, y=yMin, width=xMax-xMin, "
+                    + "height=yMax-yMin from the word coordinates "
+                    + "(for a finding spanning several words, use the union of their boxes). "));
+        } else {
+            prompt.append("Output ONLY TSV lines, one finding per line, with no header, no commentary, ")
+                    .append("and no Markdown code fences. Separate the six fields with actual TAB ")
+                    .append("characters: page<TAB>x<TAB>y<TAB>width<TAB>height<TAB>message. ")
+                    .append("page is 1-based. For x, y, width, height use x=xMin, y=yMin, ")
+                    .append("width=xMax-xMin, height=yMax-yMin from the word coordinates ")
+                    .append("(for a finding spanning several words, use the union of their boxes). ")
+                    .append("If there are no findings, output nothing.");
+        }
+        return prompt.toString();
+    }
+
+    /** 利用者の追加指示をプロンプトへ差し込む文にする（空なら空文字・改修）。 */
+    private static String customInstruction(String userPrompt) {
+        String trimmed = userPrompt == null ? "" : userPrompt.strip();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        return "Also follow these additional instructions from the user: "
+                + trimmed + " ";
+    }
+
+    /**
+     * 校正記号（赤入れ）で返させるための出力形式の指示（改修）。
+     *
+     * @param boxInstruction 矩形（x, y, width, height）の求め方の説明
+     */
+    private static String correctionMarkInstructions(String boxInstruction) {
+        return "Act as a Japanese copy editor and indicate each finding with a "
+                + "proofreading mark (校正記号). "
+                + "Output ONLY TSV lines, one mark per line, with no header, no commentary, "
+                + "and no Markdown code fences. Separate the seven fields with actual TAB "
+                + "characters: page<TAB>x<TAB>y<TAB>width<TAB>height<TAB>mark<TAB>text. "
+                + "page is 1-based. " + boxInstruction
+                + "mark is one of: delete, insert, replace, note. "
+                + "delete: delete the text in the rectangle. "
+                + "insert: insert `text` at the rectangle. "
+                + "replace: replace the text in the rectangle with `text`. "
+                + "note: a general comment; `text` is the comment. "
+                + "Use delete, insert and replace for concrete corrections; "
+                + "use note only when no concrete correction applies. "
                 + "If there are no findings, output nothing.";
     }
 
     /** ページ画像を渡す場合の校正プロンプト（改修）。 */
     private static String buildImagePrompt(Path pdf, int pageCount,
-            AiPageImageRenderer.Images images) {
+            AiPageImageRenderer.Images images, String userPrompt,
+            boolean correctionMarks) {
         String directory = images.directory().toAbsolutePath().normalize().toString();
         String first = AiPageImageRenderer.fileName(1);
         String last = AiPageImageRenderer.fileName(images.pageCount());
         double scale = images.scale();
-        return "You are a PDF proofreader. Proofread the PDF at `"
-                + pdf.toAbsolutePath().normalize() + "` (" + pageCount + " pages). "
-                + "Read the page images in the directory `" + directory + "`, "
-                + "named from `" + first + "` to `" + last + "` "
-                + "(page-0001.jpg is page 1, page-0002.jpg is page 2, and so on). "
-                + "The images are rendered at " + Math.round(scale * 100)
-                + "% zoom for readability. "
-                + "Output x, y, width, height as normalized values from 0.0 to 1.0 "
-                + "relative to the page image: x and width are fractions of the image "
-                + "width; y and height are fractions of the image height "
-                + "(for example, x=0.5 is the horizontal center). "
-                + "The application converts them to PDF display points automatically. "
-                + "Read every page image and proofread it. "
-                + "Find typos, omissions, inconsistent notation, and other proofreading issues. "
-                + "Output ONLY TSV lines, one finding per line, with no header, no commentary, "
-                + "and no Markdown code fences. Separate the six fields with actual TAB "
-                + "characters: page<TAB>x<TAB>y<TAB>width<TAB>height<TAB>message. "
-                + "page is 1-based. If there are no findings, output nothing.";
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("You are a PDF proofreader. Proofread the PDF at `")
+                .append(pdf.toAbsolutePath().normalize()).append("` (")
+                .append(pageCount).append(" pages). ")
+                .append("Read the page images in the directory `").append(directory)
+                .append("`, named from `").append(first).append("` to `").append(last)
+                .append("` (page-0001.jpg is page 1, page-0002.jpg is page 2, and so on). ")
+                .append("The images are rendered at ").append(Math.round(scale * 100))
+                .append("% zoom for readability. ")
+                .append("Output x, y, width, height as normalized values from 0.0 to 1.0 ")
+                .append("relative to the page image: x and width are fractions of the image ")
+                .append("width; y and height are fractions of the image height ")
+                .append("(for example, x=0.5 is the horizontal center). ")
+                .append("The application converts them to PDF display points automatically. ")
+                .append("Read every page image and proofread it. ")
+                .append("Find typos, omissions, inconsistent notation, and other proofreading issues. ")
+                .append(customInstruction(userPrompt));
+        if (correctionMarks) {
+            prompt.append(correctionMarkInstructions(""));
+        } else {
+            prompt.append("Output ONLY TSV lines, one finding per line, with no header, no commentary, ")
+                    .append("and no Markdown code fences. Separate the six fields with actual TAB ")
+                    .append("characters: page<TAB>x<TAB>y<TAB>width<TAB>height<TAB>message. ")
+                    .append("page is 1-based. If there are no findings, output nothing.");
+        }
+        return prompt.toString();
     }
 
     /** {@code claude} または {@code ollama launch claude} の起動コマンドか。 */

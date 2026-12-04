@@ -189,6 +189,24 @@ class AiReviewServiceProcessTest {
     }
 
     @Test
+    void readsCorrectionMarksFromAgentOutput() throws Exception {
+        assumeWindows();
+        Path pdf = Files.createFile(tempDir.resolve("dummy.pdf"));
+        AiAgent agent = new AiAgent("marks",
+                "Write-Output \"1`t0`t0`t10`t10`tdelete`t\";"
+                + " Write-Output \"1`t0`t20`t10`t10`tinsert`t追記\" # {pdf}",
+                false, true);
+        try (AiReviewService service = new AiReviewService()) {
+            AiReviewResult result = service.review(agent, pdf, 1)
+                    .get(30, TimeUnit.SECONDS);
+            assertEquals(2, result.size());
+            assertEquals(AiReviewMark.DELETE, result.items().get(0).mark());
+            assertEquals(AiReviewMark.INSERT, result.items().get(1).mark());
+            assertEquals("追記", result.items().get(1).message());
+        }
+    }
+
+    @Test
     void rejectsUnconfiguredAgent() throws Exception {
         Path pdf = Files.createFile(tempDir.resolve("dummy.pdf"));
         try (AiReviewService service = new AiReviewService()) {
