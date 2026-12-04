@@ -73,8 +73,10 @@ public final class PdfViewerViewModel {
     /** AI校正の結果（ビューワに重ねて表示するだけ。PDF は変更しない・改修）。 */
     private final ObjectProperty<AiReviewResult> aiReviewResult =
             new SimpleObjectProperty<>();
-    /** AI校正結果レイヤーを表示するか（メニューの「AI校正非表示/表示」・改修）。 */
+    /** AI校正結果レイヤーを表示するか（メニューの「AI校正レイヤ表示」・改修）。 */
     private final BooleanProperty aiReviewVisible = new SimpleBooleanProperty(true);
+    /** 参照オーバレイを表示するか（メニューの「参照オーバレイ表示」・改修）。 */
+    private final BooleanProperty referenceOverlayVisible = new SimpleBooleanProperty(true);
 
     public PdfViewerViewModel() {
         installMirrorSync();
@@ -207,6 +209,19 @@ public final class PdfViewerViewModel {
     /** AI校正結果レイヤーの表示状態（改修）。 */
     public BooleanProperty aiReviewVisibleProperty() {
         return aiReviewVisible;
+    }
+
+    /** 参照オーバレイの表示状態（改修）。 */
+    public BooleanProperty referenceOverlayVisibleProperty() {
+        return referenceOverlayVisible;
+    }
+
+    public boolean isReferenceOverlayVisible() {
+        return referenceOverlayVisible.get();
+    }
+
+    public void setReferenceOverlayVisible(boolean visible) {
+        referenceOverlayVisible.set(visible);
     }
 
     public boolean isAiReviewVisible() {

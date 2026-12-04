@@ -122,7 +122,11 @@ final class AiAgentSettingsDialog extends Dialog<ButtonType> {
 
         Label hint = new Label("行をダブルクリックして編集します。AI エージェントを"
                 + "起動するコマンドだけを入力してください。開いている PDF のパスは"
-                + "アプリが自動で渡します。「画像で渡す」を ON にすると、PDF を"
+                + "アプリが自動で渡します。Ollama のモデルで Claude Code を使う場合は"
+                + "「ollama launch claude --model <モデル名>」の形式で入力してください"
+                + "（「ollama --model ...」では PDF のパスがサブコマンドとして解釈されて"
+                + "失敗します。「ollama run ...」は会話モデルを直接起動するだけで PDF を"
+                + "読めないため使用できません）。「画像で渡す」を ON にすると、PDF を"
                 + "ページ画像（JPEG）に変換して AI エージェントへ渡します。"
                 + "「校正記号で赤入れ」を ON にすると、AI は訂正箇所を校正記号"
                 + "（削除・挿入・訂正・注記）付きで返し、PDF を変更せずに"

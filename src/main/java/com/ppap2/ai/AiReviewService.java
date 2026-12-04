@@ -129,6 +129,10 @@ public final class AiReviewService implements AutoCloseable {
         if (agent == null || !agent.isConfigured()) {
             throw new AiReviewException("AIエージェントが設定されていません。");
         }
+        // 「ollama --model ...」のようにサブコマンドを書かない設定を事前に検出する。
+        // そのまま実行すると PDF パスが Ollama のサブコマンドとして解釈され、
+        // 「unknown command "...pdf" for "ollama"」で失敗するため（改修）。
+        validateAgentCommand(agent.command());
         String absolutePdf = pdf.toAbsolutePath().normalize().toString();
         AiPageImageRenderer.Images images = null;
         try {
@@ -203,7 +207,9 @@ public final class AiReviewService implements AutoCloseable {
                             + decode(stdout.toByteArray())).strip();
                     throw new AiReviewException("AIエージェントが異常終了しました"
                             + "（終了コード " + exitCode + "）。"
-                            + authenticationHint(diagnostics) + tail(diagnostics));
+                            + authenticationHint(diagnostics)
+                            + launcherDiagnosticHint(diagnostics)
+                            + tail(diagnostics));
                 }
                 // 結果ファイルが書かれていればそちらを優先し、無ければ標準出力を使う
                 byte[] result = Files.isRegularFile(resultFile)
@@ -1042,6 +1048,75 @@ public final class AiReviewService implements AutoCloseable {
             }
         }
         return StandardCharsets.UTF_8;
+    }
+
+    /**
+     * AIエージェントの起動コードを事前に検証する（改修）。
+     *
+     * <p>Ollama は先頭のトークンの後ろにサブコマンド（{@code run}・{@code launch} など）
+     * が必要。{@code ollama --model ...} のようにサブコマンドを省略すると、アプリが
+     * 末尾へ付ける PDF パスをサブコマンドとして解釈してしまう。実行前に検出して、
+     * 正しい形式を案内する。</p>
+     */
+    static void validateAgentCommand(String command) throws AiReviewException {
+        List<String> tokens = tokenize(command == null ? "" : command);
+        if (tokens.isEmpty() || !"ollama".equals(executableName(tokens.get(0)))) {
+            return;
+        }
+        if (tokens.size() == 1) {
+            throw new AiReviewException(ollamaLaunchHint());
+        }
+        String second = tokens.get(1);
+        String lower = second.toLowerCase(Locale.ROOT);
+        if (second.startsWith("-") || second.contains("{pdf}") || lower.endsWith(".pdf")) {
+            throw new AiReviewException(ollamaLaunchHint());
+        }
+        // `ollama run <model>` は会話モデルを直接起動するだけで、ローカルファイルの
+        // 読み取りや pdftotext の実行ができない。PDF パスをプロンプトとして渡しても
+        // 会話文が返るだけで、TSV 形式の校正結果にはならない（改修）。
+        if ("run".equals(lower)) {
+            throw new AiReviewException(ollamaRunHint());
+        }
+    }
+
+    /** Ollama の起動コード誤設定に対するユーザー向け説明（改修）。 */
+    static String ollamaLaunchHint() {
+        return "Ollama の起動コードが不正です。"
+                + "「ollama --model ...」のようにサブコマンドを書かずに --model を指定すると、"
+                + "開いている PDF のパスが Ollama のサブコマンドとして解釈され、"
+                + "「unknown command \"...pdf\" for \"ollama\"」で失敗します。\n\n"
+                + "Ollama のモデルで Claude Code を使う場合は、起動コードを\n"
+                + "ollama launch claude --model <モデル名>\n"
+                + "の形式に設定してください。\n"
+                + "（例: ollama launch claude --model deepseek-v4.1-flash:cloud）\n\n"
+                + "設定場所: 設定 → 設定 → AI タブの「設定」";
+    }
+
+    /** Ollama の `run`（会話モデル直接起動）に対するユーザー向け説明（改修）。 */
+    static String ollamaRunHint() {
+        return "Ollama の「run」は会話モデルを直接起動するため、"
+                + "開いている PDF の読み取りや pdftotext の実行ができません。"
+                + "PDF のパスがプロンプトとして渡され、会話文が返るだけで、"
+                + "校正結果（TSV）にはなりません。\n\n"
+                + "PDF 校正には、Ollama 経由で Claude Code を起動する\n"
+                + "ollama launch claude --model <モデル名>\n"
+                + "を使用してください。\n"
+                + "（例: ollama launch claude --model deepseek-v4.1-flash:cloud）\n\n"
+                + "独自のエージェントスクリプトを使う場合は、そのスクリプトが PDF を"
+                + "読み取り、タブ区切りの校正結果を標準出力へ出してください。\n\n"
+                + "設定場所: 設定 → 設定 → AI タブの「設定」";
+    }
+
+    /** Ollama のサブコマンド誤りと分かる診断メッセージへの補足（改修）。 */
+    private static String launcherDiagnosticHint(String diagnostics) {
+        if (diagnostics == null) {
+            return "";
+        }
+        String lower = diagnostics.toLowerCase(Locale.ROOT);
+        if (lower.contains("unknown command") && lower.contains("ollama")) {
+            return "\n\n" + ollamaLaunchHint();
+        }
+        return "";
     }
 
     /** 認証切れなど、利用者が対処できる代表的なエラーへの補足（改修）。 */

@@ -23,7 +23,6 @@ import java.util.function.UnaryOperator;
 import com.ppap2.adapter.PageRenderCache;
 import com.ppap2.ai.AiReviewItem;
 import com.ppap2.ai.AiReviewMark;
-import com.ppap2.ai.AiReviewResult;
 import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.model.PdfDocument;
@@ -494,9 +493,8 @@ public final class PdfViewerView {
                         () -> ensureAnnotationVisible(nv)));
             }
         });
-        // AI校正結果は両方のビューに重ねて表示する（改修）
-        vm.aiReviewResultProperty().addListener((o, ov, nv) -> refreshAiReviewOverlays());
-        vm.aiReviewVisibleProperty().addListener((o, ov, nv) -> refreshAiReviewOverlays());
+        // AI校正結果・参照オーバレイの表示は AnnotationOverlayController が
+        // 各ページのレイヤーへ反映する（改修）
     }
 
     private void handlePageChange(int page1based) {
@@ -643,8 +641,6 @@ public final class PdfViewerView {
             node.setOverlayController(new AnnotationOverlayController(this, node));
         }
         int pageIndex = slot.pageIndex;
-        // 実体化したページへ AI校正結果を重ねる（改修）
-        applyAiReview(node, pageIndex);
         float scale = PageRenderCache.renderScaleFor(state.getZoom());
         mainVm.getRenderCache().requestRender(doc, pageIndex, scale, img -> {
             if (slot.node == node) {
@@ -653,37 +649,8 @@ public final class PdfViewerView {
         });
     }
 
-    /** 実体化済みの全ページへ現在の AI校正結果を反映する（改修）。 */
-    private void refreshAiReviewOverlays() {
-        PdfDocument doc = vm.getDocument();
-        if (doc == null) {
-            return;
-        }
-        for (int i = 0; i < doc.getPageCount(); i++) {
-            PageLayoutEngine.Slot slot = engine.findSlot(i);
-            if (slot != null && slot.node != null) {
-                applyAiReview(slot.node, i);
-            }
-        }
-    }
-
-    /** 1ページ分の AI校正結果を表示専用オーバーレイへ描く（改修）。 */
-    private void applyAiReview(PageNode node, int pageIndex) {
-        Group overlay = node.getAiReviewOverlay();
-        overlay.getChildren().clear();
-        AiReviewResult result = vm.getAiReviewResult();
-        if (result == null || !vm.isAiReviewVisible()) {
-            return;
-        }
-        for (AiReviewItem item : result.items()) {
-            if (item.pageIndex() == pageIndex) {
-                overlay.getChildren().add(buildAiReviewNode(item));
-            }
-        }
-    }
-
     /** 指摘1件を表示するノードを作る（校正記号の種類で描き分ける・改修）。 */
-    private static Node buildAiReviewNode(AiReviewItem item) {
+    static Node buildAiReviewNode(AiReviewItem item) {
         return switch (item.mark()) {
             case DELETE -> buildDeleteMark(item);
             case INSERT -> buildInsertMark(item);

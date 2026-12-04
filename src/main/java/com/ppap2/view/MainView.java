@@ -340,6 +340,18 @@ public class MainView {
         openItem.setAccelerator(KeyCombination.keyCombination("Ctrl+O"));
         openItem.setOnAction(e -> showOpenFileChooser());
 
+        // 改修: 赤入れされた別PDFを参照オーバレイとして読み込む。
+        // 読み込んだPDFは表示専用で、書き出しは行わない。
+        MenuItem loadReferenceOverlayItem = new MenuItem("参照オーバレイにPDFを読み込み...");
+        loadReferenceOverlayItem.disableProperty().bind(
+                vm.getViewer().documentProperty().isNull());
+        loadReferenceOverlayItem.setOnAction(e -> {
+            Path file = choosePdfFile("参照オーバレイに読み込むPDFを選択");
+            if (file != null) {
+                vm.loadReferenceOverlay(file);
+            }
+        });
+
         MenuItem saveItem = new MenuItem("上書き保存");
         saveItem.setAccelerator(KeyCombination.keyCombination("Ctrl+S"));
         saveItem.disableProperty().bind(vm.currentFileProperty().isNull());
@@ -374,8 +386,9 @@ public class MainView {
             }
         });
 
-        fileMenu.getItems().addAll(openItem, recentMenu, new SeparatorMenuItem(),
-                saveItem, saveAsItem, closePdfItem, new SeparatorMenuItem(), exitItem);
+        fileMenu.getItems().addAll(openItem, loadReferenceOverlayItem, recentMenu,
+                new SeparatorMenuItem(), saveItem, saveAsItem, closePdfItem,
+                new SeparatorMenuItem(), exitItem);
 
         Menu editMenu = new Menu("編集");
 
@@ -388,7 +401,11 @@ public class MainView {
         redoItem.setOnAction(e -> vm.getUndoRedo().redo());
 
         MenuItem deleteItem = new MenuItem("削除");
-        deleteItem.disableProperty().bind(Bindings.isEmpty(vm.getAnnotations().getSelection()));
+        // 改修: 編集レイヤに加え、参照オーバレイ・AI校正レイヤの選択も削除できる
+        deleteItem.disableProperty().bind(
+                Bindings.isEmpty(vm.getAnnotations().getSelection())
+                        .and(Bindings.isEmpty(vm.getReferenceSelection()))
+                        .and(Bindings.isEmpty(vm.getAiSelection())));
         deleteItem.setOnAction(e -> deleteSelection());
 
         editMenu.getItems().addAll(undoItem, redoItem,
@@ -500,6 +517,30 @@ public class MainView {
         });
         viewMenu.getItems().add(redlineListItem);
 
+        // 参照オーバレイ（読み込んだ別PDFの annotation）の表示切替（改修）
+        CheckMenuItem referenceOverlayItem = new CheckMenuItem("参照オーバレイ表示");
+        referenceOverlayItem.selectedProperty().bindBidirectional(
+                vm.getViewer().referenceOverlayVisibleProperty());
+        referenceOverlayItem.selectedProperty().addListener((o, ov, nv) -> {
+            // 非表示にしたら、見えない参照オブジェクトの選択は解除する
+            if (!nv) {
+                vm.getReferenceSelection().clear();
+            }
+        });
+        viewMenu.getItems().add(referenceOverlayItem);
+
+        // AI校正レイヤ（AI校正結果の透過ウィンドウ）の表示切替（改修）
+        CheckMenuItem aiReviewOverlayItem = new CheckMenuItem("AI校正レイヤ表示");
+        aiReviewOverlayItem.selectedProperty().bindBidirectional(
+                vm.getViewer().aiReviewVisibleProperty());
+        aiReviewOverlayItem.selectedProperty().addListener((o, ov, nv) -> {
+            // 非表示にしたら、見えないAI校正オブジェクトの選択は解除する
+            if (!nv) {
+                vm.getAiSelection().clear();
+            }
+        });
+        viewMenu.getItems().add(aiReviewOverlayItem);
+
         // 設定メニュー（改修: 設定ダイアログを開く）
         Menu settingsMenu = new Menu("設定");
         MenuItem settingsItem = new MenuItem("設定...");
@@ -518,31 +559,13 @@ public class MainView {
         // 応答待ちの間は再実行できないようにする（通常作業は可能）
         aiProofreadItem.disableProperty().bind(vm.aiWorkingProperty());
 
-        // AI校正結果の表示切替（結果が返ってきたときだけ表示する・改修）
-        MenuItem aiVisibilityItem = new MenuItem("AI校正非表示");
-        aiVisibilityItem.setOnAction(e -> vm.getViewer().setAiReviewVisible(
-                !vm.getViewer().isAiReviewVisible()));
-        extensionMenu.getItems().addAll(aiProofreadItem, aiVisibilityItem);
-
-        Runnable updateAiVisibilityItem = () -> {
-            boolean hasResult = vm.getViewer().getAiReviewResult() != null
-                    && !vm.isAiWorking();
-            aiVisibilityItem.setVisible(hasResult);
-            aiVisibilityItem.setText(vm.getViewer().isAiReviewVisible()
-                    ? "AI校正非表示" : "AI校正表示");
-        };
+        extensionMenu.getItems().add(aiProofreadItem);
 
         // 実行中は項目名を「AI校正実行中」にし、文字色を灰色にする（改修）
         vm.aiWorkingProperty().addListener((o, ov, nv) -> {
             aiProofreadItem.setText(nv ? "AI校正実行中" : "AI校正");
             aiProofreadItem.setStyle(nv ? "-fx-text-fill: #808080;" : "");
-            updateAiVisibilityItem.run();
         });
-        vm.getViewer().aiReviewResultProperty().addListener(
-                (o, ov, nv) -> updateAiVisibilityItem.run());
-        vm.getViewer().aiReviewVisibleProperty().addListener(
-                (o, ov, nv) -> updateAiVisibilityItem.run());
-        updateAiVisibilityItem.run();
 
         Menu helpMenu = new Menu("ヘルプ");
         MenuItem aboutItem = new MenuItem("バージョン情報");
@@ -809,9 +832,25 @@ public class MainView {
         alert.showAndWait();
     }
 
-    /** 選択中の annotation を全て削除する。 */
+    /**
+     * 選択中のオブジェクトを削除する（改修）。
+     *
+     * <p>編集レイヤの annotation が選択されていればそれを削除する。無ければ
+     * 参照オーバレイ、AI校正レイヤの選択を削除する。参照・AI校正レイヤの削除は
+     * 表示上だけの操作で、PDF・作業一覧・赤入れ一覧とは連携しない。</p>
+     */
     private void deleteSelection() {
-        vm.getAnnotations().delete(List.copyOf(vm.getAnnotations().getSelection()));
+        if (!vm.getAnnotations().getSelection().isEmpty()) {
+            vm.getAnnotations().delete(List.copyOf(vm.getAnnotations().getSelection()));
+            return;
+        }
+        if (!vm.getReferenceSelection().isEmpty()) {
+            vm.deleteReferenceSelection();
+            return;
+        }
+        if (!vm.getAiSelection().isEmpty()) {
+            vm.deleteAiSelection();
+        }
     }
 
     /**
@@ -836,7 +875,9 @@ public class MainView {
                     e.consume();
                 }
             } else if (e.getCode() == KeyCode.DELETE) {
-                if (!vm.getAnnotations().getSelection().isEmpty()) {
+                if (!vm.getAnnotations().getSelection().isEmpty()
+                        || !vm.getReferenceSelection().isEmpty()
+                        || !vm.getAiSelection().isEmpty()) {
                     deleteSelection();
                     e.consume();
                 }

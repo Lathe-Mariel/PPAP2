@@ -934,6 +934,137 @@
     -fx-text-fill: #b71c1c;
 }
 
+/* ------------------------------------------------ 赤入れ一覧のタブ（改修） */
+
+.annotation-tabs {
+    -fx-padding: 0 0 0 4;
+    -fx-alignment: center-left;
+}
+
+.annotation-tab {
+    -fx-background-color: #3c3f41;
+    -fx-text-fill: #dddddd;
+    -fx-font-size: 0.846em;
+    -fx-padding: 1 7 1 7;
+    -fx-background-radius: 3 3 0 0;
+    -fx-border-color: #5c5f62;
+    -fx-border-width: 1;
+    -fx-border-radius: 3 3 0 0;
+    -fx-cursor: hand;
+}
+
+.annotation-tab:hover {
+    -fx-background-color: #4d5154;
+}
+
+.annotation-tab:selected {
+    -fx-background-color: #365880;
+    -fx-text-fill: #ffffff;
+    -fx-border-color: #9fc2ee;
+}
+
+/* 参照・AI校正タブの行にある反映／削除ボタン（改修） */
+.annotation-apply-button {
+    -fx-background-color: #2e7d32;
+    -fx-text-fill: #ffffff;
+    -fx-font-size: 0.7em;
+    -fx-padding: 1 5 1 5;
+    -fx-background-radius: 3;
+    -fx-cursor: hand;
+}
+
+.annotation-apply-button:disabled {
+    -fx-background-color: #55595c;
+    -fx-text-fill: #bbbbbb;
+}
+
+.annotation-delete-button {
+    -fx-background-color: transparent;
+    -fx-text-fill: #dddddd;
+    -fx-font-size: 0.9em;
+    -fx-padding: 0;
+    -fx-cursor: hand;
+}
+
+.annotation-delete-button:hover {
+    -fx-background-color: #a33a3a;
+    -fx-text-fill: #ffffff;
+}
+
+/* ------------------------------------------------ 参照オーバレイ / AI校正レイヤ（改修）
+   各オブジェクトは半透明の透過ウィンドウに表示し、「反映」ボタンで現在のPDFへ追加する。 */
+
+.reference-overlay-window {
+    -fx-background-color: rgba(255, 255, 255, 0.22);
+    -fx-border-color: rgba(30, 136, 229, 0.85);
+    -fx-border-style: dashed;
+    -fx-border-width: 1;
+    -fx-background-radius: 3;
+    -fx-border-radius: 3;
+}
+
+.reference-overlay-window:selected {
+    -fx-background-color: rgba(187, 222, 251, 0.42);
+    -fx-border-color: #1565c0;
+    -fx-border-style: solid;
+    -fx-border-width: 2;
+}
+
+.ai-overlay-window {
+    -fx-background-color: rgba(255, 255, 255, 0.22);
+    -fx-border-color: rgba(230, 81, 0, 0.85);
+    -fx-border-style: dashed;
+    -fx-border-width: 1;
+    -fx-background-radius: 3;
+    -fx-border-radius: 3;
+}
+
+.ai-overlay-window:selected {
+    -fx-background-color: rgba(255, 224, 178, 0.45);
+    -fx-border-color: #e65100;
+    -fx-border-style: solid;
+    -fx-border-width: 2;
+}
+
+.overlay-window-header {
+    -fx-padding: 1 3 1 3;
+    -fx-background-color: rgba(0, 0, 0, 0.28);
+    -fx-background-radius: 2 2 0 0;
+}
+
+.overlay-apply-button {
+    -fx-background-color: #2e7d32;
+    -fx-text-fill: #ffffff;
+    -fx-font-size: 0.65em;
+    -fx-padding: 1 5 1 5;
+    -fx-background-radius: 3;
+    -fx-cursor: hand;
+}
+
+.overlay-apply-button:disabled {
+    -fx-background-color: #55595c;
+    -fx-text-fill: #bbbbbb;
+}
+
+.overlay-delete-button {
+    -fx-background-color: transparent;
+    -fx-text-fill: #f2f2f2;
+    -fx-font-size: 0.8em;
+    -fx-padding: 0 2 0 2;
+    -fx-cursor: hand;
+}
+
+.overlay-delete-button:hover {
+    -fx-background-color: #a33a3a;
+    -fx-text-fill: #ffffff;
+}
+
+.overlay-window-type {
+    -fx-text-fill: #f2f2f2;
+    -fx-font-size: 0.6em;
+    -fx-padding: 0 2 0 2;
+}
+
 /* ------------------------------------------------ settings dialog */
 
 .settings-tabs {

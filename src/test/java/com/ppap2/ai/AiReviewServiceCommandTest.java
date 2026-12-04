@@ -16,8 +16,10 @@
 
 package com.ppap2.ai;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -51,6 +53,39 @@ class AiReviewServiceCommandTest {
     void appendsPathWhenPlaceholderIsMissing() {
         String command = AiReviewService.buildCommandLine("python agent.py", PDF);
         assertEquals("python agent.py \"" + PDF + "\"", command);
+    }
+
+    @Test
+    void rejectsOllamaCommandWithoutSubcommand() {
+        AiReviewException error = assertThrows(AiReviewException.class,
+                () -> AiReviewService.validateAgentCommand(
+                        "ollama --model deepseek-v4.1-flash:cloud"));
+        assertTrue(error.getMessage().contains(
+                "ollama launch claude --model"), error.getMessage());
+        assertThrows(AiReviewException.class,
+                () -> AiReviewService.validateAgentCommand("ollama"));
+        assertThrows(AiReviewException.class,
+                () -> AiReviewService.validateAgentCommand("ollama {pdf}"));
+    }
+
+    @Test
+    void rejectsOllamaRunBecauseItCannotReadPdf() {
+        AiReviewException error = assertThrows(AiReviewException.class,
+                () -> AiReviewService.validateAgentCommand(
+                        "ollama run deepseek-v4.1-flash:cloud"));
+        assertTrue(error.getMessage().contains("ollama launch claude --model"),
+                error.getMessage());
+        assertTrue(error.getMessage().contains("PDF の読み取り"), error.getMessage());
+    }
+
+    @Test
+    void acceptsOllamaLaunchClaudeAndOtherAgents() {
+        assertDoesNotThrow(() -> AiReviewService.validateAgentCommand(
+                "ollama launch claude --model deepseek-v4.1-flash:cloud"));
+        assertDoesNotThrow(() -> AiReviewService.validateAgentCommand(
+                "claude --model x"));
+        assertDoesNotThrow(() -> AiReviewService.validateAgentCommand(
+                "python agent.py --input {pdf}"));
     }
 
     @Test

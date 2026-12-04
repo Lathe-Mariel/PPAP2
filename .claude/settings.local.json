@@ -22,8 +22,7 @@
       "Bash(head:*)",
       "WebFetch(domain:raw.githubusercontent.com)",
       "Bash(/c/tools/jdk-21/bin/jar.exe:*)",
-      "Bash(wc:*)",
-      "Bash(ls mvnw*:*)"
+      "Bash(wc:*)"
     ]
   }
 }

@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.ppap2.ai.AiReviewItem;
 import com.ppap2.model.LineEnding;
 import com.ppap2.model.CircleAnnotation;
 import com.ppap2.model.CommentAnnotation;
@@ -48,20 +49,32 @@ import com.ppap2.service.InkStrokeSmoother;
 import com.ppap2.service.MarkerHighlightService;
 import com.ppap2.service.PageCoordinateMapper;
 import com.ppap2.viewmodel.AnnotationViewModel;
+import com.ppap2.viewmodel.MainViewModel;
 import com.ppap2.viewmodel.PenSettings;
 import com.ppap2.viewmodel.SearchViewModel;
 import com.ppap2.viewmodel.TextSelectionViewModel;
 import com.ppap2.viewmodel.ToolPanelViewModel;
 import com.ppap2.viewmodel.ToolType;
 
+import javafx.application.Platform;
+import javafx.beans.value.ChangeListener;
 import javafx.collections.ListChangeListener;
 import javafx.collections.WeakListChangeListener;
+import javafx.css.PseudoClass;
 import javafx.geometry.Point2D;
+import javafx.geometry.Pos;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Cursor;
 import javafx.scene.Group;
 import javafx.scene.Node;
+import javafx.scene.control.Button;
 import javafx.scene.control.ContextMenu;
+import javafx.scene.control.Label;
+import javafx.scene.control.MenuItem;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Pane;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.effect.BlendMode;
 import javafx.scene.image.Image;
 import javafx.scene.input.ContextMenuEvent;
@@ -135,6 +148,40 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private final TextSelectionViewModel textSelection;
     /** 検索・リンタのハイライト表示（仕様3・16。PDFへ保存しない）。 */
     private final Group searchOverlay = new Group();
+    // --- 参照オーバレイ / AI校正レイヤ（改修） ---
+    /** 参照オーバレイの層（読み込んだ別PDFの annotation）。 */
+    private final Group referenceOverlay;
+    /** AI校正レイヤ（AI校正結果の透過ウィンドウ）。 */
+    private final Group aiReviewOverlay;
+    /** 参照・AI校正レイヤに生成した表示ノード（再構築時に dispose する）。 */
+    private final List<AnnotationNode> externalVisuals = new ArrayList<>();
+    /** 透過ウィンドウの再構築に使うリスナ（dispose で解除する）。 */
+    private final ListChangeListener<MainViewModel.AnnotationEntry> referenceItemsListener =
+            c -> rebuildExternalOverlays();
+    private final ListChangeListener<MainViewModel.AnnotationEntry> aiItemsListener =
+            c -> rebuildExternalOverlays();
+    private final ListChangeListener<PdfAnnotationObject> referenceSelectionListener =
+            c -> rebuildExternalOverlays();
+    private final ListChangeListener<PdfAnnotationObject> aiSelectionListener =
+            c -> rebuildExternalOverlays();
+    private final ChangeListener<Boolean> aiVisibleListener =
+            (o, ov, nv) -> rebuildExternalOverlays();
+    private final ChangeListener<Boolean> referenceVisibleListener =
+            (o, ov, nv) -> rebuildExternalOverlays();
+    private final ChangeListener<Number> overlayRevisionListener =
+            (o, ov, nv) -> rebuildExternalOverlays();
+    /** 透過ウィンドウのレイアウト確定待ちを1回にまとめるフラグ。 */
+    private boolean overlayLayoutScheduled;
+    /** 参照・AI校正の選択状態を表す擬似クラス。 */
+    private static final PseudoClass OVERLAY_SELECTED =
+            PseudoClass.getPseudoClass("selected");
+
+    /** 透過ウィンドウの余白・ヘッダ高さ・最小サイズ（表示空間pt）。 */
+    private static final double OVERLAY_WINDOW_PADDING = 6;
+    private static final double OVERLAY_WINDOW_HEADER = 22;
+    private static final double OVERLAY_WINDOW_MIN_WIDTH = 110;
+    private static final double OVERLAY_WINDOW_MIN_HEIGHT = 40;
+
     /** 検索結果・フォーカス移動の追随用リスナ（dispose で解除する）。 */
     private final ListChangeListener<SearchHit> searchResultsListener =
             c -> updateSearchOverlay();
@@ -250,6 +297,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         this.annotations = owner.getMainVm().getAnnotations();
         this.tools = owner.getMainVm().getToolPanel();
         this.overlay = pageNode.getAnnotationOverlay();
+        this.referenceOverlay = pageNode.getReferenceOverlay();
+        this.aiReviewOverlay = pageNode.getAiReviewOverlay();
 
         createPreview.getStyleClass().add("create-preview");
         createPreview.setMouseTransparent(true);
@@ -301,6 +350,17 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         searchVm.figureTableColorProperty().addListener(specialColorListener);
         searchVm.currentHitProperty().addListener(currentHitListener);
 
+        // 参照オーバレイ / AI校正レイヤの一覧・選択・表示状態（改修）
+        MainViewModel mainVm = owner.getMainVm();
+        mainVm.getReferenceItems().addListener(referenceItemsListener);
+        mainVm.getAiItems().addListener(aiItemsListener);
+        mainVm.getReferenceSelection().addListener(referenceSelectionListener);
+        mainVm.getAiSelection().addListener(aiSelectionListener);
+        mainVm.overlayRevisionProperty().addListener(overlayRevisionListener);
+        mainVm.getViewer().aiReviewVisibleProperty().addListener(aiVisibleListener);
+        mainVm.getViewer().referenceOverlayVisibleProperty()
+                .addListener(referenceVisibleListener);
+
         page.getAnnotations().addListener(
                 new WeakListChangeListener<>(listListener));
         annotations.getSelection().addListener(
@@ -313,6 +373,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         pageNode.setOnMouseReleased(this::handlePageReleased);
         pageNode.setOnContextMenuRequested(this::handleContextMenuRequested);
         rebuild();
+        rebuildExternalOverlays();
         updateCursor();
     }
 
@@ -342,6 +403,26 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         searchVm.superscriptColorProperty().removeListener(specialColorListener);
         searchVm.figureTableColorProperty().removeListener(specialColorListener);
         searchVm.currentHitProperty().removeListener(currentHitListener);
+        MainViewModel mainVm = owner.getMainVm();
+        mainVm.getReferenceItems().removeListener(referenceItemsListener);
+        mainVm.getAiItems().removeListener(aiItemsListener);
+        mainVm.getReferenceSelection().removeListener(referenceSelectionListener);
+        mainVm.getAiSelection().removeListener(aiSelectionListener);
+        mainVm.overlayRevisionProperty().removeListener(overlayRevisionListener);
+        mainVm.getViewer().aiReviewVisibleProperty().removeListener(aiVisibleListener);
+        mainVm.getViewer().referenceOverlayVisibleProperty()
+                .removeListener(referenceVisibleListener);
+        disposeExternalVisuals();
+        referenceOverlay.getChildren().clear();
+        aiReviewOverlay.getChildren().clear();
+    }
+
+    /** 参照・AI校正レイヤの表示ノードを破棄する（改修）。 */
+    private void disposeExternalVisuals() {
+        for (AnnotationNode visual : externalVisuals) {
+            visual.dispose();
+        }
+        externalVisuals.clear();
     }
 
     // ------------------------------------------------------------------ build
@@ -365,6 +446,204 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         updateSelectionStyles();
         updateSelectionOverlay();
         updateSearchOverlay();
+    }
+
+    // -------------------------------------------- reference / AI overlay windows
+
+    /**
+     * 参照オーバレイ・AI校正レイヤの透過ウィンドウを再構築する（改修）。
+     *
+     * <p>各 annotation は半透明のウィンドウ内に表示し、「反映」ボタンで現在の
+     * PDF へ追加できる。参照PDFファイルへの書き出しは行わない。</p>
+     */
+    private void rebuildExternalOverlays() {
+        if (disposed) {
+            return;
+        }
+        disposeExternalVisuals();
+        referenceOverlay.getChildren().clear();
+        aiReviewOverlay.getChildren().clear();
+        MainViewModel mainVm = owner.getMainVm();
+        int pageIndex = page.getPageIndex();
+        if (pageIndex < 0) {
+            return;
+        }
+        if (mainVm.getViewer().isReferenceOverlayVisible()) {
+            for (MainViewModel.AnnotationEntry entry : mainVm.getReferenceItems()) {
+                if (entry.pageIndex() == pageIndex) {
+                    referenceOverlay.getChildren().add(buildOverlayWindow(entry, false));
+                }
+            }
+        }
+        if (mainVm.getViewer().isAiReviewVisible()) {
+            for (MainViewModel.AnnotationEntry entry : mainVm.getAiItems()) {
+                if (entry.pageIndex() == pageIndex) {
+                    aiReviewOverlay.getChildren().add(buildOverlayWindow(entry, true));
+                }
+            }
+        }
+        scheduleOverlayLayout();
+    }
+
+    /**
+     * 追加した透過ウィンドウのヘッダ（反映・削除ボタン）のレイアウトを確定させる（改修）。
+     * Group 内の Pane は自動レイアウトされないため、CSS 適用後に明示的に整列する。
+     */
+    private void scheduleOverlayLayout() {
+        if (overlayLayoutScheduled) {
+            return;
+        }
+        overlayLayoutScheduled = true;
+        Platform.runLater(() -> {
+            overlayLayoutScheduled = false;
+            layoutOverlayGroup(referenceOverlay);
+            layoutOverlayGroup(aiReviewOverlay);
+        });
+    }
+
+    private static void layoutOverlayGroup(Group group) {
+        for (Node child : group.getChildren()) {
+            if (!(child instanceof Pane pane)) {
+                continue;
+            }
+            pane.applyCss();
+            for (Node node : pane.getChildren()) {
+                if (node instanceof Region region) {
+                    region.applyCss();
+                    region.autosize();
+                    region.layout();
+                }
+            }
+            pane.layout();
+        }
+    }
+
+    /** 参照・AI校正の1オブジェクトを透過ウィンドウとして組み立てる（改修）。 */
+    private Node buildOverlayWindow(MainViewModel.AnnotationEntry entry, boolean ai) {
+        MainViewModel mainVm = owner.getMainVm();
+        PdfAnnotationObject model = entry.annotation();
+        Rectangle2D bounds = PageCoordinateMapper.rectToDisplay(model.getBounds(), page);
+        // ウィンドウはオブジェクトの外接矩形＋ヘッダ＋余白に合わせる。
+        // ページ上端・左端をはみ出さないよう位置をクランプする。
+        double windowX = Math.max(0, bounds.getMinX() - OVERLAY_WINDOW_PADDING);
+        double windowY = Math.max(0, bounds.getMinY()
+                - OVERLAY_WINDOW_HEADER - OVERLAY_WINDOW_PADDING);
+        double windowWidth = Math.max(OVERLAY_WINDOW_MIN_WIDTH,
+                bounds.getMaxX() + OVERLAY_WINDOW_PADDING - windowX);
+        double windowHeight = Math.max(OVERLAY_WINDOW_MIN_HEIGHT,
+                bounds.getMaxY() + OVERLAY_WINDOW_PADDING - windowY);
+
+        Pane window = new Pane();
+        window.getStyleClass().add(ai
+                ? "ai-overlay-window" : "reference-overlay-window");
+        window.setMinSize(windowWidth, windowHeight);
+        window.setPrefSize(windowWidth, windowHeight);
+        window.setMaxSize(windowWidth, windowHeight);
+        window.resize(windowWidth, windowHeight);
+        window.setLayoutX(windowX);
+        window.setLayoutY(windowY);
+
+        boolean selected = ai ? mainVm.getAiSelection().contains(model)
+                : mainVm.getReferenceSelection().contains(model);
+        window.pseudoClassStateChanged(OVERLAY_SELECTED, selected);
+
+        boolean applied = ai ? mainVm.isAiApplied(model)
+                : mainVm.isReferenceApplied(model);
+        Button apply = new Button(applied ? "反映済み" : "反映");
+        apply.getStyleClass().add("overlay-apply-button");
+        apply.setDisable(applied);
+        apply.setOnAction(e -> {
+            if (ai) {
+                mainVm.applyAiEntry(entry);
+            } else {
+                mainVm.applyReferenceEntry(entry);
+            }
+            e.consume();
+        });
+        Button delete = new Button("×");
+        delete.getStyleClass().add("overlay-delete-button");
+        delete.setOnAction(e -> {
+            if (ai) {
+                mainVm.deleteAiEntries(List.of(entry));
+            } else {
+                mainVm.deleteReferenceEntries(List.of(entry));
+            }
+            e.consume();
+        });
+        Label type = new Label(entry.typeLabel());
+        type.getStyleClass().add("overlay-window-type");
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        HBox header = new HBox(4, apply, type, spacer, delete);
+        header.getStyleClass().add("overlay-window-header");
+        header.setAlignment(Pos.CENTER_LEFT);
+        header.resize(windowWidth, OVERLAY_WINDOW_HEADER);
+        header.setPrefWidth(windowWidth);
+        header.relocate(0, 0);
+        // Group 内の Pane は自動レイアウトされないため、ヘッダを明示的に整列する
+        header.layout();
+
+        // オブジェクト本体（ページの表示座標系）をウィンドウ内へ平行移動する。
+        Node visual = ai ? aiWindowVisual(model) : referenceWindowVisual(model);
+        Group holder = new Group(visual);
+        holder.setTranslateX(-windowX);
+        holder.setTranslateY(-windowY);
+        holder.setMouseTransparent(true);
+
+        window.getChildren().addAll(header, holder);
+
+        window.setOnMousePressed(e -> {
+            if (e.getButton() != MouseButton.PRIMARY) {
+                return;
+            }
+            if (ai) {
+                mainVm.selectAiObject(model);
+            } else {
+                mainVm.selectReferenceObject(model);
+            }
+            e.consume();
+        });
+        window.setOnContextMenuRequested(e -> {
+            MenuItem applyItem = new MenuItem(applied ? "反映済み" : "反映");
+            applyItem.setDisable(applied);
+            applyItem.setOnAction(ev -> {
+                if (ai) {
+                    mainVm.applyAiEntry(entry);
+                } else {
+                    mainVm.applyReferenceEntry(entry);
+                }
+                ev.consume();
+            });
+            MenuItem deleteItem = new MenuItem("削除");
+            deleteItem.setOnAction(ev -> {
+                if (ai) {
+                    mainVm.deleteAiEntries(List.of(entry));
+                } else {
+                    mainVm.deleteReferenceEntries(List.of(entry));
+                }
+                ev.consume();
+            });
+            ContextMenu menu = new ContextMenu(applyItem, deleteItem);
+            ContextMenuTracker.show(menu, window, e.getScreenX(), e.getScreenY());
+            e.consume();
+        });
+        return window;
+    }
+
+    /** 参照オブジェクトの表示ノード（参照PDFの annotation と同じ見た目・改修）。 */
+    private Node referenceWindowVisual(PdfAnnotationObject model) {
+        AnnotationNode visual = AnnotationNodeFactory.create(model, page);
+        externalVisuals.add(visual);
+        return visual;
+    }
+
+    /** AI校正オブジェクトの表示ノード（校正記号＋メッセージ・改修）。 */
+    private Node aiWindowVisual(PdfAnnotationObject model) {
+        AiReviewItem item = owner.getMainVm().getAiReviewItem(model);
+        if (item != null) {
+            return PdfViewerView.buildAiReviewNode(item);
+        }
+        return referenceWindowVisual(model);
     }
 
     /** Text Select の選択範囲矩形を更新する（表示空間＝オーバーレイ座標系）。 */
@@ -797,6 +1076,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         if (e.getButton() != MouseButton.PRIMARY) {
             return;
         }
+        // ページ上を左クリックしたら参照・AI校正レイヤの選択を解除する（改修）
+        owner.getMainVm().clearOverlaySelections();
         Point2D display = toDisplay(e);
         switch (tools.getSelectedTool()) {
             case SELECT -> {
@@ -1435,6 +1716,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         if (e.getButton() != MouseButton.PRIMARY) {
             return;
         }
+        // annotation を左クリックしたら参照・AI校正レイヤの選択を解除する（改修）
+        owner.getMainVm().clearOverlaySelections();
         // 改修: テキストメモ選択中に他のツールを使ったら、テキストメモの選択を解除する。
         // ただし投げ縄ツールで選択矩形内のドラッグ移動を始める場合は、選択全体
         // （テキストメモを含む）をそのまま移動できるよう解除しない。

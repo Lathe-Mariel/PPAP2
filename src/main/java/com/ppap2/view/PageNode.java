@@ -37,6 +37,8 @@ public final class PageNode extends Pane {
     private final PdfPage page;
     private final ImageView imageView = new ImageView();
     private final Group annotationOverlay = new Group();
+    /** 参照オーバレイのレイヤー（読み込んだ別PDFの annotation。PDFは変更しない・改修）。 */
+    private final Group referenceOverlay = new Group();
     /** AI校正結果の表示専用レイヤー（PDFは変更しない・改修）。 */
     private final Group aiReviewOverlay = new Group();
     /**
@@ -45,6 +47,8 @@ public final class PageNode extends Pane {
      * ずれる。原点 (0,0) 基準の Scale トランスフォームを使う。
      */
     private final Scale overlayScale = new Scale(1, 1);
+    /** 参照オーバレイの倍率（注釈レイヤーと独立して扱う・改修）。 */
+    private final Scale referenceOverlayScale = new Scale(1, 1);
     /** AI校正レイヤーの倍率（注釈レイヤーと独立して扱う・改修）。 */
     private final Scale aiOverlayScale = new Scale(1, 1);
 
@@ -58,10 +62,12 @@ public final class PageNode extends Pane {
         imageView.setSmooth(true);
         imageView.setMouseTransparent(true);
         annotationOverlay.getTransforms().add(overlayScale);
-        // AI校正結果は注釈より前面に重ねる。表示のみでマウス操作は通す（改修）
+        // 参照オーバレイは注釈より前面に重ねる。透過ウィンドウの操作を受ける（改修）
+        referenceOverlay.getTransforms().add(referenceOverlayScale);
+        // AI校正結果は参照オーバレイより前面に重ねる。透過ウィンドウの操作を受ける（改修）
         aiReviewOverlay.getTransforms().add(aiOverlayScale);
-        aiReviewOverlay.setMouseTransparent(true);
-        getChildren().addAll(imageView, annotationOverlay, aiReviewOverlay);
+        getChildren().addAll(imageView, annotationOverlay, referenceOverlay,
+                aiReviewOverlay);
         // ペンタブレット・タッチのドラッグ（直接操作ジェスチャ）によるスクロール
         // （パン）を抑止する（改修）。ページ上のドラッグは注釈の作成・選択・移動に
         // 使うため。スクロールはページ外の表示領域でのドラッグ、または
@@ -86,6 +92,8 @@ public final class PageNode extends Pane {
         imageView.setFitHeight(h);
         overlayScale.setX(zoom);
         overlayScale.setY(zoom);
+        referenceOverlayScale.setX(zoom);
+        referenceOverlayScale.setY(zoom);
         aiOverlayScale.setX(zoom);
         aiOverlayScale.setY(zoom);
     }
@@ -97,6 +105,11 @@ public final class PageNode extends Pane {
     /** annotation オーバーレイ層。 */
     public Group getAnnotationOverlay() {
         return annotationOverlay;
+    }
+
+    /** 参照オーバレイの層（読み込んだ別PDFの annotation・改修）。 */
+    public Group getReferenceOverlay() {
+        return referenceOverlay;
     }
 
     /** AI校正結果の表示専用オーバーレイ層（改修）。 */

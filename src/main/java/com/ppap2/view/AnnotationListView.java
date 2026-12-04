@@ -26,6 +26,7 @@ import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
+import javafx.collections.FXCollections;
 import javafx.collections.ListChangeListener;
 import javafx.collections.ObservableList;
 import javafx.collections.transformation.FilteredList;
@@ -42,6 +43,7 @@ import javafx.scene.control.MenuItem;
 import javafx.scene.control.SelectionMode;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.ToggleButton;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
@@ -62,18 +64,61 @@ import javafx.scene.shape.Line;
  * 逆に、PDF上で annotation を選択すると、一覧の該当アイテムも選択
  * （ハイライト）される。</p>
  *
- * <p>赤入れ一覧では右上のコメント表示アイコンでポップアップノート
- * （他ツールが付けた /Contents）の表示を切り替えられる。ポップアップノートを
- * 持つ行を選択すると、内容をクリップボードへコピーするアイコンを表示する。</p>
+ * <p>赤入れ一覧は「編集」「参照」「AI校正」のタブを持つ。タブごとに管理対象が
+ * 異なり、「編集」は現在のPDFの追記、「参照」は参照オーバレイに読み込んだ
+ * 別PDFの annotation、「AI校正」は AI校正結果である。ポップアップノート表示と
+ * 作成者絞り込みのアイコンはタブと同じ行に置き、表示中のタブに作用する。</p>
  */
 public final class AnnotationListView {
 
+    /** 赤入れ一覧のタブ（改修）。 */
+    private enum Tab {
+        EDIT,
+        REFERENCE,
+        AI
+    }
+
+    /**
+     * 一覧の1行。作業一覧・赤入れ一覧（編集タブ）は annotationEntry のみ、
+     * 参照・AI校正タブは overlay=true として反映・削除ボタンを持つ（改修）。
+     */
+    private record Row(MainViewModel.AnnotationEntry entry, boolean overlay,
+            boolean ai, boolean applied) {
+
+        int pageIndex() {
+            return entry.pageIndex();
+        }
+
+        PdfAnnotationObject annotation() {
+            return entry.annotation();
+        }
+
+        String typeLabel() {
+            return entry.typeLabel();
+        }
+
+        String summary() {
+            return entry.summary();
+        }
+
+        boolean deleted() {
+            return entry.deleted();
+        }
+
+        List<PdfAnnotationObject> members() {
+            return entry.members();
+        }
+    }
+
     private final MainViewModel vm;
-    private final ObservableList<MainViewModel.AnnotationEntry> entries;
+    /** 編集タブ（または作業一覧）の元データ。 */
+    private final ObservableList<MainViewModel.AnnotationEntry> editEntries;
     private final VBox root = new VBox();
-    private final ListView<MainViewModel.AnnotationEntry> list;
+    private final ListView<Row> list;
+    /** 表示中のタブの行（作成者絞り込みの元）。 */
+    private final ObservableList<Row> rows = FXCollections.observableArrayList();
     /** 作成者名で絞り込んだ表示用リスト（改修）。 */
-    private final FilteredList<MainViewModel.AnnotationEntry> filtered;
+    private final FilteredList<Row> filtered;
     /** 作成者絞り込みのコンボボックス（赤入れ一覧・改修）。 */
     private final ComboBox<String> authorCombo = new ComboBox<>();
     /** 作成者絞り込みがONか（改修）。 */
@@ -84,6 +129,8 @@ public final class AnnotationListView {
     private static final String ALL_EDITORS = "（すべて）";
     /** 作業一覧として表示するか（右クリックの「取り消し」を出す・改修）。 */
     private final boolean workListMode;
+    /** 赤入れ一覧のタブ表示か（改修）。 */
+    private final boolean tabbedMode;
     /** ポップアップノートを一覧に表示するか（赤入れ一覧の右上トグル）。 */
     private final BooleanProperty showNotes = new SimpleBooleanProperty(false);
     /** 一覧側から選択 → ジャンプの再入を防ぐフラグ。 */
@@ -95,6 +142,13 @@ public final class AnnotationListView {
     /** 複数アイテムを選択できる一覧か（赤入れ一覧・改修）。 */
     private final boolean multiSelect;
 
+    /** 赤入れ一覧の現在のタブ（改修）。 */
+    private Tab activeTab = Tab.EDIT;
+    private final Label titleLabel = new Label();
+    private final Label emptyLabel = new Label();
+    /** タブごとの空表示文言（改修）。 */
+    private final String editEmptyHint;
+
     public AnnotationListView(MainViewModel vm,
             ObservableList<MainViewModel.AnnotationEntry> entries,
             String title, String emptyHint, Runnable onClose) {
@@ -104,11 +158,11 @@ public final class AnnotationListView {
 
     /**
      * @param vm        MainViewModel
-     * @param entries   表示する一覧（赤入れ一覧または作業一覧）
+     * @param entries   表示する一覧（赤入れ一覧の編集タブ、または作業一覧）
      * @param title     パネルタイトル（件数を自動付加する）
-     * @param emptyHint 一覧が空のときに表示する文言
+     * @param emptyHint 一覧が空のときに表示する文言（編集タブ）
      * @param onClose   右上の「×」で呼ぶ処理
-     * @param withCommentToggle 右上にコメント表示トグルを置くか（赤入れ一覧のみ true）
+     * @param withCommentToggle 赤入れ一覧（タブ表示・右上のアイコン）か
      */
     public AnnotationListView(MainViewModel vm,
             ObservableList<MainViewModel.AnnotationEntry> entries,
@@ -122,16 +176,18 @@ public final class AnnotationListView {
             String title, String emptyHint, Runnable onClose,
             boolean withCommentToggle, boolean workListMode) {
         this.vm = vm;
-        this.entries = entries;
+        this.editEntries = entries;
         this.workListMode = workListMode;
-        // 赤入れ一覧（コメント表示トグルあり）は複数アイテムを選択できる（改修）
+        this.tabbedMode = withCommentToggle;
+        // 赤入れ一覧（タブ表示）は複数アイテムを選択できる（改修）
         this.multiSelect = withCommentToggle;
+        this.editEmptyHint = emptyHint;
         root.getStyleClass().add("annotation-list-panel");
 
-        filtered = new FilteredList<>(entries, entry -> true);
+        filtered = new FilteredList<>(rows, entry -> true);
         list = new ListView<>(filtered);
         list.getStyleClass().add("annotation-list");
-        if (withCommentToggle) {
+        if (tabbedMode) {
             // 赤入れ一覧は横スクロールバーを出さず、長い文字列を折り返して表示する
             list.getStyleClass().add("annotation-list-redline");
         }
@@ -139,14 +195,13 @@ public final class AnnotationListView {
         // 赤入れ一覧は Ctrl/Shift クリックで複数選択できる（改修）
         list.getSelectionModel().setSelectionMode(multiSelect
                 ? SelectionMode.MULTIPLE : SelectionMode.SINGLE);
-        Label empty = new Label(emptyHint);
-        empty.getStyleClass().add("annotation-list-empty");
-        list.setPlaceholder(empty);
+        emptyLabel.getStyleClass().add("annotation-list-empty");
+        list.setPlaceholder(emptyLabel);
         VBox.setVgrow(list, Priority.ALWAYS);
         // 一覧側の選択（単体・複数）を PDF 側の選択へ反映する。
         // プログラム選択（PDF側からの同期）ではジャンプしない。
         list.getSelectionModel().getSelectedItems().addListener(
-                (ListChangeListener<MainViewModel.AnnotationEntry>) c -> {
+                (ListChangeListener<Row>) c -> {
                     // 一覧再構築・絞り込みで選択が一時的に空になることがあるため、
                     // 空選択では PDF 側の選択を解除しない（改修）
                     if (!syncing && !c.getList().isEmpty()) {
@@ -155,8 +210,8 @@ public final class AnnotationListView {
                 });
         // 既に選択中の行を再クリックしてもジャンプできるようにする
         list.setOnMouseClicked(e -> {
-            MainViewModel.AnnotationEntry selected = list.getSelectionModel().getSelectedItem();
-            // 右クリックはコンテキストメニュー（取り消し）用なのでジャンプしない（改修）
+            Row selected = list.getSelectionModel().getSelectedItem();
+            // 右クリックはコンテキストメニュー（取り消し・反映・削除）用
             // 複数選択中は選択を崩さないよう、1件だけのときのみ再クリックジャンプする
             if (e.getButton() == javafx.scene.input.MouseButton.PRIMARY
                     && e.getClickCount() == 1 && selected != null
@@ -166,26 +221,35 @@ public final class AnnotationListView {
             }
         });
 
-        // タイトル行（件数表示 + コメント表示トグル + 右上の「×」閉じボタン）
-        HBox header = PanelHeader.closeRow(onClose);
-        Label titleLabel = new Label();
+        // タイトル（件数表示）
         titleLabel.getStyleClass().add("panel-title");
         titleLabel.textProperty().bind(Bindings.createStringBinding(
                 () -> title + " (" + filtered.size() + ")", filtered));
         if (workListMode) {
             // 作業一覧のタイトルに説明をツールチップ表示する（改修）
             titleLabel.setTooltip(new Tooltip("現在のPDFファイルを開いてから行った作業"));
-        } else if (withCommentToggle) {
+        } else if (tabbedMode) {
             // 赤入れ一覧のタイトルに説明をツールチップ表示する（改修）
             titleLabel.setTooltip(new Tooltip("PDFファイル全体の追記・修正（累積）"));
         }
-        header.getChildren().add(0, titleLabel);
-        if (withCommentToggle) {
-            // 検索ボタン（虫眼鏡）はコメント表示アイコンの左隣に置く
-            header.getChildren().add(header.getChildren().size() - 1,
+        Node headerArea;
+        if (tabbedMode) {
+            // タイトル行の下に、タブとアイコンを同じコンテナへ並べる。
+            // （ポップアップノート表示・作成者検索は表示中のタブに作用する）
+            VBox area = new VBox(2);
+            area.getChildren().add(titleLabel);
+            HBox controls = PanelHeader.closeRow(onClose);
+            controls.getChildren().add(0, buildTabs());
+            controls.getChildren().add(controls.getChildren().size() - 1,
                     buildAuthorSearchToggle());
-            header.getChildren().add(header.getChildren().size() - 1,
+            controls.getChildren().add(controls.getChildren().size() - 1,
                     buildCommentToggle());
+            area.getChildren().add(controls);
+            headerArea = area;
+        } else {
+            HBox header = PanelHeader.closeRow(onClose);
+            header.getChildren().add(0, titleLabel);
+            headerArea = header;
         }
         // 作成者絞り込みのコンボボックス（検索ONのときだけ表示・改修）
         authorCombo.getStyleClass().add("annotation-author-combo");
@@ -200,18 +264,162 @@ public final class AnnotationListView {
                 applyAuthorFilter();
             }
         });
-        root.getChildren().addAll(header, authorCombo, list);
-        refreshAuthorChoices();
+        root.getChildren().add(headerArea);
+        if (tabbedMode) {
+            root.getChildren().add(authorCombo);
+        }
+        root.getChildren().add(list);
 
         // PDF上で annotation を選択したら、一覧の該当アイテムをハイライトする
         vm.getAnnotations().getSelection().addListener(
-                (ListChangeListener<PdfAnnotationObject>) c -> syncSelectionToList());
+                (ListChangeListener<PdfAnnotationObject>) c -> {
+                    if (!tabbedMode || activeTab == Tab.EDIT) {
+                        syncSelectionToList();
+                    }
+                });
         // 一覧はコマンド実行のたびに作り直されるため、作成者候補と選択を更新する
-        entries.addListener((ListChangeListener<MainViewModel.AnnotationEntry>) c -> {
-            refreshAuthorChoices();
-            scheduleSyncSelection();
-        });
+        editEntries.addListener(
+                (ListChangeListener<MainViewModel.AnnotationEntry>) c -> {
+                    if (!tabbedMode || activeTab == Tab.EDIT) {
+                        refreshActiveList();
+                    }
+                });
+        if (tabbedMode) {
+            // 参照・AI校正タブの元データ（改修）
+            vm.getReferenceItems().addListener(
+                    (ListChangeListener<MainViewModel.AnnotationEntry>) c -> {
+                        if (activeTab == Tab.REFERENCE) {
+                            refreshActiveList();
+                        }
+                    });
+            vm.getAiItems().addListener(
+                    (ListChangeListener<MainViewModel.AnnotationEntry>) c -> {
+                        if (activeTab == Tab.AI) {
+                            refreshActiveList();
+                        }
+                    });
+            vm.getReferenceSelection().addListener(
+                    (ListChangeListener<PdfAnnotationObject>) c -> {
+                        if (activeTab == Tab.REFERENCE) {
+                            syncSelectionToList();
+                        }
+                    });
+            vm.getAiSelection().addListener(
+                    (ListChangeListener<PdfAnnotationObject>) c -> {
+                        if (activeTab == Tab.AI) {
+                            syncSelectionToList();
+                        }
+                    });
+            // 反映済み状態などの変更を表示へ反映する（改修）
+            vm.overlayRevisionProperty().addListener((o, ov, nv) -> {
+                if (activeTab != Tab.EDIT) {
+                    refreshActiveList();
+                }
+            });
+        }
+        rebuildRows();
+        updateEmptyHint();
+        refreshAuthorChoices();
         syncSelectionToList();
+    }
+
+    /** 赤入れ一覧のタブ（編集・参照・AI校正）を生成する（改修）。 */
+    private HBox buildTabs() {
+        ToggleGroup group = new ToggleGroup();
+        HBox tabs = new HBox(2);
+        tabs.getStyleClass().add("annotation-tabs");
+        ToggleButton edit = tabButton("編集", Tab.EDIT, group);
+        ToggleButton reference = tabButton("参照", Tab.REFERENCE, group);
+        ToggleButton ai = tabButton("AI校正", Tab.AI, group);
+        edit.setSelected(true);
+        tabs.getChildren().addAll(edit, reference, ai);
+        return tabs;
+    }
+
+    private ToggleButton tabButton(String text, Tab tab, ToggleGroup group) {
+        ToggleButton button = new ToggleButton(text);
+        button.getStyleClass().add("annotation-tab");
+        button.setToggleGroup(group);
+        button.setFocusTraversable(false);
+        button.selectedProperty().addListener((o, ov, nv) -> {
+            if (nv) {
+                switchTab(tab);
+            }
+        });
+        return button;
+    }
+
+    /** 表示中のタブを切り替える（改修）。 */
+    private void switchTab(Tab tab) {
+        if (activeTab == tab) {
+            return;
+        }
+        activeTab = tab;
+        // 切替時は作成者絞り込みを解除する（タブごとの候補で作り直す）
+        updatingAuthorChoices = true;
+        try {
+            authorCombo.setValue(ALL_EDITORS);
+            authorCombo.getEditor().setText(ALL_EDITORS);
+        } finally {
+            updatingAuthorChoices = false;
+        }
+        rebuildRows();
+        updateEmptyHint();
+        refreshAuthorChoices();
+        syncSelectionToList();
+    }
+
+    /** 表示中のタブの行を元データから作り直す（改修）。 */
+    private void rebuildRows() {
+        syncing = true;
+        try {
+            List<Row> built = new ArrayList<>();
+            if (!tabbedMode) {
+                for (MainViewModel.AnnotationEntry entry : editEntries) {
+                    built.add(new Row(entry, false, false, false));
+                }
+            } else {
+                switch (activeTab) {
+                    case EDIT -> {
+                        for (MainViewModel.AnnotationEntry entry : editEntries) {
+                            built.add(new Row(entry, false, false, false));
+                        }
+                    }
+                    case REFERENCE -> {
+                        for (MainViewModel.AnnotationEntry entry : vm.getReferenceItems()) {
+                            built.add(new Row(entry, true, false,
+                                    vm.isReferenceApplied(entry.annotation())));
+                        }
+                    }
+                    case AI -> {
+                        for (MainViewModel.AnnotationEntry entry : vm.getAiItems()) {
+                            built.add(new Row(entry, true, true,
+                                    vm.isAiApplied(entry.annotation())));
+                        }
+                    }
+                }
+            }
+            rows.setAll(built);
+        } finally {
+            syncing = false;
+        }
+    }
+
+    /** 表示中のタブの一覧・作成者候補・選択を更新する（改修）。 */
+    private void refreshActiveList() {
+        rebuildRows();
+        updateEmptyHint();
+        refreshAuthorChoices();
+        scheduleSyncSelection();
+    }
+
+    /** タブごとの空表示文言を設定する（改修）。 */
+    private void updateEmptyHint() {
+        emptyLabel.setText(switch (tabbedMode ? activeTab : Tab.EDIT) {
+            case EDIT -> editEmptyHint;
+            case REFERENCE -> "（参照オーバレイに読み込んだPDFの項目はありません）";
+            case AI -> "（AI校正の結果はありません）";
+        });
     }
 
     /** 右上のコメント表示トグル（ポップアップノートの表示 On/Off）。 */
@@ -276,14 +484,14 @@ public final class AnnotationListView {
     }
 
     /**
-     * PDF内のオブジェクトから作成者名を収集し、コンボボックスへ並べる（改修）。
+     * 表示中のタブのオブジェクトから作成者名を収集し、コンボボックスへ並べる（改修）。
      * 現在の選択が残っていれば維持し、無ければ「すべて」を選ぶ。
      */
     private void refreshAuthorChoices() {
         String selected = authorCombo.getEditor().getText();
         List<String> authors = new ArrayList<>();
-        for (MainViewModel.AnnotationEntry entry : entries) {
-            String author = MainViewModel.entryAuthor(entry.annotation()).strip();
+        for (Row row : rows) {
+            String author = MainViewModel.entryAuthor(row.annotation()).strip();
             if (!author.isEmpty()
                     && authors.stream().noneMatch(a -> a.equalsIgnoreCase(author))) {
                 authors.add(author);
@@ -318,7 +526,7 @@ public final class AnnotationListView {
         return selected;
     }
 
-    /** コンボボックスの入力・選択で赤入れ一覧を絞り込む（改修）。 */
+    /** コンボボックスの入力・選択で表示中のタブを絞り込む（改修）。 */
     private void applyAuthorFilter() {
         String query = authorCombo.getEditor().getText();
         String normalized = query == null ? "" : query.strip();
@@ -332,7 +540,7 @@ public final class AnnotationListView {
                 filtered.setPredicate(entry -> true);
             } else {
                 String lower = normalized.toLowerCase(java.util.Locale.ROOT);
-                filtered.setPredicate(entry -> MainViewModel.entryAuthor(entry.annotation())
+                filtered.setPredicate(row -> MainViewModel.entryAuthor(row.annotation())
                         .strip().toLowerCase(java.util.Locale.ROOT).contains(lower));
             }
         } finally {
@@ -372,13 +580,13 @@ public final class AnnotationListView {
      * 赤入れ一覧（複数選択）では、対応する行をすべて選択する（改修）。
      */
     private void syncSelectionToList() {
+        List<PdfAnnotationObject> selection = selectionForActiveTab();
         if (multiSelect) {
-            syncMultipleSelectionToList();
+            syncMultipleSelectionToList(selection);
             return;
         }
-        MainViewModel.AnnotationEntry current = list.getSelectionModel().getSelectedItem();
-        MainViewModel.AnnotationEntry target = MainViewModel.findEntryForSelection(
-                list.getItems(), vm.getAnnotations().getSelection(), current);
+        Row current = list.getSelectionModel().getSelectedItem();
+        Row target = findRowForSelection(list.getItems(), selection, current);
         if (target == current) {
             // 既に選択中の行はスクロールしない（クリック時に一覧が動くのを防ぐ）
             return;
@@ -386,33 +594,44 @@ public final class AnnotationListView {
         setListSelection(target);
     }
 
+    /** 表示中のタブに対応する PDF 側／レイヤの選択を返す（改修）。 */
+    private List<PdfAnnotationObject> selectionForActiveTab() {
+        if (!tabbedMode) {
+            return vm.getAnnotations().getSelection();
+        }
+        return switch (activeTab) {
+            case EDIT -> vm.getAnnotations().getSelection();
+            case REFERENCE -> vm.getReferenceSelection();
+            case AI -> vm.getAiSelection();
+        };
+    }
+
     /**
-     * PDF上で複数選択されている annotation に対応する行をすべて選択する（改修）。
+     * 選択中のオブジェクトに対応する行をすべて選択する（改修）。
      * 現在のフォーカス行が選択対象に残っていれば維持し、一覧のスクロール位置を
      * 大きく動かさない。
      */
-    private void syncMultipleSelectionToList() {
-        List<MainViewModel.AnnotationEntry> matches = MainViewModel.findEntriesForSelection(
-                list.getItems(), vm.getAnnotations().getSelection());
-        javafx.scene.control.MultipleSelectionModel<MainViewModel.AnnotationEntry> selection =
+    private void syncMultipleSelectionToList(List<PdfAnnotationObject> selection) {
+        List<Row> matches = findRowsForSelection(list.getItems(), selection);
+        javafx.scene.control.MultipleSelectionModel<Row> model =
                 list.getSelectionModel();
-        if (sameEntries(selection.getSelectedItems(), matches)) {
+        if (sameRows(model.getSelectedItems(), matches)) {
             return;
         }
-        MainViewModel.AnnotationEntry current = selection.getSelectedItem();
-        MainViewModel.AnnotationEntry anchor = current != null && matches.contains(current)
+        Row current = model.getSelectedItem();
+        Row anchor = current != null && matches.contains(current)
                 ? current : (matches.isEmpty() ? null : matches.get(0));
         syncing = true;
         try {
-            selection.clearSelection();
-            for (MainViewModel.AnnotationEntry entry : matches) {
-                if (entry != anchor) {
-                    selection.select(entry);
+            model.clearSelection();
+            for (Row row : matches) {
+                if (row != anchor) {
+                    model.select(row);
                 }
             }
             if (anchor != null) {
                 // 最後に選択してフォーカス行にする（選択枠・スクロール基準）
-                selection.select(anchor);
+                model.select(anchor);
             }
             // 一覧クリック起点のジャンプではスクロールしない（改修）
             if (!suppressScroll && anchor != null) {
@@ -423,13 +642,46 @@ public final class AnnotationListView {
         }
     }
 
+    /** 選択中の annotation に対応する行（単体選択用）。 */
+    private static Row findRowForSelection(List<Row> rows,
+            List<PdfAnnotationObject> selection, Row current) {
+        if (selection == null || selection.isEmpty()) {
+            return null;
+        }
+        // グループ選択では複数行が該当するため、既に選ばれている行を優先して維持する
+        if (current != null && current.members().stream().anyMatch(selection::contains)) {
+            return current;
+        }
+        for (Row row : rows) {
+            if (row.members().stream().anyMatch(selection::contains)) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    /** 選択中の annotation に対応する行（複数選択用・表示順）。 */
+    private static List<Row> findRowsForSelection(List<Row> rows,
+            List<PdfAnnotationObject> selection) {
+        List<Row> result = new ArrayList<>();
+        if (selection == null || selection.isEmpty()) {
+            return result;
+        }
+        for (Row row : rows) {
+            if (row.members().stream().anyMatch(selection::contains)) {
+                result.add(row);
+            }
+        }
+        return result;
+    }
+
     /** 2つの選択リストが同じ内容（順序不同）か。 */
-    private static boolean sameEntries(List<?> a, List<?> b) {
+    private static boolean sameRows(List<?> a, List<?> b) {
         return a.size() == b.size() && a.containsAll(b) && b.containsAll(a);
     }
 
     /** 一覧の選択をプログラム的に切り替える（ジャンプの再入を抑止する）。 */
-    private void setListSelection(MainViewModel.AnnotationEntry target) {
+    private void setListSelection(Row target) {
         syncing = true;
         try {
             if (target == null || !list.getItems().contains(target)) {
@@ -456,19 +708,30 @@ public final class AnnotationListView {
      * 一覧の行クリックによるジャンプ（改修）。
      * ジャンプ中に発生する選択同期では、この一覧をスクロールしない。
      */
-    private void jumpFromList(MainViewModel.AnnotationEntry entry) {
-        jumpFromList(List.of(entry), entry);
+    private void jumpFromList(Row row) {
+        jumpFromList(List.of(row), row);
     }
 
-    private void jumpFromList(List<MainViewModel.AnnotationEntry> selectedEntries,
-            MainViewModel.AnnotationEntry anchor) {
-        MainViewModel.AnnotationEntry effectiveAnchor = anchor;
-        if (effectiveAnchor == null && !selectedEntries.isEmpty()) {
-            effectiveAnchor = selectedEntries.get(selectedEntries.size() - 1);
+    private void jumpFromList(List<Row> selectedRows, Row anchor) {
+        Row effectiveAnchor = anchor;
+        if (effectiveAnchor == null && !selectedRows.isEmpty()) {
+            effectiveAnchor = selectedRows.get(selectedRows.size() - 1);
         }
+        List<MainViewModel.AnnotationEntry> entries = new ArrayList<>();
+        for (Row row : selectedRows) {
+            entries.add(row.entry());
+        }
+        MainViewModel.AnnotationEntry anchorEntry =
+                effectiveAnchor == null ? null : effectiveAnchor.entry();
         suppressScroll = true;
         try {
-            vm.jumpToEntries(selectedEntries, effectiveAnchor);
+            if (!tabbedMode || activeTab == Tab.EDIT) {
+                vm.jumpToEntries(entries, anchorEntry);
+            } else if (activeTab == Tab.REFERENCE) {
+                vm.selectReferenceEntries(entries, anchorEntry);
+            } else {
+                vm.selectAiEntries(entries, anchorEntry);
+            }
         } finally {
             suppressScroll = false;
         }
@@ -490,7 +753,7 @@ public final class AnnotationListView {
         return root;
     }
 
-    private final class EntryCell extends ListCell<MainViewModel.AnnotationEntry> {
+    private final class EntryCell extends ListCell<Row> {
 
         private final Region swatch = new Region();
         private final Label meta = new Label();
@@ -500,6 +763,11 @@ public final class AnnotationListView {
         private final Label summary = new Label();
         private final Label note = new Label();
         private final Button copy = new Button();
+        /** 参照・AI校正タブ: 現在のPDFへ反映するボタン（改修）。 */
+        private final Button apply = new Button("反映");
+        /** 参照・AI校正タブ: レイヤから削除するボタン（改修）。 */
+        private final Button delete = new Button("×");
+        private final VBox overlayButtons = new VBox(2);
         private final VBox box = new VBox(2);
         private final HBox row = new HBox(6);
         private String currentNote = "";
@@ -536,6 +804,18 @@ public final class AnnotationListView {
             copy.setPadding(Insets.EMPTY);
             copy.setTooltip(new Tooltip("ポップアップノートをコピー"));
             copy.setOnAction(e -> copyCurrentNote());
+            // 参照・AI校正タブの反映／削除ボタン（改修）
+            apply.getStyleClass().add("annotation-apply-button");
+            apply.setFocusTraversable(false);
+            apply.setMinWidth(Region.USE_PREF_SIZE);
+            delete.getStyleClass().add("annotation-delete-button");
+            delete.setFocusTraversable(false);
+            delete.setMinSize(18, 18);
+            delete.setPrefSize(18, 18);
+            delete.setMaxSize(18, 18);
+            delete.setPadding(Insets.EMPTY);
+            overlayButtons.getChildren().addAll(apply, delete);
+            overlayButtons.setAlignment(Pos.TOP_RIGHT);
             box.getChildren().addAll(metaRow, summary, note);
             HBox.setHgrow(box, Priority.ALWAYS);
             box.setMaxWidth(Double.MAX_VALUE);
@@ -545,35 +825,23 @@ public final class AnnotationListView {
                     () -> Math.max(0, getWidth() - 12), widthProperty()));
             row.setAlignment(Pos.TOP_LEFT);
             row.getStyleClass().add("annotation-cell-row");
-            row.getChildren().addAll(swatch, box, copy);
+            row.getChildren().addAll(swatch, box, overlayButtons, copy);
             // コピーアイコンは一覧の右端に寄りすぎないよう、少し内側に置く（改修）
             HBox.setMargin(copy, new Insets(0, 10, 0, 4));
             selectedProperty().addListener((o, ov, nv) -> updateCopyVisibility());
-            // 作業一覧: 右クリックで「取り消し」メニューを表示する（改修）
-            if (workListMode) {
-                setOnContextMenuRequested(e -> {
-                    MainViewModel.AnnotationEntry entry = getItem();
-                    if (entry == null) {
-                        return;
-                    }
-                    MenuItem cancel = new MenuItem("取り消し");
-                    cancel.setOnAction(ev -> vm.cancelWorkItem(entry));
-                    ContextMenu menu = new ContextMenu(cancel);
-                    ContextMenuTracker.show(menu, this, e.getScreenX(), e.getScreenY());
-                    e.consume();
-                });
-            }
         }
 
         @Override
-        protected void updateItem(MainViewModel.AnnotationEntry entry, boolean empty) {
-            super.updateItem(entry, empty);
-            if (empty || entry == null) {
+        protected void updateItem(Row rowItem, boolean empty) {
+            super.updateItem(rowItem, empty);
+            if (empty || rowItem == null) {
                 currentNote = "";
                 setGraphic(null);
                 setText(null);
+                setOnContextMenuRequested(null);
                 return;
             }
+            MainViewModel.AnnotationEntry entry = rowItem.entry();
             String typeLabel = entry.deleted()
                     ? "削除（" + entry.typeLabel() + "）" : entry.typeLabel();
             meta.setText("p." + (entry.pageIndex() + 1) + "  •  " + typeLabel);
@@ -583,9 +851,10 @@ public final class AnnotationListView {
             summary.setManaged(!summaryText.isEmpty());
             // 削除済みの項目は少し薄く表示する
             summary.setOpacity(entry.deleted() ? 0.6 : 1.0);
-            // 赤入れ一覧: 作業一覧にも表示される項目（編集・生成したもの）は、
+            // 赤入れ一覧（編集タブ）: 作業一覧にも表示される項目（編集・生成したもの）は、
             // メタ情報の右側に「＊」を付けて編集済みであることを示す（改修）。
-            boolean editedWorkItem = !workListMode && vm.isWorkListItem(entry.annotation());
+            boolean editedWorkItem = !workListMode && !rowItem.overlay()
+                    && vm.isWorkListItem(entry.annotation());
             editedMark.setVisible(editedWorkItem);
             editedMark.setManaged(editedWorkItem);
 
@@ -603,8 +872,75 @@ public final class AnnotationListView {
             if (hasColor) {
                 swatch.setStyle("-fx-background-color: " + toCssColor(color) + ";");
             }
+
+            // 参照・AI校正タブの行だけ「反映」「削除」を表示する（改修）
+            boolean overlay = rowItem.overlay();
+            apply.setVisible(overlay);
+            apply.setManaged(overlay);
+            delete.setVisible(overlay);
+            delete.setManaged(overlay);
+            overlayButtons.setVisible(overlay);
+            overlayButtons.setManaged(overlay);
+            if (overlay) {
+                apply.setText(rowItem.applied() ? "反映済み" : "反映");
+                apply.setDisable(rowItem.applied());
+                apply.setOnAction(e -> {
+                    if (rowItem.ai()) {
+                        vm.applyAiEntry(entry);
+                    } else {
+                        vm.applyReferenceEntry(entry);
+                    }
+                    e.consume();
+                });
+                delete.setOnAction(e -> {
+                    if (rowItem.ai()) {
+                        vm.deleteAiEntries(List.of(entry));
+                    } else {
+                        vm.deleteReferenceEntries(List.of(entry));
+                    }
+                    e.consume();
+                });
+                setOnContextMenuRequested(e -> {
+                    MenuItem applyItem = new MenuItem(
+                            rowItem.applied() ? "反映済み" : "反映");
+                    applyItem.setDisable(rowItem.applied());
+                    applyItem.setOnAction(ev -> {
+                        if (rowItem.ai()) {
+                            vm.applyAiEntry(entry);
+                        } else {
+                            vm.applyReferenceEntry(entry);
+                        }
+                        ev.consume();
+                    });
+                    MenuItem deleteItem = new MenuItem("削除");
+                    deleteItem.setOnAction(ev -> {
+                        if (rowItem.ai()) {
+                            vm.deleteAiEntries(List.of(entry));
+                        } else {
+                            vm.deleteReferenceEntries(List.of(entry));
+                        }
+                        ev.consume();
+                    });
+                    ContextMenu menu = new ContextMenu(applyItem, deleteItem);
+                    ContextMenuTracker.show(menu, this,
+                            e.getScreenX(), e.getScreenY());
+                    e.consume();
+                });
+            } else if (workListMode) {
+                // 作業一覧: 右クリックで「取り消し」メニューを表示する（改修）
+                setOnContextMenuRequested(e -> {
+                    MenuItem cancel = new MenuItem("取り消し");
+                    cancel.setOnAction(ev -> vm.cancelWorkItem(entry));
+                    ContextMenu menu = new ContextMenu(cancel);
+                    ContextMenuTracker.show(menu, this, e.getScreenX(), e.getScreenY());
+                    e.consume();
+                });
+            } else {
+                setOnContextMenuRequested(null);
+            }
+
             updateCopyVisibility();
-            setGraphic(row);
+            setGraphic(this.row);
             setText(null);
         }
 

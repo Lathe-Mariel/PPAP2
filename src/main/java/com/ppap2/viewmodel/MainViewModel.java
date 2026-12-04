@@ -45,7 +45,11 @@ import com.ppap2.adapter.PdfAnnotationWriter;
 import com.ppap2.adapter.PdfBoxDocumentAdapter;
 import com.ppap2.adapter.TextRectangleExtractor;
 import com.ppap2.ai.AiAgent;
+import com.ppap2.ai.AiReviewItem;
+import com.ppap2.ai.AiReviewMark;
+import com.ppap2.ai.AiReviewResult;
 import com.ppap2.ai.AiReviewService;
+import com.ppap2.command.AddAnnotationsCommand;
 import com.ppap2.command.CancelWorkCommand;
 import com.ppap2.command.CompositeCommand;
 import com.ppap2.command.DeleteObjectCommand;
@@ -57,6 +61,8 @@ import com.ppap2.model.CommentAnnotation;
 import com.ppap2.model.HighlightAnnotation;
 import com.ppap2.model.ImageAnnotation;
 import com.ppap2.model.InkAnnotation;
+import com.ppap2.model.InkPoint;
+import com.ppap2.model.InkStroke;
 import com.ppap2.model.LineAnnotation;
 import com.ppap2.model.LinterWord;
 import com.ppap2.model.PdfAnnotationObject;
@@ -79,6 +85,7 @@ import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+import javafx.geometry.Point2D;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.paint.Color;
 
@@ -165,6 +172,36 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     private final Map<PdfAnnotationObject, DeletedEntry> deletedAnnotations =
             new LinkedHashMap<>();
 
+    // ------------------------------------------------- 参照オーバレイ / AI校正レイヤ
+
+    /** 参照オーバレイとして読み込んだ PDF（書き出しはしない・改修）。 */
+    private PdfDocument referenceDocument;
+    /** 参照オーバレイの読み込み元ファイル（表示用・改修）。 */
+    private Path referenceFile;
+    /** 「参照」タブに表示する参照PDFの annotation（作業用の複製・改修）。 */
+    private final ObservableList<AnnotationEntry> referenceItems =
+            FXCollections.observableArrayList();
+    /** 「AI校正」タブに表示する AI 校正結果（作業用モデル・改修）。 */
+    private final ObservableList<AnnotationEntry> aiItems =
+            FXCollections.observableArrayList();
+    /** 参照オーバレイで選択中のオブジェクト（改修）。 */
+    private final ObservableList<PdfAnnotationObject> referenceSelection =
+            FXCollections.observableArrayList();
+    /** AI校正レイヤで選択中のオブジェクト（改修）。 */
+    private final ObservableList<PdfAnnotationObject> aiSelection =
+            FXCollections.observableArrayList();
+    /** 現在のPDFへ反映済みの参照オブジェクト（再反映を防ぐ・改修）。 */
+    private final Set<PdfAnnotationObject> appliedReference =
+            Collections.newSetFromMap(new IdentityHashMap<>());
+    /** 現在のPDFへ反映済みの AI 校正オブジェクト（改修）。 */
+    private final Set<PdfAnnotationObject> appliedAi =
+            Collections.newSetFromMap(new IdentityHashMap<>());
+    /** AI校正オブジェクトに対応する指摘（透過ウィンドウの校正記号描画用・改修）。 */
+    private final Map<PdfAnnotationObject, AiReviewItem> aiItemsByModel =
+            new IdentityHashMap<>();
+    /** 参照・AI校正レイヤの表示状態（反映・削除・読み込み）の変更回数（改修）。 */
+    private final IntegerProperty overlayRevision = new SimpleIntegerProperty(0);
+
     /** 削除された annotation の作業一覧エントリ。 */
     private record DeletedEntry(PdfPage page, PdfAnnotationObject annotation, int position) {
     }
@@ -194,6 +231,17 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     public MainViewModel() {
         // コマンド実行（Undo/Redo 含む）後に赤入れ一覧・作業一覧を更新する
         undoManager.setAfterCommandListener(this::refreshAfterCommand);
+        // AI校正結果が変わったら「AI校正」タブの一覧・レイヤを作り直す（改修）
+        viewer.aiReviewResultProperty().addListener(
+                (o, oldResult, newResult) -> refreshAiItems());
+        // PDF側で annotation を選択したら、参照・AI校正レイヤの選択は解除する
+        // （Delete キーが直近に選んだオブジェクトを削除するようにする・改修）
+        annotations.getSelection().addListener(
+                (javafx.collections.ListChangeListener<PdfAnnotationObject>) change -> {
+                    if (!annotations.getSelection().isEmpty()) {
+                        clearOverlaySelections();
+                    }
+                });
         // 改修: 生成するオブジェクトへ設定の作成者名を付与する
         annotations.setAuthorSupplier(toolPanel::getAuthor);
         // 改修: ツールを切り替えたら、PDF上で選択中のオブジェクトをすべて選択解除する
@@ -434,6 +482,455 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
      */
     public ObservableList<AnnotationEntry> getWorkItems() {
         return workItems;
+    }
+
+    // ------------------------------------------------- 参照オーバレイ / AI校正レイヤ
+
+    /** 「参照」タブに表示する参照PDFの annotation（改修）。 */
+    public ObservableList<AnnotationEntry> getReferenceItems() {
+        return referenceItems;
+    }
+
+    /** 「AI校正」タブに表示する AI 校正結果の annotation（改修）。 */
+    public ObservableList<AnnotationEntry> getAiItems() {
+        return aiItems;
+    }
+
+    /** 参照オーバレイで選択中のオブジェクト（改修）。 */
+    public ObservableList<PdfAnnotationObject> getReferenceSelection() {
+        return referenceSelection;
+    }
+
+    /** AI校正レイヤで選択中のオブジェクト（改修）。 */
+    public ObservableList<PdfAnnotationObject> getAiSelection() {
+        return aiSelection;
+    }
+
+    /** 参照・AI校正レイヤの表示状態の変更回数（View の再描画用・改修）。 */
+    public IntegerProperty overlayRevisionProperty() {
+        return overlayRevision;
+    }
+
+    public int getOverlayRevision() {
+        return overlayRevision.get();
+    }
+
+    /** 参照オーバレイとして読み込んだファイル（未読込なら null・改修）。 */
+    public Path getReferenceFile() {
+        return referenceFile;
+    }
+
+    /** 参照オブジェクトを現在のPDFへ反映済みか（改修）。 */
+    public boolean isReferenceApplied(PdfAnnotationObject annotation) {
+        return annotation != null && appliedReference.contains(annotation);
+    }
+
+    /** AI校正オブジェクトを現在のPDFへ反映済みか（改修）。 */
+    public boolean isAiApplied(PdfAnnotationObject annotation) {
+        return annotation != null && appliedAi.contains(annotation);
+    }
+
+    /** AI校正オブジェクトに対応する指摘（透過ウィンドウ描画用・改修）。 */
+    public AiReviewItem getAiReviewItem(PdfAnnotationObject annotation) {
+        return annotation == null ? null : aiItemsByModel.get(annotation);
+    }
+
+    /**
+     * 「参照オーバレイにPDFを読み込み」で参照PDFを読み込む（改修）。
+     *
+     * <p>読み込んだ PDF は表示専用で、保存・書き出しは行わない。各 annotation は
+     * 現在の PDF の同じページへ重ねて表示するための作業用モデルへ複製する。</p>
+     */
+    public void loadReferenceOverlay(Path path) {
+        if (path == null) {
+            return;
+        }
+        if (viewer.getDocument() == null) {
+            statusMessage.set("参照オーバレイを読み込むPDFを開いてください");
+            return;
+        }
+        statusMessage.set("参照PDFを読み込み中: " + path.getFileName());
+        ioExecutor.execute(() -> {
+            PdfDocument loaded = null;
+            try {
+                loaded = adapter.load(path);
+                new PdfAnnotationReader().read(loaded);
+                PdfDocument reference = loaded;
+                Platform.runLater(() -> applyReferenceDocument(reference, path));
+            } catch (Exception e) {
+                if (loaded != null) {
+                    try {
+                        loaded.getPdDocument().close();
+                    } catch (Exception ignore) {
+                        // 失敗した参照PDFのクローズ失敗は無視
+                    }
+                }
+                Platform.runLater(() -> statusMessage.set(
+                        "参照PDFの読み込みに失敗しました: " + path.getFileName()));
+            }
+        });
+    }
+
+    /** 読み込んだ参照PDFを現在の文書へ適用する（FXスレッド・改修）。 */
+    private void applyReferenceDocument(PdfDocument reference, Path path) {
+        if (viewer.getDocument() == null) {
+            // 読み込み中に PDF が閉じられた場合は参照PDFを破棄する
+            try {
+                reference.getPdDocument().close();
+            } catch (Exception ignore) {
+                // 破棄失敗は無視
+            }
+            return;
+        }
+        closeReferenceDocument();
+        referenceDocument = reference;
+        referenceFile = path;
+        // 読み込み直後は参照オーバレイを表示する（改修）
+        viewer.setReferenceOverlayVisible(true);
+        appliedReference.clear();
+        referenceSelection.clear();
+        buildReferenceItems();
+        // 表示用モデルは複製済みのため、参照PDFは閉じてファイルを解放する。
+        // （参照PDFへの書き出しは行わない）
+        closeReferenceDocument();
+        bumpOverlayRevision();
+        statusMessage.set("参照オーバレイを読み込みました: " + path.getFileName());
+    }
+
+    /** 参照PDFの annotation から「参照」タブ・レイヤの項目を作る（改修）。 */
+    public void buildReferenceItems() {
+        appliedReference.clear();
+        PdfDocument doc = viewer.getDocument();
+        if (referenceDocument == null || doc == null) {
+            referenceItems.clear();
+            return;
+        }
+        List<AnnotationEntry> built = new ArrayList<>();
+        int pageCount = Math.min(referenceDocument.getPageCount(), doc.getPageCount());
+        for (int i = 0; i < pageCount; i++) {
+            PdfPage referencePage = referenceDocument.getPage(i);
+            PdfPage targetPage = doc.getPage(i);
+            for (PdfAnnotationObject source : referencePage.getAnnotations()) {
+                if (source instanceof UnsupportedAnnotation) {
+                    continue;
+                }
+                PdfAnnotationObject copy = importReferenceAnnotation(
+                        source, referencePage, targetPage);
+                if (copy != null) {
+                    built.add(new AnnotationEntry(i, copy,
+                            entryTypeLabel(copy), entrySummary(copy)));
+                }
+            }
+        }
+        // 一覧のリスナへ1回で通知する
+        referenceItems.setAll(built);
+    }
+
+    /** 参照PDFの annotation を現在のページ座標系へ複製する（改修）。 */
+    static PdfAnnotationObject importReferenceAnnotation(PdfAnnotationObject source,
+            PdfPage sourcePage, PdfPage targetPage) {
+        PdfAnnotationObject copy = source.copy();
+        if (copy == null) {
+            return null;
+        }
+        if (source instanceof HighlightAnnotation highlight
+                && copy instanceof HighlightAnnotation copyHighlight) {
+            copyHighlight.setQuads(transformQuads(highlight.getQuads(),
+                    sourcePage, targetPage));
+        } else if (source instanceof StrikeoutAnnotation strikeout
+                && copy instanceof StrikeoutAnnotation copyStrikeout) {
+            copyStrikeout.setQuads(transformQuads(strikeout.getQuads(),
+                    sourcePage, targetPage));
+        } else if (source instanceof LineAnnotation line
+                && copy instanceof LineAnnotation copyLine) {
+            copyLine.setEndpoints(
+                    transformPoint(line.getStart(), sourcePage, targetPage),
+                    transformPoint(line.getEnd(), sourcePage, targetPage));
+        } else if (source instanceof InkAnnotation ink
+                && copy instanceof InkAnnotation copyInk) {
+            copyInk.replaceStrokes(transformStrokes(ink, sourcePage, targetPage));
+        } else {
+            copy.setBounds(transformRect(source.getBounds(), sourcePage, targetPage));
+        }
+        return copy;
+    }
+
+    /** ユーザー空間の矩形を別ページのユーザー空間へ写す（改修）。 */
+    static Rectangle2D transformRect(Rectangle2D rect, PdfPage sourcePage,
+            PdfPage targetPage) {
+        Rectangle2D display = PageCoordinateMapper.rectToDisplay(rect, sourcePage);
+        return PageCoordinateMapper.rectToUser(display, targetPage);
+    }
+
+    private static List<Rectangle2D> transformQuads(List<Rectangle2D> quads,
+            PdfPage sourcePage, PdfPage targetPage) {
+        List<Rectangle2D> result = new ArrayList<>(quads.size());
+        for (Rectangle2D quad : quads) {
+            result.add(transformRect(quad, sourcePage, targetPage));
+        }
+        return result;
+    }
+
+    private static Point2D transformPoint(Point2D point, PdfPage sourcePage,
+            PdfPage targetPage) {
+        Point2D display = PageCoordinateMapper.toDisplay(
+                point.getX(), point.getY(), sourcePage);
+        return PageCoordinateMapper.toUser(display.getX(), display.getY(), targetPage);
+    }
+
+    private static List<InkStroke> transformStrokes(InkAnnotation ink,
+            PdfPage sourcePage, PdfPage targetPage) {
+        List<InkStroke> result = new ArrayList<>(ink.getStrokes().size());
+        for (InkStroke stroke : ink.getStrokes()) {
+            InkStroke transformed = new InkStroke();
+            for (InkPoint point : stroke.getPoints()) {
+                Point2D target = transformPoint(
+                        new Point2D(point.getX(), point.getY()), sourcePage, targetPage);
+                transformed.addPoint(new InkPoint(
+                        target.getX(), target.getY(), point.getPressure()));
+            }
+            result.add(transformed);
+        }
+        return result;
+    }
+
+    /**
+     * 「参照」タブ・参照レイヤで選択された項目へジャンプする（改修）。
+     * PDF 側の annotation 選択は解除し、参照レイヤの選択として扱う。
+     */
+    public void selectReferenceEntries(List<AnnotationEntry> entries,
+            AnnotationEntry anchor) {
+        List<PdfAnnotationObject> models = new ArrayList<>();
+        for (AnnotationEntry entry : entries) {
+            models.add(entry.annotation());
+        }
+        annotations.select(null, null);
+        aiSelection.clear();
+        referenceSelection.setAll(models);
+        revealOverlayEntry(anchor);
+    }
+
+    /** AI校正タブ・レイヤで選択された項目へジャンプする（改修）。 */
+    public void selectAiEntries(List<AnnotationEntry> entries, AnnotationEntry anchor) {
+        List<PdfAnnotationObject> models = new ArrayList<>();
+        for (AnnotationEntry entry : entries) {
+            models.add(entry.annotation());
+        }
+        annotations.select(null, null);
+        referenceSelection.clear();
+        aiSelection.setAll(models);
+        revealOverlayEntry(anchor);
+    }
+
+    /** 透過ウィンドウのクリックで参照オブジェクトを選択する（改修）。 */
+    public void selectReferenceObject(PdfAnnotationObject annotation) {
+        annotations.select(null, null);
+        aiSelection.clear();
+        referenceSelection.setAll(annotation);
+    }
+
+    /** 透過ウィンドウのクリックで AI校正オブジェクトを選択する（改修）。 */
+    public void selectAiObject(PdfAnnotationObject annotation) {
+        annotations.select(null, null);
+        referenceSelection.clear();
+        aiSelection.setAll(annotation);
+    }
+
+    /** 参照・AI校正レイヤの選択を解除する（改修）。 */
+    public void clearOverlaySelections() {
+        if (referenceSelection.isEmpty() && aiSelection.isEmpty()) {
+            return;
+        }
+        referenceSelection.clear();
+        aiSelection.clear();
+    }
+
+    /** 選択されたアンカーのページへ移動し、表示範囲をビューへ要求する（改修）。 */
+    private void revealOverlayEntry(AnnotationEntry anchor) {
+        PdfDocument doc = viewer.getDocument();
+        if (doc == null || anchor == null
+                || anchor.pageIndex() < 0 || anchor.pageIndex() >= doc.getPageCount()) {
+            return;
+        }
+        viewer.goToPage(anchor.pageIndex() + 1);
+        Rectangle2D display = PageCoordinateMapper.rectToDisplay(
+                anchor.annotation().getBounds(), doc.getPage(anchor.pageIndex()));
+        if (display != null) {
+            viewer.requestReveal(anchor.pageIndex(), display);
+        }
+    }
+
+    /**
+     * 参照オブジェクトを現在の PDF へ反映する（1 Undo・作業一覧へ追加・改修）。
+     *
+     * @return 反映できたら true（反映済み・文書なし・対象外は false）
+     */
+    public boolean applyReferenceEntry(AnnotationEntry entry) {
+        return applyOverlayEntry(entry, appliedReference, "参照オブジェクト反映");
+    }
+
+    /** AI校正オブジェクトを現在の PDF へ反映する（1 Undo・改修）。 */
+    public boolean applyAiEntry(AnnotationEntry entry) {
+        return applyOverlayEntry(entry, appliedAi, "AI校正オブジェクト反映");
+    }
+
+    private boolean applyOverlayEntry(AnnotationEntry entry,
+            Set<PdfAnnotationObject> applied, String description) {
+        if (entry == null || entry.annotation() == null
+                || applied.contains(entry.annotation())) {
+            return false;
+        }
+        PdfDocument doc = viewer.getDocument();
+        int pageIndex = entry.pageIndex();
+        if (doc == null || pageIndex < 0 || pageIndex >= doc.getPageCount()) {
+            return false;
+        }
+        PdfAnnotationObject copy = entry.annotation().copy();
+        if (copy == null) {
+            return false;
+        }
+        undoManager.execute(new AddAnnotationsCommand(
+                doc.getPage(pageIndex), List.of(copy), description));
+        applied.add(entry.annotation());
+        markModified();
+        bumpOverlayRevision();
+        return true;
+    }
+
+    /** 参照オブジェクトを削除する（PDF・作業一覧とは連携しない・改修）。 */
+    public void deleteReferenceEntries(List<AnnotationEntry> entries) {
+        if (entries == null || entries.isEmpty()) {
+            return;
+        }
+        for (AnnotationEntry entry : entries) {
+            referenceItems.remove(entry);
+            appliedReference.remove(entry.annotation());
+            referenceSelection.remove(entry.annotation());
+        }
+        bumpOverlayRevision();
+    }
+
+    /** AI校正オブジェクトを削除する（PDF・作業一覧とは連携しない・改修）。 */
+    public void deleteAiEntries(List<AnnotationEntry> entries) {
+        if (entries == null || entries.isEmpty()) {
+            return;
+        }
+        for (AnnotationEntry entry : entries) {
+            aiItems.remove(entry);
+            appliedAi.remove(entry.annotation());
+            aiSelection.remove(entry.annotation());
+            aiItemsByModel.remove(entry.annotation());
+        }
+        bumpOverlayRevision();
+    }
+
+    /** 選択中の参照オブジェクトを削除する（改修）。 */
+    public void deleteReferenceSelection() {
+        deleteReferenceEntries(entriesForModels(referenceItems, referenceSelection));
+    }
+
+    /** 選択中の AI校正オブジェクトを削除する（改修）。 */
+    public void deleteAiSelection() {
+        deleteAiEntries(entriesForModels(aiItems, aiSelection));
+    }
+
+    private static List<AnnotationEntry> entriesForModels(
+            List<AnnotationEntry> entries, List<PdfAnnotationObject> models) {
+        List<AnnotationEntry> result = new ArrayList<>();
+        for (AnnotationEntry entry : entries) {
+            if (models.contains(entry.annotation())) {
+                result.add(entry);
+            }
+        }
+        return result;
+    }
+
+    /** AI校正結果から「AI校正」タブの項目とレイヤ用モデルを作る（改修）。 */
+    public void refreshAiItems() {
+        aiSelection.clear();
+        appliedAi.clear();
+        aiItemsByModel.clear();
+        List<AnnotationEntry> built = new ArrayList<>();
+        AiReviewResult result = viewer.getAiReviewResult();
+        PdfDocument doc = viewer.getDocument();
+        if (result != null && doc != null) {
+            for (AiReviewItem item : result.items()) {
+                if (item.pageIndex() < 0 || item.pageIndex() >= doc.getPageCount()) {
+                    continue;
+                }
+                PdfAnnotationObject model = createAiAnnotation(item,
+                        doc.getPage(item.pageIndex()));
+                aiItemsByModel.put(model, item);
+                built.add(new AnnotationEntry(item.pageIndex(), model,
+                        aiEntryTypeLabel(item.mark()), item.message()));
+            }
+        }
+        // 一覧のリスナへ1回で通知する
+        aiItems.setAll(built);
+        bumpOverlayRevision();
+    }
+
+    /** AI校正の指摘を、反映可能な annotation モデルへ変換する（改修）。 */
+    private static PdfAnnotationObject createAiAnnotation(AiReviewItem item,
+            PdfPage page) {
+        Rectangle2D user = PageCoordinateMapper.rectToUser(item.displayBounds(), page);
+        double x = user.getMinX();
+        double y = user.getMinY();
+        double width = Math.max(8, user.getWidth());
+        double height = Math.max(8, user.getHeight());
+        Rectangle2D bounds = new Rectangle2D(x, y, width, height);
+        Color color = CommentAnnotation.DEFAULT_COLOR;
+        if (item.mark() == AiReviewMark.DELETE) {
+            StrikeoutAnnotation strikeout = new StrikeoutAnnotation(
+                    null, color, 1.5f, 1.0, List.of(bounds));
+            strikeout.initAuthor(AI_AUTHOR);
+            return strikeout;
+        }
+        TextMemoAnnotation memo = new TextMemoAnnotation(bounds,
+                item.message().isBlank() ? aiEntryTypeLabel(item.mark()) : item.message(),
+                color, TextMemoAnnotation.FONT_GOTHIC, 10f);
+        memo.initAuthor(AI_AUTHOR);
+        return memo;
+    }
+
+    /** AI校正で生成する annotation の作成者名（改修）。 */
+    private static final String AI_AUTHOR = "AI校正";
+
+    private static String aiEntryTypeLabel(AiReviewMark mark) {
+        return switch (mark) {
+            case DELETE -> "AI校正（削除）";
+            case INSERT -> "AI校正（挿入）";
+            case REPLACE -> "AI校正（訂正）";
+            case NOTE -> "AI校正（注記）";
+            case NONE -> "AI校正";
+        };
+    }
+
+    private void bumpOverlayRevision() {
+        overlayRevision.set(overlayRevision.get() + 1);
+    }
+
+    /** 参照PDFを閉じ、参照オーバレイを空にする（改修）。 */
+    public void clearReferenceOverlay() {
+        closeReferenceDocument();
+        referenceDocument = null;
+        referenceFile = null;
+        referenceItems.clear();
+        referenceSelection.clear();
+        appliedReference.clear();
+        bumpOverlayRevision();
+    }
+
+    private void closeReferenceDocument() {
+        if (referenceDocument == null) {
+            return;
+        }
+        try {
+            referenceDocument.getPdDocument().close();
+        } catch (Exception ignore) {
+            // 参照PDFのクローズ失敗は無視
+        }
+        referenceDocument = null;
     }
 
     // ------------------------------------------------------------- AI校正
@@ -1322,6 +1819,8 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         }
         // 別の PDF を開くので、実行中の AI 校正と表示中の結果を破棄する（改修）
         cancelAiProofreading();
+        // 参照オーバレイは開いていた PDF に紐づくため破棄する（改修）
+        clearReferenceOverlay();
         loading.set(true);
         statusMessage.set("読み込み中: " + path.getFileName());
         ioExecutor.execute(() -> {
@@ -1384,6 +1883,7 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         }
         // AI校正の実行・表示も文書と一緒に終了する（改修）
         cancelAiProofreading();
+        clearReferenceOverlay();
         renderCache.invalidateDocument(old.getId());
         try {
             old.getPdDocument().close();
@@ -1502,6 +2002,7 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     @Override
     public void close() {
         aiRequestSequence++;
+        closeReferenceDocument();
         aiService.close();
         ioExecutor.shutdownNow();
         search.close();

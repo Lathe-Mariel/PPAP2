@@ -66,6 +66,15 @@ public final class StrikeoutAnnotation extends PdfAnnotationObject {
         return new ArrayList<>(quads);
     }
 
+    /**
+     * 行矩形群を置き換える（参照オーバレイの座標変換用）。外接矩形も再計算する。
+     */
+    public void setQuads(List<Rectangle2D> newQuads) {
+        quads.clear();
+        quads.addAll(newQuads);
+        setBounds(union(quads));
+    }
+
     public float getStrokeWidth() {
         return strokeWidth;
     }
