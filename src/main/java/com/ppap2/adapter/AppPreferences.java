@@ -62,6 +62,10 @@ public final class AppPreferences {
     private static final String KEY_FIRST_PAGE_ON_LEFT = "view.firstPageOnLeft";
     /** アプリケーション起動時（PDFを開いたとき）の既定ズーム倍率（改修）。 */
     private static final String KEY_DEFAULT_ZOOM = "view.defaultZoom";
+    /** 参照オーバレイの透過ウィンドウの背景色（改修）。 */
+    private static final String KEY_REFERENCE_OVERLAY_COLOR = "referenceOverlay.color";
+    /** 参照オーバレイのウィンドウ色の既定値（改修）。 */
+    public static final Color DEFAULT_REFERENCE_OVERLAY_COLOR = Color.web("#8066cc");
     /** 既定ズーム倍率の範囲（25%〜400%）。 */
     public static final double MIN_DEFAULT_ZOOM = 0.25;
     public static final double MAX_DEFAULT_ZOOM = 4.0;
@@ -506,6 +510,31 @@ public final class AppPreferences {
                 && zoom >= MIN_DEFAULT_ZOOM && zoom <= MAX_DEFAULT_ZOOM) {
             PREFS.putDouble(KEY_DEFAULT_ZOOM, zoom);
         }
+    }
+
+    // -------------------------------------- 参照オーバレイのウィンドウ色
+
+    /** 参照オーバレイの透過ウィンドウの背景色を永続化する（改修）。 */
+    public static void saveReferenceOverlayColor(Color color) {
+        if (color == null) {
+            return;
+        }
+        int rgb = ((int) Math.round(color.getRed() * 255) << 16)
+                | ((int) Math.round(color.getGreen() * 255) << 8)
+                | (int) Math.round(color.getBlue() * 255);
+        PREFS.putInt(KEY_REFERENCE_OVERLAY_COLOR, rgb);
+    }
+
+    /**
+     * 保存された参照オーバレイのウィンドウ色（改修）。
+     * 未設定のときは既定の {@link #DEFAULT_REFERENCE_OVERLAY_COLOR}（#8066cc）。
+     */
+    public static Color loadReferenceOverlayColor() {
+        int rgb = PREFS.getInt(KEY_REFERENCE_OVERLAY_COLOR, -1);
+        if (rgb < 0) {
+            return DEFAULT_REFERENCE_OVERLAY_COLOR;
+        }
+        return Color.rgb((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
     }
 
     // ------------------------------------------------------ ウィンドウサイズ

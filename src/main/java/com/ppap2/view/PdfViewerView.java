@@ -51,6 +51,7 @@ import javafx.scene.control.ScrollBar;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextFormatter;
+import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
@@ -102,6 +103,8 @@ public final class PdfViewerView {
     private final Label pageCountLabel;
     private final Button prevButton;
     private final Button nextButton;
+    /** フローティングパネルの「参照オーバレイ」表示切替ラベル（改修）。 */
+    private final Label referenceOverlayToggle;
     /** コメントのミニウィンドウ（1ビューアに1つ）。 */
     private final CommentPopupView commentPopup;
     /** Text Select の選択状態（1ビューアに1つ、仕様10）。 */
@@ -172,9 +175,25 @@ public final class PdfViewerView {
         zoomCombo = buildZoomCombo();
         pageField = new TextField(String.valueOf(state.getPage()));
         pageCountLabel = new Label("/ " + vm.getPageCount());
+        // 参照オーバレイの表示/非表示を切り替えるラベル（改修）
+        referenceOverlayToggle = new Label("参照オーバレイ");
+        referenceOverlayToggle.getStyleClass().add("floating-overlay-toggle");
+        referenceOverlayToggle.setFocusTraversable(true);
+        referenceOverlayToggle.setTooltip(
+                new Tooltip("参照オーバレイの表示/非表示を切り替える"));
+        referenceOverlayToggle.setOnMouseClicked(e -> {
+            vm.setReferenceOverlayVisible(!vm.isReferenceOverlayVisible());
+            // パネル内コントロール操作としてフォーカスし、自動非表示を止める
+            referenceOverlayToggle.requestFocus();
+            e.consume();
+        });
+        vm.referenceOverlayVisibleProperty().addListener(
+                (o, ov, nv) -> updateReferenceOverlayToggle());
+        updateReferenceOverlayToggle();
         stylePageControls();
         floatingPanel = new FloatingPanelView(prevButton, pageField, pageCountLabel,
-                nextButton, buildFloatingSeparator(), zoomCombo);
+                nextButton, buildFloatingSeparator(), zoomCombo,
+                buildFloatingSeparator(), referenceOverlayToggle);
         // 改修: 設定ダイアログの「ページフローティングパネルを常時表示」に連動する
         floatingPanel.alwaysShowProperty().bind(
                 mainVm.getToolPanel().alwaysShowPagePanelProperty());
@@ -363,6 +382,17 @@ public final class PdfViewerView {
         separator.setPrefWidth(2);
         separator.setPrefHeight(22);
         return separator;
+    }
+
+    /**
+     * 「参照オーバレイ」ラベルの文字色を表示状態に合わせる（改修）。
+     * ON のときは黒、OFF のときはグレーにする。
+     */
+    private void updateReferenceOverlayToggle() {
+        referenceOverlayToggle.getStyleClass().remove("floating-overlay-toggle-off");
+        if (!vm.isReferenceOverlayVisible()) {
+            referenceOverlayToggle.getStyleClass().add("floating-overlay-toggle-off");
+        }
     }
 
     /** ズームのコンボ表示を現在値へ同期する。 */

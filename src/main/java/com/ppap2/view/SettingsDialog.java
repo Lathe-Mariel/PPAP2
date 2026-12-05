@@ -31,6 +31,7 @@ import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckBox;
+import javafx.scene.control.ColorPicker;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
@@ -51,7 +52,8 @@ import javafx.util.StringConverter;
 /**
  * 設定ダイアログ（改修）。
  *
- * <p>タブ構成で、「表示」タブに文字サイズ・起動時の既定ズーム倍率・スプラッシュ表示設定・
+ * <p>タブ構成で、「表示」タブに文字サイズ・起動時の既定ズーム倍率・
+ * 参照オーバレイのウィンドウ色・スプラッシュ表示設定・
  * ページフローティングパネルの常時表示設定・コンテキストメニューの
  * プロパティ表示設定・見開き表示の開始ページ位置設定を、「その他」タブに
  * 作成者名と青色テキストボックス判定の色相範囲（色相1・色相2のスライダー）を、
@@ -73,6 +75,8 @@ final class SettingsDialog extends Dialog<ButtonType> {
     private final ComboBox<String> fontSizeCombo;
     /** 起動時の既定ズーム倍率（%・改修）。 */
     private final ComboBox<Integer> defaultZoomCombo;
+    /** 参照オーバレイの透過ウィンドウの色（改修）。 */
+    private final ColorPicker referenceOverlayColorPicker;
     /** 文字サイズ変更時に呼ぶ処理（改修）。 */
     private final IntConsumer onFontSizeChanged;
     /** 作成者名の入力欄（改修。コメント作成者として使う）。 */
@@ -154,6 +158,16 @@ final class SettingsDialog extends Dialog<ButtonType> {
         Label defaultZoomLabel = new Label("デフォルトズーム:");
         HBox defaultZoomRow = new HBox(8, defaultZoomLabel, defaultZoomCombo);
         defaultZoomRow.setAlignment(Pos.CENTER_LEFT);
+
+        // 参照オーバレイの透過ウィンドウの色（改修）
+        referenceOverlayColorPicker = new ColorPicker(
+                AppPreferences.loadReferenceOverlayColor());
+        referenceOverlayColorPicker.setPrefWidth(120);
+        Label referenceOverlayColorLabel =
+                new Label("参照オーバレイのウィンドウ色:");
+        HBox referenceOverlayColorRow = new HBox(8,
+                referenceOverlayColorLabel, referenceOverlayColorPicker);
+        referenceOverlayColorRow.setAlignment(Pos.CENTER_LEFT);
 
         splashCheck = new CheckBox("スプラッシュを表示");
         splashCheck.setSelected(AppPreferences.loadShowSplash());
@@ -237,7 +251,8 @@ final class SettingsDialog extends Dialog<ButtonType> {
         // 「表示」タブ: 画面表示に関する設定
         Tab displayTab = new Tab("表示");
         displayTab.setClosable(false);
-        VBox displayBox = new VBox(10, fontSizeRow, defaultZoomRow, splashCheck,
+        VBox displayBox = new VBox(10, fontSizeRow, defaultZoomRow,
+                referenceOverlayColorRow, splashCheck,
                 floatingPanelCheck, propertiesCheck, firstPageOnLeftCheck);
         displayBox.getStyleClass().add("settings-box");
         displayTab.setContent(displayBox);
@@ -273,6 +288,9 @@ final class SettingsDialog extends Dialog<ButtonType> {
             if (defaultZoomPercent != null) {
                 AppPreferences.saveDefaultZoom(defaultZoomPercent / 100.0);
             }
+            // 改修: 参照オーバレイの透過ウィンドウの色
+            AppPreferences.saveReferenceOverlayColor(
+                    referenceOverlayColorPicker.getValue());
             // 改修: ページフローティングパネルの常時表示
             tools.setAlwaysShowPagePanel(floatingPanelCheck.isSelected());
             AppPreferences.saveAlwaysShowPagePanel(

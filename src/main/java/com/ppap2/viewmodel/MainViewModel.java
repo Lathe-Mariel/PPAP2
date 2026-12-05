@@ -515,6 +515,11 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         return overlayRevision.get();
     }
 
+    /** 参照・AI校正レイヤを再構築する（設定変更の反映用・改修）。 */
+    public void refreshOverlayLayers() {
+        bumpOverlayRevision();
+    }
+
     /** 参照オーバレイとして読み込んだファイル（未読込なら null・改修）。 */
     public Path getReferenceFile() {
         return referenceFile;

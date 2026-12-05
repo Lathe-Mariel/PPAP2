@@ -16,6 +16,7 @@
 
 package com.ppap2.view;
 
+import com.ppap2.adapter.AppPreferences;
 import com.ppap2.view.AnnotationNode.ResizeHandle;
 
 import java.io.File;
@@ -69,7 +70,6 @@ import javafx.scene.Group;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.ContextMenu;
-import javafx.scene.control.Label;
 import javafx.scene.control.MenuItem;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Pane;
@@ -453,8 +453,11 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     /**
      * 参照オーバレイ・AI校正レイヤの透過ウィンドウを再構築する（改修）。
      *
-     * <p>各 annotation は半透明のウィンドウ内に表示し、「反映」ボタンで現在の
-     * PDF へ追加できる。参照PDFファイルへの書き出しは行わない。</p>
+     * <p>各 annotation は透過ウィンドウ内に表示し、「反映」ボタンで現在の
+     * PDF へ追加できる。参照PDFファイルへの書き出しは行わない。参照オーバレイ・
+     * AI校正レイヤのウィンドウは通常15%の不透明度で表示し、選択状態のときは
+     * 背景を30%にして操作ボタンを表示する（ウィンドウ内のオブジェクトは
+     * 不透明度100%・改修）。</p>
      */
     private void rebuildExternalOverlays() {
         if (disposed) {
@@ -546,6 +549,16 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         boolean selected = ai ? mainVm.getAiSelection().contains(model)
                 : mainVm.getReferenceSelection().contains(model);
         window.pseudoClassStateChanged(OVERLAY_SELECTED, selected);
+        if (!ai) {
+            // 参照オーバレイのウィンドウ色は設定で変更できる（改修）。
+            // 選択状態では背景を不透明度30%にし、ウィンドウ内のオブジェクトは
+            // 不透明度100%で表示する（非選択時はウィンドウ全体を15%で薄く表示）。
+            Color base = AppPreferences.loadReferenceOverlayColor();
+            Color background = selected
+                    ? Color.color(base.getRed(), base.getGreen(), base.getBlue(), 0.30)
+                    : base;
+            window.setStyle("-fx-background-color: " + toCssRgba(background) + ";");
+        }
 
         boolean applied = ai ? mainVm.isAiApplied(model)
                 : mainVm.isReferenceApplied(model);
@@ -570,12 +583,15 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             }
             e.consume();
         });
-        Label type = new Label(entry.typeLabel());
-        type.getStyleClass().add("overlay-window-type");
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox header = new HBox(4, apply, type, spacer, delete);
-        header.getStyleClass().add("overlay-window-header");
+        // 属性名（「テキスト」「手書き」など）は表示せず、選択状態のときだけ
+        // 「反映」「消去」ボタンを表示する（改修）
+        HBox header = new HBox(4, apply, spacer, delete);
+        header.getStyleClass().addAll("overlay-window-header",
+                "plain-overlay-header");
+        header.setVisible(selected);
+        header.setManaged(selected);
         header.setAlignment(Pos.CENTER_LEFT);
         header.resize(windowWidth, OVERLAY_WINDOW_HEADER);
         header.setPrefWidth(windowWidth);
@@ -628,6 +644,15 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             e.consume();
         });
         return window;
+    }
+
+    /** JavaFX Color（透明度含む）を CSS の rgba(...) 表記へ変換する（改修）。 */
+    private static String toCssRgba(Color color) {
+        return String.format("rgba(%d, %d, %d, %.2f)",
+                (int) Math.round(color.getRed() * 255),
+                (int) Math.round(color.getGreen() * 255),
+                (int) Math.round(color.getBlue() * 255),
+                color.getOpacity());
     }
 
     /** 参照オブジェクトの表示ノード（参照PDFの annotation と同じ見た目・改修）。 */

@@ -476,7 +476,7 @@ public class MainView {
         }
         viewMenu.getItems().add(new SeparatorMenuItem());
 
-        CheckMenuItem thumbnailItem = new CheckMenuItem("サムネイル表示");
+        CheckMenuItem thumbnailItem = new CheckMenuItem("サムネイル");
         thumbnailItem.setSelected(false);
         // managed も落とさないと BorderPane が領域を確保し続け、グレーの空き領域が残る
         thumbnailItem.selectedProperty().addListener((o, ov, nv) -> {
@@ -485,13 +485,13 @@ public class MainView {
         });
         viewMenu.getItems().add(thumbnailItem);
 
-        CheckMenuItem splitItem = new CheckMenuItem("分割表示");
+        CheckMenuItem splitItem = new CheckMenuItem("分割");
         splitItem.selectedProperty().bindBidirectional(vm.getViewer().splitModeProperty());
         viewMenu.getItems().add(splitItem);
 
         // 右サイドパネルの表示切替。非表示のパネルは SplitPane の項目から外し、
         // 残りのパネルがその領域を上下に広げて使う。表示状態は永続化する（改修）。
-        searchPanelItem = new CheckMenuItem("検索パネル表示");
+        searchPanelItem = new CheckMenuItem("検索パネル");
         searchPanelItem.setSelected(AppPreferences.loadShowSearchPanel());
         searchPanelItem.selectedProperty().addListener((o, ov, nv) -> {
             updateRightPanel();
@@ -500,7 +500,7 @@ public class MainView {
         viewMenu.getItems().add(searchPanelItem);
 
         // コメント一覧を削除し、作業一覧をデフォルト表示する（改修）
-        workListItem = new CheckMenuItem("作業一覧表示");
+        workListItem = new CheckMenuItem("作業一覧");
         workListItem.setSelected(AppPreferences.loadShowWorkList());
         workListItem.selectedProperty().addListener((o, ov, nv) -> {
             updateRightPanel();
@@ -509,16 +509,18 @@ public class MainView {
         viewMenu.getItems().add(workListItem);
 
         // 赤入れ一覧（改修）: PDFに追記した全項目の一覧。デフォルトは非表示。
-        redlineListItem = new CheckMenuItem("赤入れ一覧表示");
+        redlineListItem = new CheckMenuItem("赤入れ一覧");
         redlineListItem.setSelected(AppPreferences.loadShowRedlineList());
         redlineListItem.selectedProperty().addListener((o, ov, nv) -> {
             updateRightPanel();
             persistPanelVisibility();
         });
         viewMenu.getItems().add(redlineListItem);
+        // 「赤入れ一覧」と「参照オーバレイ」の間に区切り線を入れる（改修）
+        viewMenu.getItems().add(new SeparatorMenuItem());
 
         // 参照オーバレイ（読み込んだ別PDFの annotation）の表示切替（改修）
-        CheckMenuItem referenceOverlayItem = new CheckMenuItem("参照オーバレイ表示");
+        CheckMenuItem referenceOverlayItem = new CheckMenuItem("参照オーバレイ");
         referenceOverlayItem.selectedProperty().bindBidirectional(
                 vm.getViewer().referenceOverlayVisibleProperty());
         referenceOverlayItem.selectedProperty().addListener((o, ov, nv) -> {
@@ -530,7 +532,7 @@ public class MainView {
         viewMenu.getItems().add(referenceOverlayItem);
 
         // AI校正レイヤ（AI校正結果の透過ウィンドウ）の表示切替（改修）
-        CheckMenuItem aiReviewOverlayItem = new CheckMenuItem("AI校正レイヤ表示");
+        CheckMenuItem aiReviewOverlayItem = new CheckMenuItem("AI校正レイヤ");
         aiReviewOverlayItem.selectedProperty().bindBidirectional(
                 vm.getViewer().aiReviewVisibleProperty());
         aiReviewOverlayItem.selectedProperty().addListener((o, ov, nv) -> {
@@ -547,6 +549,8 @@ public class MainView {
         settingsItem.setOnAction(e -> {
             new SettingsDialog(stage, vm.getToolPanel(), this::applyUiFontSize)
                     .showAndApply();
+            // 参照オーバレイのウィンドウ色など、設定の変更を即座に反映する（改修）
+            vm.refreshOverlayLayers();
             // 改修: 青色判定範囲の変更をタイトルバーの件数へ反映する
             vm.refreshBlueTextCount();
         });
@@ -568,6 +572,16 @@ public class MainView {
         });
 
         Menu helpMenu = new Menu("ヘルプ");
+        // 一般的な校正記号の一覧をポップアップ表示する（改修）
+        MenuItem proofreadingMarksItem = new MenuItem("校正記号を表示（α）");
+        proofreadingMarksItem.setOnAction(e -> ProofreadingMarksView.show(stage));
+        helpMenu.getItems().add(proofreadingMarksItem);
+
+        // ユーザマニュアル（Markdown）をポップアップ表示する（改修）
+        MenuItem userManualItem = new MenuItem("ユーザマニュアル（β）");
+        userManualItem.setOnAction(e -> UserManualView.show(stage));
+        helpMenu.getItems().add(userManualItem);
+
         MenuItem aboutItem = new MenuItem("バージョン情報");
         aboutItem.setOnAction(e -> {
             Alert alert = new Alert(Alert.AlertType.INFORMATION);

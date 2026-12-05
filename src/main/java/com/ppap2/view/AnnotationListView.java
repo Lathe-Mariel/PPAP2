@@ -355,14 +355,8 @@ public final class AnnotationListView {
             return;
         }
         activeTab = tab;
-        // 切替時は作成者絞り込みを解除する（タブごとの候補で作り直す）
-        updatingAuthorChoices = true;
-        try {
-            authorCombo.setValue(ALL_EDITORS);
-            authorCombo.getEditor().setText(ALL_EDITORS);
-        } finally {
-            updatingAuthorChoices = false;
-        }
+        // 作成者絞り込みの入力はタブを切り替えても保持する（改修）。
+        // 候補はタブごとに作り直し、入力が候補にあればその表記へ寄せる。
         rebuildRows();
         updateEmptyHint();
         refreshAuthorChoices();
@@ -773,6 +767,9 @@ public final class AnnotationListView {
         private String currentNote = "";
 
         EntryCell() {
+            // 右パディングを持たせないセル用スタイル（右端のボタンが
+            // スクロールバーに隠れないようにする・改修）
+            getStyleClass().add("annotation-list-cell");
             swatch.getStyleClass().add("annotation-color-swatch");
             meta.getStyleClass().add("annotation-cell-meta");
             // 編集済みの目印「＊」: メタ情報の右側に表示する
@@ -819,7 +816,14 @@ public final class AnnotationListView {
             box.getChildren().addAll(metaRow, summary, note);
             HBox.setHgrow(box, Priority.ALWAYS);
             box.setMaxWidth(Double.MAX_VALUE);
+            // 中央の本文列を縮められるようにして、右端の反映／削除ボタンが
+            // 縦スクロールバーに隠れないよう行内に収める（改修）
+            box.setMinWidth(0);
+            metaRow.setMinWidth(0);
+            meta.setMinWidth(0);
             meta.setMaxWidth(Double.MAX_VALUE);
+            summary.setMinWidth(0);
+            note.setMinWidth(0);
             // セルの幅に合わせて行を折り返す（長い文字列で横スクロールバーを出さない）
             row.prefWidthProperty().bind(Bindings.createDoubleBinding(
                     () -> Math.max(0, getWidth() - 12), widthProperty()));

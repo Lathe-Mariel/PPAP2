@@ -63,6 +63,20 @@
   </dependencies>
 
   <build>
+    <!-- ユーザマニュアル（Markdown）をアプリから読み込めるよう、
+         docs/user-manual.md をクラスパスの /docs 配下へ含める。 -->
+    <resources>
+      <resource>
+        <directory>src/main/resources</directory>
+      </resource>
+      <resource>
+        <directory>docs</directory>
+        <targetPath>docs</targetPath>
+        <includes>
+          <include>user-manual.md</include>
+        </includes>
+      </resource>
+    </resources>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
