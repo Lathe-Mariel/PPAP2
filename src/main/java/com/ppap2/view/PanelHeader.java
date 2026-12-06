@@ -39,6 +39,14 @@ final class PanelHeader {
     static HBox titleRow(String title, Runnable onClose) {
         Label label = new Label(title);
         label.getStyleClass().add("panel-title");
+        return titleRow(label, onClose);
+    }
+
+    /**
+     * 既存のタイトルラベルを使ったタイトル行（改修）。
+     * 件数表示などでバインド済みのラベルをそのまま左端へ置く。
+     */
+    static HBox titleRow(Label label, Runnable onClose) {
         HBox row = closeRow(onClose);
         row.getChildren().add(0, label);
         return row;

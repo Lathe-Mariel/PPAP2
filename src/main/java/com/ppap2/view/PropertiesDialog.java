@@ -23,6 +23,7 @@ import java.util.Locale;
 
 import com.ppap2.model.CircleAnnotation;
 import com.ppap2.model.CommentAnnotation;
+import com.ppap2.model.CommentIcon;
 import com.ppap2.model.CommentStatus;
 import com.ppap2.model.HighlightAnnotation;
 import com.ppap2.model.ImageAnnotation;
@@ -41,6 +42,7 @@ import javafx.geometry.Point2D;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Node;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
@@ -50,6 +52,7 @@ import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.stage.Stage;
 import javafx.stage.Window;
+import javafx.util.StringConverter;
 
 /**
  * annotation のプロパティ表示ダイアログ（改修）。
@@ -73,7 +76,7 @@ final class PropertiesDialog {
             return;
         }
         PdfPage page = vm == null ? null : vm.pageOf(model);
-        showDialog("プロパティ", gridOf(rows(model, page)), 460);
+        showDialog("プロパティ", gridOf(rows(model, page), model, vm), 460);
     }
 
     /** 複数選択した annotation のプロパティをまとめて表示する。 */
@@ -120,6 +123,17 @@ final class PropertiesDialog {
     }
 
     private static GridPane gridOf(List<String[]> rows) {
+        return gridOf(rows, null, null);
+    }
+
+    /**
+     * プロパティ行をグリッドへ並べる（改修）。
+     *
+     * <p>単一コメントの「アイコン」行だけは、Acrobat のプロパティと同じく
+     * コンボボックスで種別を選択できるようにする。それ以外は読み取り専用。</p>
+     */
+    private static GridPane gridOf(List<String[]> rows, PdfAnnotationObject model,
+            AnnotationViewModel vm) {
         GridPane grid = new GridPane();
         grid.setHgap(12);
         grid.setVgap(6);
@@ -128,13 +142,50 @@ final class PropertiesDialog {
         for (String[] values : rows) {
             Label key = new Label(values[0]);
             key.getStyleClass().add("property-label");
-            Label value = new Label(values[1]);
-            value.setWrapText(true);
-            value.setMaxWidth(340);
-            value.getStyleClass().add("property-value");
-            grid.addRow(row++, key, value);
+            grid.addRow(row++, key, valueNode(values, model, vm));
         }
         return grid;
+    }
+
+    /** プロパティ値ノード。コメントの「アイコン」だけは選択可能なコンボボックス。 */
+    private static Node valueNode(String[] values, PdfAnnotationObject model,
+            AnnotationViewModel vm) {
+        if (vm != null && model instanceof CommentAnnotation comment
+                && "アイコン".equals(values[0])) {
+            return iconCombo(comment, vm);
+        }
+        Label value = new Label(values[1]);
+        value.setWrapText(true);
+        value.setMaxWidth(340);
+        value.getStyleClass().add("property-value");
+        return value;
+    }
+
+    /** コメントのアイコン種別を選択するコンボボックス（Acrobat 互換・改修）。 */
+    private static ComboBox<CommentIcon> iconCombo(CommentAnnotation comment,
+            AnnotationViewModel vm) {
+        ComboBox<CommentIcon> combo = new ComboBox<>();
+        combo.getStyleClass().add("property-value");
+        combo.getItems().setAll(CommentIcon.values());
+        combo.setValue(comment.getIcon());
+        combo.setMaxWidth(Double.MAX_VALUE);
+        combo.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(CommentIcon icon) {
+                return icon == null ? "" : icon.getGlyph() + " " + icon.getLabel();
+            }
+
+            @Override
+            public CommentIcon fromString(String text) {
+                return comment.getIcon();
+            }
+        });
+        combo.valueProperty().addListener((observable, oldValue, newValue) -> {
+            if (newValue != null) {
+                vm.changeCommentIcon(comment, newValue);
+            }
+        });
+        return combo;
     }
 
     /**
@@ -169,6 +220,7 @@ final class PropertiesDialog {
 
         switch (model) {
             case CommentAnnotation comment -> {
+                rows.add(row("アイコン", comment.getIcon().getLabel()));
                 rows.add(row("本文", orDash(comment.getText())));
                 rows.add(row("状態", comment.getStatus() == CommentStatus.RESOLVED
                         ? "解決済み" : "未解決"));

@@ -45,6 +45,7 @@ import com.ppap2.command.UndoableCommand;
 import com.ppap2.model.AnnotationGroup;
 import com.ppap2.model.CircleAnnotation;
 import com.ppap2.model.CommentAnnotation;
+import com.ppap2.model.CommentIcon;
 import com.ppap2.model.CommentStatus;
 import com.ppap2.model.LineEnding;
 import com.ppap2.model.HighlightAnnotation;
@@ -562,6 +563,20 @@ public final class AnnotationViewModel {
         execute(new PropertyChangeCommand("コメント編集",
                 () -> comment.setText(newText),
                 () -> comment.setText(old)));
+    }
+
+    /** コメントのアイコン種別変更（プロパティ「アイコン」・改修。1回 = 1 Undo）。 */
+    public void changeCommentIcon(CommentAnnotation comment, CommentIcon icon) {
+        if (comment == null || icon == null) {
+            return;
+        }
+        CommentIcon old = comment.getIcon();
+        if (old == icon) {
+            return;
+        }
+        execute(new PropertyChangeCommand("コメントアイコン変更",
+                () -> comment.setIcon(icon),
+                () -> comment.setIcon(old)));
     }
 
     public void changeCommentStatus(CommentAnnotation comment, CommentStatus status) {

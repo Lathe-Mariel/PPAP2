@@ -20,7 +20,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.junit.jupiter.api.Test;
 
+import com.ppap2.model.CommentIcon;
 import com.ppap2.model.TextMemoAnnotation;
+
+import javafx.scene.paint.Color;
 
 /** 編集者名（コメント作成者）の設定のテスト（改修）。 */
 class ToolPanelViewModelTest {
@@ -57,6 +60,17 @@ class ToolPanelViewModelTest {
         assertEquals(TextMemoAnnotation.MAX_LINE_SPACING, vm.getMemoLineSpacing(), 0.001);
         vm.setMemoLineSpacing(0.01);
         assertEquals(TextMemoAnnotation.MIN_LINE_SPACING, vm.getMemoLineSpacing(), 0.001);
+    }
+
+    @Test
+    void commentToolSettingsCanBeChanged() {
+        ToolPanelViewModel vm = new ToolPanelViewModel();
+        vm.getComment().setIcon(CommentIcon.HELP);
+        vm.getComment().setColor(Color.rgb(10, 20, 30));
+        assertEquals(CommentIcon.HELP, vm.getCommentIcon(),
+                "コメントツールの既定アイコンを設定できる（改修）");
+        assertEquals(Color.rgb(10, 20, 30), vm.getComment().getColor(),
+                "コメントツールの既定色を設定できる（改修）");
     }
 
     @Test

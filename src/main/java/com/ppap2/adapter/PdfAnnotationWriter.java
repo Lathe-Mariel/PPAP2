@@ -338,6 +338,8 @@ public final class PdfAnnotationWriter {
         PDAnnotationMarkup markup = (PDAnnotationMarkup) target;
         markup.setTitlePopup(c.getAuthor());
         markup.setCreationDate(c.toCalendar());
+        // 改修: アイコン種別（/Name）を保存する（Acrobat の「アイコン」プロパティ）
+        ((PDAnnotationText) target).setName(c.getIcon().getPdfName());
         COSDictionary dict = target.getCOSObject();
         if (c.getStatus() == CommentStatus.RESOLVED) {
             dict.setString(PdfAnnotationReader.KEY_STATUS, "resolved");

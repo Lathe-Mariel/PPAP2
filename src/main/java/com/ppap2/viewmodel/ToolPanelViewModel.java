@@ -18,6 +18,7 @@ package com.ppap2.viewmodel;
 
 import com.ppap2.adapter.AppPreferences;
 import com.ppap2.model.CommentAnnotation;
+import com.ppap2.model.CommentIcon;
 import com.ppap2.model.HighlightAnnotation;
 import com.ppap2.model.LineEnding;
 import com.ppap2.model.TextMemoAnnotation;
@@ -44,6 +45,10 @@ public final class ToolPanelViewModel {
     /** コメント・テキストメモの色。 */
     private final ObjectProperty<Color> color =
             new SimpleObjectProperty<>(CommentAnnotation.DEFAULT_COLOR);
+    /** 「コメント」ツールの設定（新規コメントの既定色・アイコン・改修）。 */
+    private final CommentSettings comment = new CommentSettings(
+            AppPreferences.loadCommentColor(CommentAnnotation.DEFAULT_COLOR),
+            AppPreferences.loadCommentIcon());
     /** 作成者名（コメント作成者）の既定値。 */
     public static final String DEFAULT_AUTHOR = "作成者";
     /** コメント作成者（設定ダイアログで変更・永続化。改修）。 */
@@ -157,6 +162,21 @@ public final class ToolPanelViewModel {
 
     public Color getColor() {
         return color.get();
+    }
+
+    /** 「コメント」ツールの設定（新規コメントの既定色・アイコン・改修）。 */
+    public CommentSettings getComment() {
+        return comment;
+    }
+
+    /** コメントツール設定を永続化する（右クリックの設定ダイアログの OK 時）。 */
+    public void persistComment() {
+        AppPreferences.saveCommentSettings(comment.getColor(), comment.getIcon());
+    }
+
+    /** 新規コメントに使う既定アイコン種別（改修）。 */
+    public CommentIcon getCommentIcon() {
+        return comment.getIcon();
     }
 
     /** ハイライト1〜3の独自プロパティ（index は 0 起動）。 */

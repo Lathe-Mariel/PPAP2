@@ -29,7 +29,8 @@ import javafx.scene.paint.Color;
 
 /**
  * 左側のツールパネル。ツール選択（選択/コメント/テキストメモ/ハイライト1〜3/ペン/
- * 図形/画像）。ハイライト・ペン・図形・テキストメモはボタン右クリックで設定ダイアログを開き、
+ * 図形/画像）。ハイライト・ペン・図形・テキストメモ・コメントはボタン右クリックで
+ * 設定ダイアログを開き、
  * ハイライトボタンは設定色に着色したマーカーアイコン、ペンボタンは設定色に着色した
  * ペンアイコンを表示する。
  * 末尾に Undo/Redo ボタンを置く
@@ -137,6 +138,13 @@ public final class ToolPanelView {
                             button.getScene().getWindow()).showAndApply();
                     // 取消の場合は値が変わらないため、そのまま保存しても無害
                     vm.persistMemoSettings();
+                    e.consume();
+                } else if (tool == ToolType.COMMENT) {
+                    // 改修: 「コメント」ボタン右クリック → コメント設定（色・アイコン種別）
+                    new CommentSettingsDialog("コメント", vm.getComment(),
+                            button.getScene().getWindow()).showAndApply();
+                    // 取消の場合は値が変わらないため、そのまま保存しても無害
+                    vm.persistComment();
                     e.consume();
                 }
             });

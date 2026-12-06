@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.prefs.Preferences;
 
 import com.ppap2.ai.AiAgent;
+import com.ppap2.model.CommentIcon;
 import com.ppap2.model.LineEnding;
 
 import javafx.scene.paint.Color;
@@ -52,6 +53,10 @@ public final class AppPreferences {
     private static final String KEY_SHAPE_END_ENDING = "shape.endEnding.";
     private static final String KEY_SHOW_SPLASH = "splash.show";
     private static final String KEY_AUTHOR = "author.name";
+    /** 新規コメントの既定色（改修）。 */
+    private static final String KEY_COMMENT_COLOR = "comment.color";
+    /** 新規コメントの既定アイコン種別（改修・Acrobat 互換）。 */
+    private static final String KEY_COMMENT_ICON = "comment.icon";
     /** ページ選択・ズームのフローティングパネルを常時表示するか（改修）。 */
     private static final String KEY_ALWAYS_SHOW_PAGE_PANEL = "pagePanel.alwaysShow";
     /** コンテキストメニューに「プロパティ」を表示するか（改修）。 */
@@ -78,6 +83,8 @@ public final class AppPreferences {
     private static final String KEY_SHOW_SEARCH_PANEL = "panel.search.visible";
     private static final String KEY_SHOW_WORK_LIST = "panel.workList.visible";
     private static final String KEY_SHOW_REDLINE_LIST = "panel.redlineList.visible";
+    /** 赤入れ一覧の絞り込みと PDF ビューワの表示を連動するか（改修）。 */
+    private static final String KEY_REDLINE_VIEW_LINK = "panel.redlineViewLink";
     /** 右サイドパネル内の各パネルの高さ比率（改修）。 */
     private static final String KEY_RIGHT_PANEL_WEIGHT = "panel.weight.";
     private static final String KEY_MEMO_FONT = "memo.font";
@@ -426,6 +433,47 @@ public final class AppPreferences {
         } else {
             PREFS.put(KEY_AUTHOR, trimmed);
         }
+    }
+
+    // ------------------------------------------------ 赤入れ一覧の表示リンク
+
+    /** 赤入れ一覧の絞り込みと PDF ビューワの表示を連動するか（改修）。 */
+    public static boolean loadRedlineViewLink(boolean fallback) {
+        return PREFS.getBoolean(KEY_REDLINE_VIEW_LINK, fallback);
+    }
+
+    public static void saveRedlineViewLink(boolean enabled) {
+        PREFS.putBoolean(KEY_REDLINE_VIEW_LINK, enabled);
+    }
+
+    // ---------------------------------------------------- コメントツール設定
+
+    /** 新規コメントの既定色とアイコン種別を永続化する（改修）。 */
+    public static void saveCommentSettings(Color color, CommentIcon icon) {
+        if (color != null) {
+            int rgb = ((int) Math.round(color.getRed() * 255) << 16)
+                    | ((int) Math.round(color.getGreen() * 255) << 8)
+                    | (int) Math.round(color.getBlue() * 255);
+            PREFS.putInt(KEY_COMMENT_COLOR, rgb);
+        }
+        if (icon != null) {
+            PREFS.put(KEY_COMMENT_ICON, icon.getPdfName());
+        }
+    }
+
+    /** 保存された新規コメントの既定色。未設定なら fallback。 */
+    public static Color loadCommentColor(Color fallback) {
+        int rgb = PREFS.getInt(KEY_COMMENT_COLOR, -1);
+        if (rgb < 0) {
+            return fallback;
+        }
+        return Color.rgb((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+    }
+
+    /** 保存された新規コメントの既定アイコン種別（未設定は「コメント」）。 */
+    public static CommentIcon loadCommentIcon() {
+        return CommentIcon.fromPdfName(PREFS.get(KEY_COMMENT_ICON,
+                CommentIcon.COMMENT.getPdfName()));
     }
 
     // ------------------------------------------------------ スプラッシュ表示

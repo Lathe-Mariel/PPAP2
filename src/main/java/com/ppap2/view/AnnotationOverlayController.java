@@ -50,6 +50,7 @@ import com.ppap2.service.InkStrokeSmoother;
 import com.ppap2.service.MarkerHighlightService;
 import com.ppap2.service.PageCoordinateMapper;
 import com.ppap2.viewmodel.AnnotationViewModel;
+import com.ppap2.viewmodel.CommentSettings;
 import com.ppap2.viewmodel.MainViewModel;
 import com.ppap2.viewmodel.PenSettings;
 import com.ppap2.viewmodel.SearchViewModel;
@@ -169,6 +170,11 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private final ChangeListener<Boolean> referenceVisibleListener =
             (o, ov, nv) -> rebuildExternalOverlays();
     private final ChangeListener<Number> overlayRevisionListener =
+            (o, ov, nv) -> rebuildExternalOverlays();
+    /** 赤入れ一覧の表示リンク（絞り込み結果の表示切替・改修）。 */
+    private final ChangeListener<Set<PdfAnnotationObject>> editVisibleListener =
+            (o, ov, nv) -> updateRedlineVisibility();
+    private final ChangeListener<Set<PdfAnnotationObject>> externalVisibleListener =
             (o, ov, nv) -> rebuildExternalOverlays();
     /** 透過ウィンドウのレイアウト確定待ちを1回にまとめるフラグ。 */
     private boolean overlayLayoutScheduled;
@@ -357,6 +363,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         mainVm.getReferenceSelection().addListener(referenceSelectionListener);
         mainVm.getAiSelection().addListener(aiSelectionListener);
         mainVm.overlayRevisionProperty().addListener(overlayRevisionListener);
+        mainVm.editVisibleAnnotationsProperty().addListener(editVisibleListener);
+        mainVm.referenceVisibleAnnotationsProperty().addListener(externalVisibleListener);
+        mainVm.aiVisibleAnnotationsProperty().addListener(externalVisibleListener);
         mainVm.getViewer().aiReviewVisibleProperty().addListener(aiVisibleListener);
         mainVm.getViewer().referenceOverlayVisibleProperty()
                 .addListener(referenceVisibleListener);
@@ -409,6 +418,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         mainVm.getReferenceSelection().removeListener(referenceSelectionListener);
         mainVm.getAiSelection().removeListener(aiSelectionListener);
         mainVm.overlayRevisionProperty().removeListener(overlayRevisionListener);
+        mainVm.editVisibleAnnotationsProperty().removeListener(editVisibleListener);
+        mainVm.referenceVisibleAnnotationsProperty().removeListener(externalVisibleListener);
+        mainVm.aiVisibleAnnotationsProperty().removeListener(externalVisibleListener);
         mainVm.getViewer().aiReviewVisibleProperty().removeListener(aiVisibleListener);
         mainVm.getViewer().referenceOverlayVisibleProperty()
                 .removeListener(referenceVisibleListener);
@@ -443,9 +455,37 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         overlay.getChildren().addAll(searchOverlay, selectionOverlay,
                 createPreview, highlightPreview, linePreview, penPreview,
                 lassoPreview);
+        updateRedlineVisibility();
         updateSelectionStyles();
         updateSelectionOverlay();
         updateSearchOverlay();
+    }
+
+    /**
+     * 赤入れ一覧の表示リンクに合わせて、PDF 上の annotation の表示を切り替える（改修）。
+     * 表示リンク OFF・絞り込みなしのときは全表示。
+     */
+    private void updateRedlineVisibility() {
+        MainViewModel mainVm = owner.getMainVm();
+        for (Map.Entry<PdfAnnotationObject, AnnotationNode> entry : nodes.entrySet()) {
+            entry.getValue().setVisible(
+                    mainVm.isEditAnnotationVisible(entry.getKey()));
+        }
+    }
+
+    /**
+     * 当たり判定・投げ縄の対象にする annotation（表示リンクで非表示のものを除く・改修）。
+     */
+    private List<PdfAnnotationObject> hitTestCandidates() {
+        MainViewModel mainVm = owner.getMainVm();
+        List<PdfAnnotationObject> all = page.getAnnotations();
+        List<PdfAnnotationObject> visible = new ArrayList<>(all.size());
+        for (PdfAnnotationObject annotation : all) {
+            if (mainVm.isEditAnnotationVisible(annotation)) {
+                visible.add(annotation);
+            }
+        }
+        return visible;
     }
 
     // -------------------------------------------- reference / AI overlay windows
@@ -473,19 +513,39 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
         if (mainVm.getViewer().isReferenceOverlayVisible()) {
             for (MainViewModel.AnnotationEntry entry : mainVm.getReferenceItems()) {
-                if (entry.pageIndex() == pageIndex) {
+                if (entry.pageIndex() == pageIndex && isReferenceEntryVisible(entry)) {
                     referenceOverlay.getChildren().add(buildOverlayWindow(entry, false));
                 }
             }
         }
         if (mainVm.getViewer().isAiReviewVisible()) {
             for (MainViewModel.AnnotationEntry entry : mainVm.getAiItems()) {
-                if (entry.pageIndex() == pageIndex) {
+                if (entry.pageIndex() == pageIndex && isAiEntryVisible(entry)) {
                     aiReviewOverlay.getChildren().add(buildOverlayWindow(entry, true));
                 }
             }
         }
         scheduleOverlayLayout();
+    }
+
+    /** 赤入れ一覧の表示リンクで、この参照タブの行を表示するか（改修）。 */
+    private boolean isReferenceEntryVisible(MainViewModel.AnnotationEntry entry) {
+        for (PdfAnnotationObject member : entry.members()) {
+            if (owner.getMainVm().isReferenceAnnotationVisible(member)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 赤入れ一覧の表示リンクで、この AI校正タブの行を表示するか（改修）。 */
+    private boolean isAiEntryVisible(MainViewModel.AnnotationEntry entry) {
+        for (PdfAnnotationObject member : entry.members()) {
+            if (owner.getMainVm().isAiAnnotationVisible(member)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -917,7 +977,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             // 余白の右クリックで選択全体の共通メニュー（グループ化など）を表示する。
             // 未選択のオブジェクト上では、そのオブジェクトのメニューを優先する。
             PdfAnnotationObject hit = hitTest.hitTest(
-                    page.getAnnotations(), page, toDisplay(e));
+                    hitTestCandidates(), page, toDisplay(e));
             if (tool == ToolType.SELECT) {
                 List<PdfAnnotationObject> selected = selectionOnPage();
                 if (selected.size() > 1
@@ -1110,7 +1170,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 // 選択を解除せず維持する（複数選択を組み立てやすくする）。
                 if (e.isShiftDown()) {
                     PdfAnnotationObject shiftHit = hitTest.hitTest(
-                            page.getAnnotations(), page, display);
+                            hitTestCandidates(), page, display);
                     if (e.getClickCount() == 1 && shiftHit != null) {
                         annotations.toggleSelection(shiftHit, page);
                         if (annotations.isSelected(shiftHit) && isMoveable(shiftHit)) {
@@ -1142,7 +1202,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 // 移動もできる。Ctrl押下中はバウンディングボックスによる選択は
                 // 行わず、アノテーションそのものをクリックしたときのみ選択される。
                 PdfAnnotationObject hit = e.isControlDown() ? null
-                        : hitTest.hitTest(page.getAnnotations(), page, display);
+                        : hitTest.hitTest(hitTestCandidates(), page, display);
                 if (hit == null) {
                     annotations.select(null, null);
                 } else {
@@ -1580,8 +1640,11 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         double size = CommentAnnotation.ICON_SIZE;
         Rectangle2D iconBounds = new Rectangle2D(
                 user.getX() - size / 2, user.getY() - size / 2, size, size);
+        // 改修: コメントツールの設定（既定色・アイコン種別）を新規コメントへ適用する
+        CommentSettings commentSettings = tools.getComment();
         CommentAnnotation comment = new CommentAnnotation(iconBounds, "",
-                tools.getAuthor(), LocalDateTime.now(), CommentStatus.OPEN, tools.getColor());
+                tools.getAuthor(), LocalDateTime.now(), CommentStatus.OPEN,
+                commentSettings.getColor(), commentSettings.getIcon());
         annotations.addComment(page, comment);
         AnnotationNode node = nodes.get(comment);
         if (node != null) {
@@ -1690,7 +1753,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         lassoPoints.clear();
         lassoing = false;
         List<PdfAnnotationObject> hits = hitTest.lassoHits(
-                page.getAnnotations(), page, polygon, objectGeometry);
+                hitTestCandidates(), page, polygon, objectGeometry);
         if (lassoAdditive) {
             // 改修: Shift 押下時は既存の選択と投げ縄で新たに触れたものを合わせる
             annotations.selectMultiple(

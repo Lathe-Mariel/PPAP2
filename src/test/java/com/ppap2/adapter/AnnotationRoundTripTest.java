@@ -57,6 +57,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.ppap2.model.LineEnding;
 import com.ppap2.model.CircleAnnotation;
 import com.ppap2.model.CommentAnnotation;
+import com.ppap2.model.CommentIcon;
 import com.ppap2.model.CommentStatus;
 import com.ppap2.model.HighlightAnnotation;
 import com.ppap2.model.InkAnnotation;
@@ -228,6 +229,63 @@ class AnnotationRoundTripTest {
             assertEquals("Underline", preserved.getSubtype());
             assertEquals(100, preserved.getBounds().getMinX(), 0.01);
             assertEquals(200, preserved.getBounds().getWidth(), 0.01);
+        }
+    }
+
+    @Test
+    void commentIconTypeIsSavedToNameAndReloaded() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("icon-source.pdf"), 1);
+        Path saved = tempDir.resolve("icon-saved.pdf");
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            new PdfAnnotationReader().read(doc);
+            doc.getPage(0).getAnnotations().add(new CommentAnnotation(
+                    new Rectangle2D(72, 700, 22, 22), "アイコン変更", "編集者",
+                    LocalDateTime.of(2026, 2, 1, 9, 0), CommentStatus.OPEN,
+                    Color.rgb(220, 40, 40), CommentIcon.HELP));
+            save(doc, saved);
+        }
+
+        // 選択したアイコン種別が PDF 標準の /Name へ保存される
+        try (PDDocument pd = Loader.loadPDF(saved.toFile())) {
+            PDAnnotationText text = null;
+            for (PDAnnotation annotation : pd.getPage(0).getAnnotations()) {
+                if (annotation instanceof PDAnnotationText t) {
+                    text = t;
+                }
+            }
+            assertNotNull(text, "Text annotation が保存されていること");
+            assertEquals(PDAnnotationText.NAME_HELP, text.getName(),
+                    "Acrobat の「アイコン」に合わせ /Name=Help を保存する");
+        }
+
+        // 再読込でアイコン種別が復元される
+        try (PdfDocument reloaded = new PdfBoxDocumentAdapter().load(saved)) {
+            new PdfAnnotationReader().read(reloaded);
+            CommentAnnotation comment = find(reloaded.getPage(0).getAnnotations(),
+                    CommentAnnotation.class);
+            assertEquals(CommentIcon.HELP, comment.getIcon(),
+                    "アイコン種別が再読込される");
+        }
+    }
+
+    @Test
+    void acrobatCommentIconIsReadFromName() throws IOException {
+        Path source = TestPdfGenerator.generateTextPdf(tempDir.resolve("icon-read.pdf"), 1);
+
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(source)) {
+            PDAnnotationText acrobat = new PDAnnotationText();
+            acrobat.setRectangle(new PDRectangle(72, 700, 22, 22));
+            acrobat.setContents("Acrobat のノートアイコン");
+            acrobat.setName(PDAnnotationText.NAME_NOTE);
+            annotsOf(doc.getPdDocument().getPage(0)).add(acrobat.getCOSObject());
+
+            new PdfAnnotationReader().read(doc);
+
+            CommentAnnotation comment = find(doc.getPage(0).getAnnotations(),
+                    CommentAnnotation.class);
+            assertEquals(CommentIcon.NOTE, comment.getIcon(),
+                    "Acrobat が保存した /Name=Note をアイコン種別として読み込む");
         }
     }
 

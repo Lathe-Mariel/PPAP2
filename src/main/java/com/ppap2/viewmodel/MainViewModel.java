@@ -202,6 +202,18 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     /** 参照・AI校正レイヤの表示状態（反映・削除・読み込み）の変更回数（改修）。 */
     private final IntegerProperty overlayRevision = new SimpleIntegerProperty(0);
 
+    // ------------------------------------------ 赤入れ一覧の表示リンク（改修）
+    /** 赤入れ一覧の絞り込みと PDF ビューワの表示を連動するか（赤入れ一覧のアイコンで切替）。 */
+    private final BooleanProperty redlineViewLink =
+            new SimpleBooleanProperty(AppPreferences.loadRedlineViewLink(false));
+    /** 表示リンク ON のとき PDF に表示するオブジェクト（null は全表示）。 */
+    private final ObjectProperty<Set<PdfAnnotationObject>> editVisibleAnnotations =
+            new SimpleObjectProperty<>(null);
+    private final ObjectProperty<Set<PdfAnnotationObject>> referenceVisibleAnnotations =
+            new SimpleObjectProperty<>(null);
+    private final ObjectProperty<Set<PdfAnnotationObject>> aiVisibleAnnotations =
+            new SimpleObjectProperty<>(null);
+
     /** 削除された annotation の作業一覧エントリ。 */
     private record DeletedEntry(PdfPage page, PdfAnnotationObject annotation, int position) {
     }
@@ -473,6 +485,94 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
     /** 赤入れ一覧（全ページの追記項目、ページ順・作成順）。 */
     public ObservableList<AnnotationEntry> getRedlines() {
         return redlines;
+    }
+
+    // ------------------------------------------ 赤入れ一覧の表示リンク（改修）
+
+    /** 赤入れ一覧の絞り込みと PDF ビューワの表示を連動するか。 */
+    public BooleanProperty redlineViewLinkProperty() {
+        return redlineViewLink;
+    }
+
+    public boolean isRedlineViewLink() {
+        return redlineViewLink.get();
+    }
+
+    /** 表示リンクの ON/OFF を設定する。OFF にしたら全オブジェクトを表示へ戻す。 */
+    public void setRedlineViewLink(boolean enabled) {
+        redlineViewLink.set(enabled);
+        if (!enabled) {
+            clearRedlineVisibleAnnotations();
+        }
+        AppPreferences.saveRedlineViewLink(enabled);
+    }
+
+    /** 編集タブ（現在の PDF）で表示するオブジェクト（null は全表示）。 */
+    public ObjectProperty<Set<PdfAnnotationObject>> editVisibleAnnotationsProperty() {
+        return editVisibleAnnotations;
+    }
+
+    /** 参照タブのオーバレイで表示するオブジェクト（null は全表示）。 */
+    public ObjectProperty<Set<PdfAnnotationObject>> referenceVisibleAnnotationsProperty() {
+        return referenceVisibleAnnotations;
+    }
+
+    /** AI校正タブのオーバレイで表示するオブジェクト（null は全表示）。 */
+    public ObjectProperty<Set<PdfAnnotationObject>> aiVisibleAnnotationsProperty() {
+        return aiVisibleAnnotations;
+    }
+
+    /** 編集タブの絞り込み結果を PDF の表示対象にする（null は全表示）。 */
+    public void setEditVisibleAnnotations(Collection<PdfAnnotationObject> visible) {
+        editVisibleAnnotations.set(identitySet(visible));
+    }
+
+    /** 参照タブの絞り込み結果を参照オーバレイの表示対象にする（null は全表示）。 */
+    public void setReferenceVisibleAnnotations(Collection<PdfAnnotationObject> visible) {
+        referenceVisibleAnnotations.set(identitySet(visible));
+    }
+
+    /** AI校正タブの絞り込み結果を AI校正レイヤの表示対象にする（null は全表示）。 */
+    public void setAiVisibleAnnotations(Collection<PdfAnnotationObject> visible) {
+        aiVisibleAnnotations.set(identitySet(visible));
+    }
+
+    /** 表示リンクの制限を解除し、すべてのオブジェクトを表示する。 */
+    public void clearRedlineVisibleAnnotations() {
+        editVisibleAnnotations.set(null);
+        referenceVisibleAnnotations.set(null);
+        aiVisibleAnnotations.set(null);
+    }
+
+    /** 編集タブの表示リンクで、この annotation を表示するか。 */
+    public boolean isEditAnnotationVisible(PdfAnnotationObject annotation) {
+        return allows(editVisibleAnnotations.get(), annotation);
+    }
+
+    /** 参照タブの表示リンクで、この annotation を表示するか。 */
+    public boolean isReferenceAnnotationVisible(PdfAnnotationObject annotation) {
+        return allows(referenceVisibleAnnotations.get(), annotation);
+    }
+
+    /** AI校正タブの表示リンクで、この annotation を表示するか。 */
+    public boolean isAiAnnotationVisible(PdfAnnotationObject annotation) {
+        return allows(aiVisibleAnnotations.get(), annotation);
+    }
+
+    /** 表示対象の集合（annotation は同一性で比較する）。null は制限なし。 */
+    private static Set<PdfAnnotationObject> identitySet(
+            Collection<PdfAnnotationObject> visible) {
+        if (visible == null) {
+            return null;
+        }
+        Set<PdfAnnotationObject> set = Collections.newSetFromMap(new IdentityHashMap<>());
+        set.addAll(visible);
+        return Collections.unmodifiableSet(set);
+    }
+
+    private static boolean allows(Set<PdfAnnotationObject> visible,
+            PdfAnnotationObject annotation) {
+        return visible == null || (annotation != null && visible.contains(annotation));
     }
 
     /**

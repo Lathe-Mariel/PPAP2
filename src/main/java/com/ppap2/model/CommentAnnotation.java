@@ -35,23 +35,42 @@ public final class CommentAnnotation extends PdfAnnotationObject {
     private String text;
     private LocalDateTime createdAt;
     private CommentStatus status;
+    /** アイコン種別（Acrobat のプロパティ「アイコン」・改修）。 */
+    private CommentIcon icon;
 
     public CommentAnnotation(Rectangle2D iconBounds, String text, String author,
             LocalDateTime createdAt, CommentStatus status, Color color) {
+        this(iconBounds, text, author, createdAt, status, color, CommentIcon.COMMENT);
+    }
+
+    /** アイコン種別を指定して新規コメントを作る（改修）。 */
+    public CommentAnnotation(Rectangle2D iconBounds, String text, String author,
+            LocalDateTime createdAt, CommentStatus status, Color color,
+            CommentIcon icon) {
         super(null, iconBounds, color);
         this.text = text == null ? "" : text;
         initAuthor(author);
         this.createdAt = createdAt == null ? LocalDateTime.now() : createdAt;
         this.status = status == null ? CommentStatus.OPEN : status;
+        this.icon = icon == null ? CommentIcon.COMMENT : icon;
     }
 
     public CommentAnnotation(PDAnnotation original, Rectangle2D bounds, Color color,
             String text, String author, LocalDateTime createdAt, CommentStatus status) {
+        this(original, bounds, color, text, author, createdAt, status,
+                CommentIcon.COMMENT);
+    }
+
+    /** PDF から読み込んだアイコン種別を保持してコメントを復元する（改修）。 */
+    public CommentAnnotation(PDAnnotation original, Rectangle2D bounds, Color color,
+            String text, String author, LocalDateTime createdAt, CommentStatus status,
+            CommentIcon icon) {
         super(original, bounds, color);
         this.text = text == null ? "" : text;
         initAuthor(author);
         this.createdAt = createdAt;
         this.status = status == null ? CommentStatus.OPEN : status;
+        this.icon = icon == null ? CommentIcon.COMMENT : icon;
     }
 
     @Override
@@ -81,6 +100,16 @@ public final class CommentAnnotation extends PdfAnnotationObject {
         markDirty();
     }
 
+    /** アイコン種別（Acrobat の「アイコン」・改修）。 */
+    public CommentIcon getIcon() {
+        return icon;
+    }
+
+    public void setIcon(CommentIcon icon) {
+        this.icon = icon == null ? CommentIcon.COMMENT : icon;
+        markDirty();
+    }
+
     /** 作成日時をPDFのCalendar表現へ変換する。 */
     public Calendar toCalendar() {
         Calendar cal = Calendar.getInstance();
@@ -97,7 +126,7 @@ public final class CommentAnnotation extends PdfAnnotationObject {
     @Override
     protected PdfAnnotationObject copyInternal() {
         return new CommentAnnotation(getBounds(), text, getAuthor(), createdAt, status,
-                getColor());
+                getColor(), icon);
     }
 
     @Override
@@ -108,6 +137,7 @@ public final class CommentAnnotation extends PdfAnnotationObject {
         CommentAnnotation c = (CommentAnnotation) other;
         return java.util.Objects.equals(text, c.text)
                 && java.util.Objects.equals(createdAt, c.createdAt)
-                && status == c.status;
+                && status == c.status
+                && icon == c.icon;
     }
 }

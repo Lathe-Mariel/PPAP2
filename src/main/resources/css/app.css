@@ -519,6 +519,15 @@
     -fx-background-color: #365880;
 }
 
+/* 赤入れ一覧の「表示リンク」アイコン（改修） */
+.annotation-view-link-icon {
+    -fx-fill: #dddddd;
+}
+
+.panel-icon-button:selected .annotation-view-link-icon {
+    -fx-fill: #ffffff;
+}
+
 .annotation-list-empty {
     -fx-text-fill: #999999;
     -fx-font-size: 0.846em;

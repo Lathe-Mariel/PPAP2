@@ -43,6 +43,8 @@ public final class CommentIconNode extends AnnotationNode {
 
     @Override
     protected void layoutFromModel() {
+        // 改修: プロパティで選択したアイコン種別に応じた文字を表示する
+        emoji.setText(getModel().getIcon().getGlyph());
         Rectangle2D d = displayBounds();
         icon.resizeRelocate(d.getMinX(), d.getMinY(),
                 Math.max(10, d.getWidth()), Math.max(10, d.getHeight()));

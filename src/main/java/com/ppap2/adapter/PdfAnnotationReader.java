@@ -43,6 +43,7 @@ import org.apache.pdfbox.pdmodel.interactive.annotation.PDBorderStyleDictionary;
 
 import com.ppap2.model.LineEnding;
 import com.ppap2.model.CommentAnnotation;
+import com.ppap2.model.CommentIcon;
 import com.ppap2.model.CommentStatus;
 import com.ppap2.model.HighlightAnnotation;
 import com.ppap2.model.ImageAnnotation;
@@ -157,12 +158,16 @@ public final class PdfAnnotationReader {
                 ? LocalDateTime.now()
                 : CommentAnnotation.fromCalendar(markup.getCreationDate());
         String status = a.getCOSObject().getString(KEY_STATUS);
+        // 改修: アイコン種別（/Name）を読み込む（Acrobat の「アイコン」プロパティ）
+        CommentIcon icon = CommentIcon.fromPdfName(
+                a.getCOSObject().getNameAsString(COSName.NAME));
         return new CommentAnnotation(a, toBounds(a.getRectangle()),
                 colorOf(a, CommentAnnotation.DEFAULT_COLOR),
                 orEmpty(a.getContents()),
                 orEmpty(markup.getTitlePopup()),
                 createdAt,
-                "resolved".equals(status) ? CommentStatus.RESOLVED : CommentStatus.OPEN);
+                "resolved".equals(status) ? CommentStatus.RESOLVED : CommentStatus.OPEN,
+                icon);
     }
 
     // -------------------------------------------------------------- FreeText

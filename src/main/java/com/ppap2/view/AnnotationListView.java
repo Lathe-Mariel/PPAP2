@@ -56,6 +56,7 @@ import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.Circle;
 import javafx.scene.shape.Line;
+import javafx.scene.shape.SVGPath;
 
 /**
  * annotation の一覧パネル（改修）。赤入れ一覧と作業一覧で共用する。
@@ -121,6 +122,8 @@ public final class AnnotationListView {
     private final FilteredList<Row> filtered;
     /** 作成者絞り込みのコンボボックス（赤入れ一覧・改修）。 */
     private final ComboBox<String> authorCombo = new ComboBox<>();
+    /** 作成者絞り込みのコンボボックスと「表示リンク」アイコンを並べる行（改修）。 */
+    private final HBox authorFilterRow = new HBox(4);
     /** 作成者絞り込みがONか（改修）。 */
     private final BooleanProperty authorSearchOn = new SimpleBooleanProperty(false);
     /** コンボボックスの項目を再構築中か（選択変更でフィルタを二重適用しない）。 */
@@ -234,16 +237,19 @@ public final class AnnotationListView {
         }
         Node headerArea;
         if (tabbedMode) {
-            // タイトル行の下に、タブとアイコンを同じコンテナへ並べる。
+            // 改修: 「×」閉じボタンはタイトル（赤入れ一覧）と同じ行の右端へ置き、
+            // 「作成者で絞り込み」「ポップアップノートを表示」のアイコンはその左に並べる。
+            // その下の行にはタブを置く。
             // （ポップアップノート表示・作成者検索は表示中のタブに作用する）
             VBox area = new VBox(2);
-            area.getChildren().add(titleLabel);
-            HBox controls = PanelHeader.closeRow(onClose);
-            controls.getChildren().add(0, buildTabs());
-            controls.getChildren().add(controls.getChildren().size() - 1,
-                    buildAuthorSearchToggle());
-            controls.getChildren().add(controls.getChildren().size() - 1,
-                    buildCommentToggle());
+            HBox titleRow = PanelHeader.titleRow(titleLabel, onClose);
+            int closeIndex = titleRow.getChildren().size() - 1;
+            titleRow.getChildren().add(closeIndex, buildAuthorSearchToggle());
+            titleRow.getChildren().add(closeIndex + 1, buildCommentToggle());
+            area.getChildren().add(titleRow);
+            HBox controls = new HBox(4);
+            controls.setAlignment(Pos.CENTER_LEFT);
+            controls.getChildren().add(buildTabs());
             area.getChildren().add(controls);
             headerArea = area;
         } else {
@@ -257,16 +263,20 @@ public final class AnnotationListView {
         // キーボード入力でも作成者名を指定できる（改修）
         authorCombo.setEditable(true);
         authorCombo.setPromptText("作成者名を入力または選択");
-        authorCombo.setVisible(false);
-        authorCombo.setManaged(false);
+        HBox.setHgrow(authorCombo, Priority.ALWAYS);
         authorCombo.getEditor().textProperty().addListener((o, ov, nv) -> {
             if (!updatingAuthorChoices) {
                 applyAuthorFilter();
             }
         });
+        // 改修: 表示リンクのアイコンは、作成者で絞り込むコンボボックスの右に置く
+        authorFilterRow.setAlignment(Pos.CENTER_LEFT);
+        authorFilterRow.getChildren().addAll(authorCombo, buildViewLinkToggle());
+        authorFilterRow.setVisible(false);
+        authorFilterRow.setManaged(false);
         root.getChildren().add(headerArea);
         if (tabbedMode) {
-            root.getChildren().add(authorCombo);
+            root.getChildren().add(authorFilterRow);
         }
         root.getChildren().add(list);
 
@@ -460,8 +470,9 @@ public final class AnnotationListView {
     /** 作成者絞り込みのON/OFFを反映する（改修）。 */
     private void setAuthorSearchActive(boolean active) {
         authorSearchOn.set(active);
-        authorCombo.setVisible(active);
-        authorCombo.setManaged(active);
+        // 表示リンクのアイコンもコンボボックスと同じ行で表示/非表示にする（改修）
+        authorFilterRow.setVisible(active);
+        authorFilterRow.setManaged(active);
         if (active) {
             refreshAuthorChoices();
             Platform.runLater(authorCombo::requestFocus);
@@ -520,12 +531,16 @@ public final class AnnotationListView {
         return selected;
     }
 
+    /** 作成者名の絞り込みが実際に効いているか（改修）。 */
+    private boolean isAuthorFilterActive() {
+        String query = authorCombo.getEditor().getText();
+        return authorSearchOn.get() && query != null && !query.strip().isEmpty()
+                && !ALL_EDITORS.equals(query.strip());
+    }
+
     /** コンボボックスの入力・選択で表示中のタブを絞り込む（改修）。 */
     private void applyAuthorFilter() {
-        String query = authorCombo.getEditor().getText();
-        String normalized = query == null ? "" : query.strip();
-        boolean active = authorSearchOn.get() && !normalized.isEmpty()
-                && !ALL_EDITORS.equals(normalized);
+        boolean active = isAuthorFilterActive();
         // 絞り込みで非表示になった行の選択解除を「一覧からの選択変更」として
         // PDF 側へ反映しない（PDF の選択はそのまま維持し、後段で表示行のみ同期する）
         syncing = true;
@@ -533,14 +548,71 @@ public final class AnnotationListView {
             if (!active) {
                 filtered.setPredicate(entry -> true);
             } else {
-                String lower = normalized.toLowerCase(java.util.Locale.ROOT);
+                String lower = authorCombo.getEditor().getText().strip()
+                        .toLowerCase(java.util.Locale.ROOT);
                 filtered.setPredicate(row -> MainViewModel.entryAuthor(row.annotation())
                         .strip().toLowerCase(java.util.Locale.ROOT).contains(lower));
             }
         } finally {
             syncing = false;
         }
+        updateViewLinkVisibility();
         scheduleSyncSelection();
+    }
+
+    /**
+     * 「表示リンク」の状態を PDF ビューワへ反映する（改修）。
+     *
+     * <p>ON かつ作成者で絞り込んでいる場合、PDF ビューワには表示中の行に
+     * 含まれるアノテーションだけを表示する。OFF・絞り込みなしのときは
+     * すべて表示する。対象は表示中のタブのレイヤ（編集／参照／AI校正）。</p>
+     */
+    private void updateViewLinkVisibility() {
+        if (!tabbedMode || !vm.isRedlineViewLink() || !isAuthorFilterActive()) {
+            vm.clearRedlineVisibleAnnotations();
+            return;
+        }
+        List<PdfAnnotationObject> visible = new ArrayList<>();
+        for (Row row : filtered) {
+            visible.addAll(row.members());
+        }
+        // 表示中のタブのレイヤだけを制限し、他のレイヤは全表示に戻す
+        vm.clearRedlineVisibleAnnotations();
+        switch (activeTab) {
+            case EDIT -> vm.setEditVisibleAnnotations(visible);
+            case REFERENCE -> vm.setReferenceVisibleAnnotations(visible);
+            case AI -> vm.setAiVisibleAnnotations(visible);
+        }
+    }
+
+    /**
+     * 「表示リンク」トグルアイコン（改修）。
+     * 赤入れ一覧の絞り込み結果だけを PDF ビューワに表示するかを切り替える。
+     */
+    private ToggleButton buildViewLinkToggle() {
+        SVGPath icon = new SVGPath();
+        icon.setContent("M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5"
+                + "s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1z"
+                + "M8 13h8v-2H8v2z"
+                + "M17 7h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4"
+                + "c2.76 0 5-2.24 5-5s-2.24-5-5-5z");
+        icon.getStyleClass().add("annotation-view-link-icon");
+        icon.setScaleX(0.66);
+        icon.setScaleY(0.66);
+        icon.setMouseTransparent(true);
+        ToggleButton toggle = new ToggleButton();
+        toggle.setGraphic(icon);
+        toggle.getStyleClass().add("panel-icon-button");
+        toggle.setFocusTraversable(false);
+        toggle.setTooltip(new Tooltip(
+                "表示リンク：絞り込んだ項目だけをPDFビューワに表示"));
+        toggle.setSelected(vm.isRedlineViewLink());
+        toggle.selectedProperty().addListener((o, ov, nv) -> {
+            vm.setRedlineViewLink(nv);
+            // ON/OFF を即座に反映する（OFF のときは全表示へ戻る）
+            applyAuthorFilter();
+        });
+        return toggle;
     }
 
     /** 可変高さセルの再計算のため、末尾までスクロールして先頭（元の位置）へ戻す。 */

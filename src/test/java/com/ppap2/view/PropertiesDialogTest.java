@@ -19,10 +19,14 @@ package com.ppap2.view;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import com.ppap2.model.CommentAnnotation;
+import com.ppap2.model.CommentIcon;
+import com.ppap2.model.CommentStatus;
 import com.ppap2.model.HighlightAnnotation;
 import com.ppap2.model.LineAnnotation;
 import com.ppap2.model.LineEnding;
@@ -59,6 +63,22 @@ class PropertiesDialogTest {
         assertEquals("1行", valueOf(rows, "行数"));
         assertEquals("1.0pt", valueOf(rows, "線幅"));
         assertEquals("100%", valueOf(rows, "不透明度"));
+    }
+
+    @Test
+    void commentRowsShowIconType() {
+        CommentAnnotation comment = new CommentAnnotation(
+                new Rectangle2D(72, 700, 22, 22), "本文", "編集者",
+                LocalDateTime.of(2026, 1, 15, 10, 30), CommentStatus.OPEN,
+                Color.rgb(220, 40, 40), CommentIcon.NOTE);
+
+        List<String[]> rows = PropertiesDialog.rows(comment, null);
+
+        assertEquals("コメント", valueOf(rows, "種類"));
+        assertEquals("Text", valueOf(rows, "PDF種別"));
+        assertEquals("ノート", valueOf(rows, "アイコン"),
+                "Acrobat の「アイコン」プロパティに合わせた種別名を表示する");
+        assertEquals("本文", valueOf(rows, "本文"));
     }
 
     @Test
