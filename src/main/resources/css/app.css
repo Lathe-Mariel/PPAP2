@@ -92,6 +92,17 @@
     -fx-background-color: #56595c;
 }
 
+/* 文書未読込時のビューア背景（改修）。スクロールペインを透明にし、
+   ルート直下の背景レイヤー（暗いグレー＋petalinux_1C.png）を見せる。 */
+.pdf-scroll:nodocument,
+.pdf-scroll:nodocument > .viewport {
+    -fx-background-color: transparent;
+}
+
+.pdf-empty-background {
+    -fx-background-color: #56595c;
+}
+
 .pdf-content-holder {
     -fx-padding: 0;
 }

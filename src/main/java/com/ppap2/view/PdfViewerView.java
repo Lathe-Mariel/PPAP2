@@ -35,6 +35,7 @@ import com.ppap2.viewmodel.TextSelectionViewModel;
 import com.ppap2.viewmodel.ViewerState;
 
 import javafx.application.Platform;
+import javafx.css.PseudoClass;
 import javafx.geometry.Bounds;
 import javafx.geometry.Orientation;
 import javafx.geometry.Point2D;
@@ -52,6 +53,8 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextFormatter;
 import javafx.scene.control.Tooltip;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
@@ -83,6 +86,12 @@ public final class PdfViewerView {
     private static final double PANEL_BOTTOM_GAP = 4;
     /** フローティングパネルの幅（ビューア幅に対する比率）。 */
     private static final double PANEL_WIDTH_RATIO = 0.8;
+    /** 文書未読込（背景画像を表示する）状態を表す疑似クラス（改修）。 */
+    private static final PseudoClass NO_DOCUMENT = PseudoClass.getPseudoClass("nodocument");
+    /** 未読込時の背景画像の表示倍率（ビューア寸法に対する比率・改修）。 */
+    private static final double EMPTY_IMAGE_RATIO = 0.7;
+    /** 未読込時の背景画像の不透明度（改修）。 */
+    private static final double EMPTY_IMAGE_OPACITY = 0.5;
 
     private final MainViewModel mainVm;
     private final PdfViewerViewModel vm;
@@ -93,6 +102,10 @@ public final class PdfViewerView {
     private final ScrollPane scrollPane;
     private final StackPane content;
     private final Label emptyLabel;
+    /** 文書未読込時にビューア背景として表示する画像レイヤー（改修）。 */
+    private final Region emptyBackground;
+    /** 背景画像そのもの（表示倍率・不透明度を個別に制御する・改修）。 */
+    private final ImageView emptyImage;
     private final PageLayoutEngine engine;
     /** このビューア専用のページ選択・ズームのフローティングパネル。 */
     private final FloatingPanelView floatingPanel;
@@ -157,6 +170,19 @@ public final class PdfViewerView {
         emptyLabel.getStyleClass().add("empty-label");
         content.getChildren().add(emptyLabel);
 
+        // 文書未読込時の背景（改修）。ルート直下でスクロールペインの背面に敷き、
+        // 未読込の間だけスクロールペインを透明にする（app.css 参照）。
+        // 画像は暗い背景の上に 50% の不透明度・70% の大きさ（アスペクト比維持）で置く。
+        emptyBackground = new Region();
+        emptyBackground.getStyleClass().add("pdf-empty-background");
+        emptyBackground.setMouseTransparent(true);
+        emptyImage = new ImageView(new Image(
+                PdfViewerView.class.getResourceAsStream("/image/petalinux_1C.png")));
+        emptyImage.setPreserveRatio(true);
+        emptyImage.setSmooth(true);
+        emptyImage.setOpacity(EMPTY_IMAGE_OPACITY);
+        emptyImage.setMouseTransparent(true);
+
         scrollPane = new ScrollPane(content);
         scrollPane.getStyleClass().add("pdf-scroll");
         scrollPane.setFitToWidth(false);
@@ -202,7 +228,13 @@ public final class PdfViewerView {
         panelRegion.setMinHeight(PANEL_HEIGHT);
         panelRegion.setMaxHeight(PANEL_HEIGHT);
 
-        root = new StackPane(scrollPane, floatingPanel.getNode());
+        root = new StackPane(emptyBackground, emptyImage, scrollPane,
+                floatingPanel.getNode());
+        // 背景画像はビューアの 70% の枠に収まるよう（アスペクト比維持）縮尺する
+        emptyImage.fitWidthProperty().bind(
+                root.widthProperty().multiply(EMPTY_IMAGE_RATIO));
+        emptyImage.fitHeightProperty().bind(
+                root.heightProperty().multiply(EMPTY_IMAGE_RATIO));
         StackPane.setAlignment(floatingPanel.getNode(), Pos.BOTTOM_CENTER);
         panelRegion.setMaxWidth(Region.USE_PREF_SIZE);
         panelRegion.prefWidthProperty().bind(
@@ -214,6 +246,8 @@ public final class PdfViewerView {
         installFloatingPanel();
         installListeners();
         installInputHandlers();
+        // 起動直後（未読込）から背景画像を表示する（改修）
+        updateEmptyState(vm.getDocument() == null);
     }
 
     public Node getNode() {
@@ -434,8 +468,7 @@ public final class PdfViewerView {
 
     private void installListeners() {
         vm.documentProperty().addListener((o, ov, nv) -> {
-            emptyLabel.setVisible(nv == null);
-            emptyLabel.setManaged(nv == null);
+            updateEmptyState(nv == null);
             engine.setDocument(nv);
             Platform.runLater(this::updateVisibleAndTrack);
         });
@@ -525,6 +558,22 @@ public final class PdfViewerView {
         });
         // AI校正結果・参照オーバレイの表示は AnnotationOverlayController が
         // 各ページのレイヤーへ反映する（改修）
+    }
+
+    /**
+     * 文書未読込状態の見た目を切り替える（改修）。
+     *
+     * <p>未読込の間は背景画像レイヤーを表示し、スクロールペインを透明にして
+     * その画像を見せる（{@code :nodocument}）。読込後は通常のグレー背景へ戻す。</p>
+     */
+    private void updateEmptyState(boolean empty) {
+        emptyLabel.setVisible(empty);
+        emptyLabel.setManaged(empty);
+        emptyBackground.setVisible(empty);
+        emptyBackground.setManaged(empty);
+        emptyImage.setVisible(empty);
+        emptyImage.setManaged(empty);
+        scrollPane.pseudoClassStateChanged(NO_DOCUMENT, empty);
     }
 
     private void handlePageChange(int page1based) {
