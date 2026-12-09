@@ -76,11 +76,11 @@ class InkResizeRoundTripTest {
     }
 
     private static void save(PdfDocument doc, Path file) throws IOException {
-        doc.getLock().writeLock().lock();
+        doc.getLock().lock();
         try {
             new PdfAnnotationWriter(doc.getPdDocument()).apply(doc);
         } finally {
-            doc.getLock().writeLock().unlock();
+            doc.getLock().unlock();
         }
         new PdfBoxDocumentAdapter().save(doc, file);
         PdfAnnotationWriter.markAllClean(doc);

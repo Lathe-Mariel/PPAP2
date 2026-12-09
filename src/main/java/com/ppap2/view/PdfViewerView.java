@@ -34,6 +34,7 @@ import com.ppap2.viewmodel.PdfViewerViewModel;
 import com.ppap2.viewmodel.TextSelectionViewModel;
 import com.ppap2.viewmodel.ViewerState;
 
+import javafx.animation.AnimationTimer;
 import javafx.application.Platform;
 import javafx.css.PseudoClass;
 import javafx.geometry.Bounds;
@@ -77,7 +78,19 @@ import javafx.util.StringConverter;
  */
 public final class PdfViewerView {
 
+    /** ホイール1ノッチあたりのズーム倍率。 */
     private static final double ZOOM_WHEEL_FACTOR = 1.1;
+    /** ホイール1ノッチ分の deltaY（Windows）。トラックパッドの微小デルタを比例配分する。 */
+    private static final double ZOOM_WHEEL_DELTA_UNIT = 40.0;
+    /** 1イベントで適用する最大ノッチ数（加速付きホイールの大ジャンプを抑える）。 */
+    private static final double ZOOM_WHEEL_MAX_NOTCHES = 2.0;
+    /**
+     * ホイールズームの平滑化時定数（秒）。フレームごとに目標値へ指数的に近づける。
+     * 小さすぎるとカクつき、大きすぎると追従が遅れる。
+     */
+    private static final double ZOOM_SMOOTH_TAU = 0.07;
+    /** 平滑化を終了するズーム比の差（目標に対する相対値）。 */
+    private static final double ZOOM_SMOOTH_EPSILON = 0.0015;
     /** ズームのプリセット倍率。 */
     private static final double[] ZOOM_PRESETS = {0.25, 0.5, 1.0, 1.5, 2.0, 4.0};
     /** フローティングパネルの高さ（px）。 */
@@ -134,6 +147,28 @@ public final class PdfViewerView {
     private boolean pageTrackSuppressed;
     /** ズーム変更の通し番号（追跡抑止の解除判定用）。 */
     private long zoomSequence;
+    /** ホイールズームの目標倍率（アニメーション中は現在値より先を行く）。 */
+    private double smoothZoomTarget = 1.0;
+    /** ホイールズームで固定するマウス位置のアンカー（最新のイベント位置）。 */
+    private ZoomAnchor smoothZoomAnchor;
+    /** 前フレームで適用したズームのアンカー補正待ち（次フレーム先頭で適用）。 */
+    private ZoomAnchor pendingZoomAnchor;
+    /** アンカー補正待ちを登録した時点のスクロール通し番号（取消判定用）。 */
+    private long pendingZoomScrollStamp;
+    /** ホイールズームの平滑化アニメーション中か。 */
+    private boolean smoothZoomAnimating;
+    /** 平滑化アニメーション中はラスタ再生成を抑止する（最後にまとめて要求）。 */
+    private boolean zoomRasterSuppressed;
+    /** アニメーションのフレーム時刻（ナノ秒）。 */
+    private long smoothZoomFrameNanos;
+    /** AnimationTimer が起動中か（start の多重呼び出し防止）。 */
+    private boolean smoothZoomTimerRunning;
+    private final AnimationTimer smoothZoomTimer = new AnimationTimer() {
+        @Override
+        public void handle(long now) {
+            handleSmoothZoomFrame(now);
+        }
+    };
     /** プログラムによるページスクロール直後の追跡抑止（改修）。 */
     private boolean pageScrollSettling;
     private long pageScrollSeq;
@@ -715,14 +750,21 @@ public final class PdfViewerView {
         if (doc == null || node == null) {
             return;
         }
-        // annotation オーバーレイの管理コントローラを実体化する
+        // annotation オーバレイの管理コントローラを実体化する
         if (node.getOverlayController() == null) {
             node.setOverlayController(new AnnotationOverlayController(this, node));
+        }
+        // ホイールズーム中は中間倍率のラスタを作らず、最後にまとめて要求する
+        // （既存画像は ImageView が現在の表示寸法へ拡大縮小する）
+        if (zoomRasterSuppressed) {
+            return;
         }
         int pageIndex = slot.pageIndex;
         float scale = PageRenderCache.renderScaleFor(state.getZoom());
         mainVm.getRenderCache().requestRender(doc, pageIndex, scale, img -> {
-            if (slot.node == node) {
+            // 要求後にズームが変わっていたら、古い倍率の画像を適用しない
+            if (slot.node == node
+                    && PageRenderCache.renderScaleFor(state.getZoom()) == scale) {
                 node.setImage(img);
             }
         });
@@ -871,23 +913,31 @@ public final class PdfViewerView {
             Point2D user = displayDeltaToUser(dx * step, dy * step, page);
             mainVm.getAnnotations().move(selection, user.getX(), user.getY());
         });
-        // Ctrl+ホイール: 上回転で拡大・下回転で縮小。マウス位置をズームの中心とする
+        // Ctrl+ホイール: 上回転で拡大・下回転で縮小。マウス位置をズームの中心とする。
+        // イベントごとに即時反映すると、高解像度ホイール・トラックパッドで
+        // レイアウトとラスタ再生成が連続してカクつくため、目標倍率へ
+        // フレーム単位で平滑化する（アニメーション中はラスタ再生成を抑止）。
         scrollPane.addEventFilter(ScrollEvent.SCROLL, e -> {
             if (!e.isControlDown()) {
                 return;
             }
             e.consume();
-            double current = state.getZoom();
-            double next = e.getDeltaY() > 0 ? current * ZOOM_WHEEL_FACTOR
-                    : current / ZOOM_WHEEL_FACTOR;
-            ZoomAnchor anchor = captureZoomAnchor(e.getSceneX(), e.getSceneY());
-            anchoredZoomChange = true;
-            try {
-                vm.setZoom(next, state);
-            } finally {
-                anchoredZoomChange = false;
+            double delta = e.getDeltaY();
+            if (delta == 0) {
+                return;
             }
-            applyZoomAnchorLater(anchor);
+            // 1ノッチ=deltaY 40 を基準に、トラックパッドの微小デルタも比例配分する
+            double notches = Math.max(-ZOOM_WHEEL_MAX_NOTCHES,
+                    Math.min(ZOOM_WHEEL_MAX_NOTCHES, delta / ZOOM_WHEEL_DELTA_UNIT));
+            double base = smoothZoomAnimating ? smoothZoomTarget : state.getZoom();
+            double next = base * Math.pow(ZOOM_WHEEL_FACTOR, notches);
+            smoothZoomTarget = clampZoom(next);
+            smoothZoomAnchor = captureZoomAnchor(e.getSceneX(), e.getSceneY());
+            // 上限・下限に達して変化しない場合はアニメーションを起こさない
+            if (!smoothZoomAnimating && smoothZoomTarget == state.getZoom()) {
+                return;
+            }
+            startSmoothZoom();
         });
         // ピンチズーム: ジェスチャ開始位置をズームの中心とする
         scrollPane.addEventFilter(ZoomEvent.ZOOM_STARTED, e ->
@@ -1139,33 +1189,11 @@ public final class PdfViewerView {
         long scrollStamp = stateScrollStamp;
         applyWhenZoomLayoutSettled(0, () -> {
             try {
-                // モデル由来のスクロール設定、文書差し替え、スロット再構築
-                // （ページ編集・表示方式変更）があった場合は補正しない
-                if (anchor == null || stateScrollStamp != scrollStamp
-                        || vm.getDocument() != anchor.docAtCapture
-                        || engine.findSlot(anchor.slot.pageIndex) != anchor.slot) {
+                // モデル由来のスクロール設定があった場合は補正しない
+                if (stateScrollStamp != scrollStamp) {
                     return;
                 }
-                double zoom = state.getZoom();
-                Bounds engineBounds = engine.getBoundsInParent();
-                // アンカーの文書上の位置の、ズーム後のコンテンツ座標
-                double targetX = engineBounds.getMinX() + anchor.slot.x + anchor.pageX * zoom;
-                double targetY = engineBounds.getMinY() + anchor.slot.y + anchor.pageY * zoom;
-                Bounds viewport = scrollPane.getViewportBounds();
-                double viewW = viewport == null ? scrollPane.getWidth() : viewport.getWidth();
-                double viewH = viewport == null ? scrollPane.getHeight() : viewport.getHeight();
-                double maxW = Math.max(0, content.getWidth() - viewW);
-                double maxH = Math.max(0, content.getHeight() - viewH);
-                double scrollX = targetX - anchor.viewportAnchorX;
-                double scrollY = targetY - anchor.viewportAnchorY;
-                scrollChangeFromState = true;
-                try {
-                    scrollPane.setHvalue(maxW <= 0 ? 0 : clamp01(scrollX / maxW));
-                    scrollPane.setVvalue(maxH <= 0 ? 0 : clamp01(scrollY / maxH));
-                } finally {
-                    scrollChangeFromState = false;
-                }
-                updateVisible();
+                applyZoomAnchorNow(anchor);
             } finally {
                 // この補正以降に新たなズーム変更がなければ現在ページ追跡を再開する
                 Platform.runLater(() -> {
@@ -1175,6 +1203,126 @@ public final class PdfViewerView {
                 });
             }
         });
+    }
+
+    /**
+     * 現在のレイアウトを使って、ズーム前のマウス位置（アンカー）が同じ画面位置に
+     * 留まるようスクロール値を設定する。
+     */
+    private void applyZoomAnchorNow(ZoomAnchor anchor) {
+        // 文書差し替え、スロット再構築（ページ編集・表示方式変更）があった場合は補正しない
+        if (anchor == null
+                || vm.getDocument() != anchor.docAtCapture
+                || engine.findSlot(anchor.slot.pageIndex) != anchor.slot) {
+            return;
+        }
+        double zoom = state.getZoom();
+        Bounds engineBounds = engine.getBoundsInParent();
+        // アンカーの文書上の位置の、ズーム後のコンテンツ座標
+        double targetX = engineBounds.getMinX() + anchor.slot.x + anchor.pageX * zoom;
+        double targetY = engineBounds.getMinY() + anchor.slot.y + anchor.pageY * zoom;
+        Bounds viewport = scrollPane.getViewportBounds();
+        double viewW = viewport == null ? scrollPane.getWidth() : viewport.getWidth();
+        double viewH = viewport == null ? scrollPane.getHeight() : viewport.getHeight();
+        double maxW = Math.max(0, content.getWidth() - viewW);
+        double maxH = Math.max(0, content.getHeight() - viewH);
+        double scrollX = targetX - anchor.viewportAnchorX;
+        double scrollY = targetY - anchor.viewportAnchorY;
+        scrollChangeFromState = true;
+        try {
+            scrollPane.setHvalue(maxW <= 0 ? 0 : clamp01(scrollX / maxW));
+            scrollPane.setVvalue(maxH <= 0 ? 0 : clamp01(scrollY / maxH));
+        } finally {
+            scrollChangeFromState = false;
+        }
+        updateVisible();
+    }
+
+    // ------------------------------------------------------- smooth wheel zoom
+
+    /** Ctrl+ホイールの平滑化ズームを開始する（実行中なら目標の更新のみ）。 */
+    private void startSmoothZoom() {
+        smoothZoomAnimating = true;
+        // 既にアニメーション中ならフレーム時刻は維持する（イベント毎に dt を
+        // リセットすると、連続ホイール中にほぼ進まなくなる）
+        if (!smoothZoomTimerRunning) {
+            smoothZoomFrameNanos = 0;
+            smoothZoomTimerRunning = true;
+            smoothZoomTimer.start();
+        }
+    }
+
+    /**
+     * 平滑化ズームの1フレーム。
+     *
+     * <p>パルス先頭では前パルスのレイアウトが確定済みなので、まず前フレームで
+     * 適用したズームのアンカー補正を行い、その後に次フレームのズームを適用する。
+     * これにより Platform.runLater を多重に積まず、1フレーム1回で補正できる。</p>
+     */
+    private void handleSmoothZoomFrame(long now) {
+        ZoomAnchor pending = pendingZoomAnchor;
+        pendingZoomAnchor = null;
+        if (pending != null && stateScrollStamp == pendingZoomScrollStamp) {
+            applyZoomAnchorNow(pending);
+        }
+        if (!smoothZoomAnimating) {
+            stopSmoothZoomTimer();
+            return;
+        }
+        if (smoothZoomFrameNanos == 0) {
+            smoothZoomFrameNanos = now;
+        }
+        double dt = Math.min(0.05, Math.max(0.001,
+                (now - smoothZoomFrameNanos) / 1_000_000_000.0));
+        smoothZoomFrameNanos = now;
+
+        double current = state.getZoom();
+        double target = smoothZoomTarget;
+        double diff = target - current;
+        boolean done = Math.abs(diff) <= ZOOM_SMOOTH_EPSILON * Math.max(0.5, target);
+        double next = done
+                ? target
+                : current + diff * (1 - Math.exp(-dt / ZOOM_SMOOTH_TAU));
+
+        // アニメーション中はラスタ再生成を抑止し（既存画像を拡大縮小表示）、
+        // 最終フレームだけ最終倍率での再生成を要求する
+        zoomRasterSuppressed = !done;
+        anchoredZoomChange = true;
+        try {
+            vm.setZoom(next, state);
+        } finally {
+            anchoredZoomChange = false;
+            zoomRasterSuppressed = false;
+        }
+        if (done) {
+            smoothZoomAnimating = false;
+        }
+        // 今回適用したズームの補正は、次フレーム先頭（レイアウト確定後）に行う
+        pendingZoomAnchor = smoothZoomAnchor;
+        pendingZoomScrollStamp = stateScrollStamp;
+    }
+
+    /** 平滑化ズームのタイマーを止め、現在ページ追跡を再開する。 */
+    private void stopSmoothZoomTimer() {
+        if (smoothZoomTimerRunning) {
+            smoothZoomTimer.stop();
+            smoothZoomTimerRunning = false;
+        }
+        smoothZoomFrameNanos = 0;
+        pendingZoomAnchor = null;
+        long seq = zoomSequence;
+        Platform.runLater(() -> {
+            if (zoomSequence == seq) {
+                pageTrackSuppressed = false;
+                // ズーム後のスクロール位置で現在ページ表示を追い直す
+                updateVisibleAndTrack();
+            }
+        });
+    }
+
+    private static double clampZoom(double zoom) {
+        return Math.max(PdfViewerViewModel.MIN_ZOOM,
+                Math.min(PdfViewerViewModel.MAX_ZOOM, zoom));
     }
 
     /**

@@ -56,7 +56,7 @@ public final class DuplicatePagesCommand implements PageEditCommand {
 
     @Override
     public void execute() {
-        doc.getLock().writeLock().lock();
+        doc.getLock().lock();
         try {
             if (duplicates.isEmpty()) {
                 createDuplicates();
@@ -74,7 +74,7 @@ public final class DuplicatePagesCommand implements PageEditCommand {
                 doc.insertPage(position, wrapper);
             }
         } finally {
-            doc.getLock().writeLock().unlock();
+            doc.getLock().unlock();
         }
     }
 
@@ -97,14 +97,14 @@ public final class DuplicatePagesCommand implements PageEditCommand {
 
     @Override
     public void undo() {
-        doc.getLock().writeLock().lock();
+        doc.getLock().lock();
         try {
             // 降順に除去する（dup k の位置は pageIndices.get(k) + 1 + k）
             for (int k = wrappers.size() - 1; k >= 0; k--) {
                 doc.removePage(pageIndices.get(k) + 1 + k);
             }
         } finally {
-            doc.getLock().writeLock().unlock();
+            doc.getLock().unlock();
         }
     }
 

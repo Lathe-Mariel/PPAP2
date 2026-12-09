@@ -153,12 +153,12 @@ public final class TextMemoNode extends AnnotationNode {
         Image image;
         PdfDocument owner = page.getOwner();
         if (owner != null) {
-            owner.getLock().readLock().lock();
+            owner.getLock().lock();
             try {
                 image = APPEARANCE_RENDERER.render(original, page.getRotation(),
                         APPEARANCE_RENDER_SCALE);
             } finally {
-                owner.getLock().readLock().unlock();
+                owner.getLock().unlock();
             }
         } else {
             image = APPEARANCE_RENDERER.render(original, page.getRotation(),

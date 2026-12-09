@@ -23,6 +23,7 @@ import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.input.ScrollEvent;
 import javafx.scene.layout.Pane;
+import javafx.scene.shape.Rectangle;
 import javafx.scene.transform.Scale;
 
 /**
@@ -51,6 +52,18 @@ public final class PageNode extends Pane {
     private final Scale referenceOverlayScale = new Scale(1, 1);
     /** AI校正レイヤーの倍率（注釈レイヤーと独立して扱う・改修）。 */
     private final Scale aiOverlayScale = new Scale(1, 1);
+    /**
+     * 各オーバレイをページ範囲へ切り抜くクリップ（表示空間のPDFポイント）。
+     *
+     * <p>ページ外の座標を持つ annotation（他ツールが書き込んだ不正な /Rect 等）
+     * があると、その子ノードの分だけ PageNode のジオメトリ境界が隣のページ側へ
+     * 広がる。PageNode は背景付き Region で pickOnBounds が既定 true のため、
+     * 隣のページのクリックを吸って選択できなくなる。クリップでページ外の描画と
+     * 当たり判定を抑止する。</p>
+     */
+    private final Rectangle annotationClip = new Rectangle();
+    private final Rectangle referenceClip = new Rectangle();
+    private final Rectangle aiReviewClip = new Rectangle();
 
     /** annotation 表示・操作の管理（スロット実体化時に設定される）。 */
     private AnnotationOverlayController overlayController;
@@ -66,6 +79,9 @@ public final class PageNode extends Pane {
         referenceOverlay.getTransforms().add(referenceOverlayScale);
         // AI校正結果は参照オーバレイより前面に重ねる。透過ウィンドウの操作を受ける（改修）
         aiReviewOverlay.getTransforms().add(aiOverlayScale);
+        annotationOverlay.setClip(annotationClip);
+        referenceOverlay.setClip(referenceClip);
+        aiReviewOverlay.setClip(aiReviewClip);
         getChildren().addAll(imageView, annotationOverlay, referenceOverlay,
                 aiReviewOverlay);
         // ペンタブレット・タッチのドラッグ（直接操作ジェスチャ）によるスクロール
@@ -85,11 +101,19 @@ public final class PageNode extends Pane {
 
     /** ズームに合わせて表示サイズを更新する。 */
     public void updateSize(double zoom) {
-        double w = page.getDisplayWidth() * zoom;
-        double h = page.getDisplayHeight() * zoom;
+        double displayW = page.getDisplayWidth();
+        double displayH = page.getDisplayHeight();
+        double w = displayW * zoom;
+        double h = displayH * zoom;
         setPrefSize(w, h);
         imageView.setFitWidth(w);
         imageView.setFitHeight(h);
+        // クリップはオーバレイのローカル座標系（表示空間のPDFポイント）で指定する
+        for (Rectangle clip : new Rectangle[]{
+                annotationClip, referenceClip, aiReviewClip}) {
+            clip.setWidth(displayW);
+            clip.setHeight(displayH);
+        }
         overlayScale.setX(zoom);
         overlayScale.setY(zoom);
         referenceOverlayScale.setX(zoom);

@@ -74,11 +74,11 @@ public final class UnsupportedAnnotationNode extends AnnotationNode {
         // 元文書のオブジェクトを読み取るため、レンダリングと同様に読み取り排他へ従う
         PdfDocument owner = page.getOwner();
         if (owner != null) {
-            owner.getLock().readLock().lock();
+            owner.getLock().lock();
             try {
                 image = APPEARANCE_RENDERER.render(original, page.getRotation());
             } finally {
-                owner.getLock().readLock().unlock();
+                owner.getLock().unlock();
             }
         } else {
             image = APPEARANCE_RENDERER.render(original, page.getRotation());

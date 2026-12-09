@@ -72,11 +72,11 @@ class TextMemoOutlineAppearanceTest {
                     new Rectangle2D(80, 640, 200, 30),
                     "これは日本語テキストメモのテストです",
                     Color.rgb(220, 40, 40), TextMemoAnnotation.FONT_GOTHIC, 12f));
-            doc.getLock().writeLock().lock();
+            doc.getLock().lock();
             try {
                 new PdfAnnotationWriter(doc.getPdDocument()).apply(doc);
             } finally {
-                doc.getLock().writeLock().unlock();
+                doc.getLock().unlock();
             }
             new PdfBoxDocumentAdapter().save(doc, saved);
             PdfAnnotationWriter.markAllClean(doc);
@@ -113,11 +113,11 @@ class TextMemoOutlineAppearanceTest {
             doc.getPage(0).getAnnotations().add(new TextMemoAnnotation(
                     new Rectangle2D(80, 640, 200, 30), "", Color.rgb(220, 40, 40),
                     TextMemoAnnotation.FONT_GOTHIC, 12f));
-            doc.getLock().writeLock().lock();
+            doc.getLock().lock();
             try {
                 new PdfAnnotationWriter(doc.getPdDocument()).apply(doc);
             } finally {
-                doc.getLock().writeLock().unlock();
+                doc.getLock().unlock();
             }
             new PdfBoxDocumentAdapter().save(doc, saved);
             PdfAnnotationWriter.markAllClean(doc);
@@ -151,12 +151,12 @@ class TextMemoOutlineAppearanceTest {
             doc.getPage(0).getPdPage().getAnnotations().add(old);
 
             new PdfAnnotationReader().read(doc);
-            doc.getLock().writeLock().lock();
+            doc.getLock().lock();
             try {
                 // 編集なしでも PPAP2 製メモは outline へ再生成される
                 new PdfAnnotationWriter(doc.getPdDocument()).apply(doc);
             } finally {
-                doc.getLock().writeLock().unlock();
+                doc.getLock().unlock();
             }
             new PdfBoxDocumentAdapter().save(doc, saved);
             PdfAnnotationWriter.markAllClean(doc);
@@ -190,11 +190,11 @@ class TextMemoOutlineAppearanceTest {
             doc.getPage(0).getAnnotations().add(new TextMemoAnnotation(
                     new Rectangle2D(80, 600, 80, 200), longText,
                     Color.rgb(220, 40, 40), TextMemoAnnotation.FONT_GOTHIC, 10f));
-            doc.getLock().writeLock().lock();
+            doc.getLock().lock();
             try {
                 new PdfAnnotationWriter(doc.getPdDocument()).apply(doc);
             } finally {
-                doc.getLock().writeLock().unlock();
+                doc.getLock().unlock();
             }
             new PdfBoxDocumentAdapter().save(doc, saved);
             PdfAnnotationWriter.markAllClean(doc);
@@ -234,11 +234,11 @@ class TextMemoOutlineAppearanceTest {
                     new Rectangle2D(80, 600, 80, 30), longText,
                     Color.rgb(220, 40, 40), TextMemoAnnotation.FONT_GOTHIC, 10f);
             doc.getPage(0).getAnnotations().add(memo);
-            doc.getLock().writeLock().lock();
+            doc.getLock().lock();
             try {
                 new PdfAnnotationWriter(doc.getPdDocument()).apply(doc);
             } finally {
-                doc.getLock().writeLock().unlock();
+                doc.getLock().unlock();
             }
             assertTrue(memo.getBounds().getHeight() > 30,
                     "本文が収まるよう枠の高さが広がる: " + memo.getBounds());
@@ -269,11 +269,11 @@ class TextMemoOutlineAppearanceTest {
             doc.getPage(0).getAnnotations().add(new TextMemoAnnotation(
                     new Rectangle2D(80, 600, 200, 100), "一行目\r二行目\r\n三行目",
                     Color.rgb(30, 90, 220), TextMemoAnnotation.FONT_GOTHIC, 12f));
-            doc.getLock().writeLock().lock();
+            doc.getLock().lock();
             try {
                 new PdfAnnotationWriter(doc.getPdDocument()).apply(doc);
             } finally {
-                doc.getLock().writeLock().unlock();
+                doc.getLock().unlock();
             }
             new PdfBoxDocumentAdapter().save(doc, saved);
             PdfAnnotationWriter.markAllClean(doc);

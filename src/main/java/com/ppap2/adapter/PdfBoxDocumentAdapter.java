@@ -49,7 +49,9 @@ import com.ppap2.model.PdfDocument;
 /**
  * PDFBox とモデルを繋ぐアダプタ。
  *
- * <p>レンダリングは read ロック、保存は write ロックで文書操作と排他する。
+ * <p>レンダリング・保存・テキスト抽出など {@link PDDocument} へのアクセスは
+ * すべて {@link PdfDocument#getLock()} の排他ロックで直列化する（PDFBox は
+ * 同一文書の並行読み取りにも対応していないため）。
  * annotation の保存時の温存・再生成は PdfAnnotationWriter が担当する。</p>
  */
 public final class PdfBoxDocumentAdapter {
@@ -75,7 +77,7 @@ public final class PdfBoxDocumentAdapter {
      * （＝未編集annotationの変更）するのを防ぐ。</p>
      */
     public BufferedImage renderPage(PdfDocument doc, int pageIndex, float scale) throws IOException {
-        doc.getLock().readLock().lock();
+        doc.getLock().lock();
         try {
             if (pageIndex < 0 || pageIndex >= doc.getPageCount()) {
                 return null;
@@ -85,7 +87,7 @@ public final class PdfBoxDocumentAdapter {
             renderer.setAnnotationsFilter(annotation -> false);
             return renderer.renderImage(pageIndex, scale, ImageType.RGB);
         } finally {
-            doc.getLock().readLock().unlock();
+            doc.getLock().unlock();
         }
     }
 
@@ -104,7 +106,7 @@ public final class PdfBoxDocumentAdapter {
      * @return 修復した壊れた埋め込みフォントの数（0 = 修復不要）
      */
     public int save(PdfDocument doc, Path path) throws IOException {
-        doc.getLock().writeLock().lock();
+        doc.getLock().lock();
         Path temp = null;
         try {
             int repaired = repairBrokenEmbeddedFonts(doc.getPdDocument());
@@ -122,7 +124,7 @@ public final class PdfBoxDocumentAdapter {
                     // 一時ファイルの削除失敗は無視（保存自体の成否には影響しない）
                 }
             }
-            doc.getLock().writeLock().unlock();
+            doc.getLock().unlock();
         }
     }
 
@@ -139,11 +141,11 @@ public final class PdfBoxDocumentAdapter {
      * 内容は変更されない。</p>
      */
     public void saveSnapshot(PdfDocument doc, Path target) throws IOException {
-        doc.getLock().writeLock().lock();
+        doc.getLock().lock();
         try {
             doc.getPdDocument().save(target.toFile());
         } finally {
-            doc.getLock().writeLock().unlock();
+            doc.getLock().unlock();
         }
     }
 

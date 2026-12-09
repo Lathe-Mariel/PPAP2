@@ -24,8 +24,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.locks.ReadWriteLock;
-import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -34,8 +34,10 @@ import org.apache.pdfbox.pdmodel.PDPage;
  * PDF文書のモデル。
  *
  * <p>ページ構造の真実の源は {@link PDDocument} であり、本クラスはそのラッパー。
- * 背景レンダリングとUIスレッド上の操作が競合しないよう、
- * 読み書きロックを公開する（レンダリング=read、ページ編集=write）。</p>
+ * PDFBox は同一 {@link PDDocument} の並行読み取りに非対応であり、
+ * 複数スレッドが同時にストリームを読むと共有ファイル位置が競合して
+ * 「Can't dereference」「Expected a long type」等の断続エラーになる。
+ * そのため読み取りも含めて全アクセスを単一の排他ロックで直列化する。</p>
  */
 public final class PdfDocument implements AutoCloseable {
 
@@ -45,7 +47,7 @@ public final class PdfDocument implements AutoCloseable {
     private final PDDocument pdDocument;
     private final Path filePath;
     private final List<PdfPage> pages = new ArrayList<>();
-    private final ReadWriteLock lock = new ReentrantReadWriteLock();
+    private final Lock lock = new ReentrantLock();
 
     /**
      * @param pdDocument ロード済みのPDDocument（本インスタンスが所有する）
@@ -72,8 +74,14 @@ public final class PdfDocument implements AutoCloseable {
         return filePath;
     }
 
-    /** レンダリング（read）とページ編集（write）の排他制御用。 */
-    public ReadWriteLock getLock() {
+    /**
+     * {@link PDDocument} への全アクセス（読み取り・書き込み）の排他制御用。
+     *
+     * <p>PDFBox は同一文書の並行読み取りにも対応していないため、
+     * レンダリング・テキスト抽出・注釈の appearance 読み取り・ページ編集の
+     * すべてがこのロックで直列化される。</p>
+     */
+    public Lock getLock() {
         return lock;
     }
 

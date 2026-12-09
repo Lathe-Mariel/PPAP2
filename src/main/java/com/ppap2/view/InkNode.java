@@ -191,11 +191,11 @@ public final class InkNode extends AnnotationNode {
         // 元文書のオブジェクトを読み取るため、ページ描画と同じ読み取り排他に従う
         PdfDocument owner = page.getOwner();
         if (owner != null) {
-            owner.getLock().readLock().lock();
+            owner.getLock().lock();
             try {
                 image = APPEARANCE_RENDERER.render(original, page.getRotation());
             } finally {
-                owner.getLock().readLock().unlock();
+                owner.getLock().unlock();
             }
         } else {
             image = APPEARANCE_RENDERER.render(original, page.getRotation());

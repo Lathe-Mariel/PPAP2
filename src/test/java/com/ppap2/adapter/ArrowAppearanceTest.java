@@ -81,11 +81,11 @@ class ArrowAppearanceTest {
             assertTrue(model.getBounds().getHeight() > 20,
                     "モデルの外接矩形は Acrobat の矢じりを含む高さになる");
 
-            doc.getLock().writeLock().lock();
+            doc.getLock().lock();
             try {
                 new PdfAnnotationWriter(pd).apply(doc);
             } finally {
-                doc.getLock().writeLock().unlock();
+                doc.getLock().unlock();
             }
             new PdfBoxDocumentAdapter().save(doc, saved);
         }

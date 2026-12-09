@@ -60,7 +60,7 @@ public final class InsertPdfCommand implements PageEditCommand {
 
     @Override
     public void execute() {
-        doc.getLock().writeLock().lock();
+        doc.getLock().lock();
         try {
             if (inserted == null) {
                 int oldCount = doc.getPageCount();
@@ -95,13 +95,13 @@ public final class InsertPdfCommand implements PageEditCommand {
                 }
             }
         } finally {
-            doc.getLock().writeLock().unlock();
+            doc.getLock().unlock();
         }
     }
 
     @Override
     public void undo() {
-        doc.getLock().writeLock().lock();
+        doc.getLock().lock();
         try {
             if (inserted == null) {
                 return;
@@ -111,7 +111,7 @@ public final class InsertPdfCommand implements PageEditCommand {
                 doc.removePage(doc.indexOfPage(inserted.get(k)));
             }
         } finally {
-            doc.getLock().writeLock().unlock();
+            doc.getLock().unlock();
         }
     }
 

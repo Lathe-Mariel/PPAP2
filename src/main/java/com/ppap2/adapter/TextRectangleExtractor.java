@@ -117,7 +117,7 @@ public final class TextRectangleExtractor {
         if (doc == null || index < 0) {
             return List.of();
         }
-        doc.getLock().readLock().lock();
+        doc.getLock().lock();
         try {
             Stripper stripper = new Stripper();
             stripper.setSortByPosition(true);
@@ -128,7 +128,7 @@ public final class TextRectangleExtractor {
         } catch (IOException e) {
             return List.of();
         } finally {
-            doc.getLock().readLock().unlock();
+            doc.getLock().unlock();
         }
     }
 

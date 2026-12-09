@@ -56,7 +56,7 @@ public final class SplitPdfCommand implements PageEditCommand {
 
     @Override
     public void execute() {
-        doc.getLock().writeLock().lock();
+        doc.getLock().lock();
         try {
             // annotation を PDDocument へ反映（分割ファイルにも含める）
             new PdfAnnotationWriter(doc.getPdDocument()).apply(doc);
@@ -68,7 +68,7 @@ public final class SplitPdfCommand implements PageEditCommand {
         } catch (java.io.IOException e) {
             throw new UncheckedIOException(e);
         } finally {
-            doc.getLock().writeLock().unlock();
+            doc.getLock().unlock();
         }
     }
 
@@ -88,7 +88,7 @@ public final class SplitPdfCommand implements PageEditCommand {
 
     @Override
     public void undo() {
-        doc.getLock().writeLock().lock();
+        doc.getLock().lock();
         try {
             // removed は降順（to..from）で格納 → 逆順に走査して元の位置へ戻す
             for (int i = removed.size() - 1; i >= 0; i--) {
@@ -97,7 +97,7 @@ public final class SplitPdfCommand implements PageEditCommand {
                 doc.insertPage(Math.min(to - i, doc.getPageCount()), page);
             }
         } finally {
-            doc.getLock().writeLock().unlock();
+            doc.getLock().unlock();
         }
     }
 

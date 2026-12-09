@@ -122,11 +122,11 @@ class PdfAnnotationReaderOpacityTest {
             SquareAnnotation model = find(doc.getPage(0), SquareAnnotation.class);
             model.translate(10, 10);
 
-            doc.getLock().writeLock().lock();
+            doc.getLock().lock();
             try {
                 new PdfAnnotationWriter(doc.getPdDocument()).apply(doc);
             } finally {
-                doc.getLock().writeLock().unlock();
+                doc.getLock().unlock();
             }
             new PdfBoxDocumentAdapter().save(doc, saved);
             PdfAnnotationWriter.markAllClean(doc);
