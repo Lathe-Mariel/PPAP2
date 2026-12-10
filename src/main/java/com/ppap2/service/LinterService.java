@@ -27,8 +27,6 @@ import com.ppap2.model.PdfDocument;
 import com.ppap2.model.PdfPage;
 import com.ppap2.model.SearchHit;
 
-import javafx.geometry.Rectangle2D;
-
 /**
  * リンタ検索（仕様16: 表記統一確認）。
  *
@@ -41,6 +39,10 @@ import javafx.geometry.Rectangle2D;
 public final class LinterService {
 
     private final TextRectangleExtractor extractor;
+
+    /** 正規化済みのリンタワード（改行は取り除く・改修）。 */
+    private record Pattern(LinterWord word, String normalized) {
+    }
 
     public LinterService(TextRectangleExtractor extractor) {
         this.extractor = extractor;
@@ -60,53 +62,59 @@ public final class LinterService {
             return hits;
         }
         // 最長一致優先: 長いワードから先に試す（OFFのワードは対象外・改修）
-        List<LinterWord> sorted = new ArrayList<>();
+        List<Pattern> patterns = new ArrayList<>();
         for (LinterWord w : words) {
-            if (w != null && w.isValid() && w.isEnabled()) {
-                sorted.add(w);
+            if (w == null || !w.isValid() || !w.isEnabled()) {
+                continue;
+            }
+            // 対象ワード自身に改行が入っている場合も一致させる（改修）
+            String normalized = TextMatcher.stripNewlines(
+                    TextNormalizer.normalize(w.getWord(), caseSensitive, widthSensitive));
+            if (!normalized.isEmpty()) {
+                patterns.add(new Pattern(w, normalized));
             }
         }
-        sorted.sort(Comparator.comparingInt((LinterWord w) -> w.getWord().length()).reversed());
-        if (sorted.isEmpty()) {
+        patterns.sort(Comparator.comparingInt(
+                (Pattern p) -> p.normalized().length()).reversed());
+        if (patterns.isEmpty()) {
             return hits;
         }
         for (int pageIndex = 0; pageIndex < doc.getPageCount(); pageIndex++) {
-            lintPage(doc.getPage(pageIndex), pageIndex, sorted,
+            lintPage(doc.getPage(pageIndex), pageIndex, patterns,
                     caseSensitive, widthSensitive, hits);
         }
         return hits;
     }
 
-    private void lintPage(PdfPage page, int pageIndex, List<LinterWord> sorted,
+    private void lintPage(PdfPage page, int pageIndex, List<Pattern> patterns,
             boolean caseSensitive, boolean widthSensitive, List<SearchHit> hits) {
         List<Glyph> glyphs = extractor.getGlyphs(page);
         if (glyphs.isEmpty()) {
             return;
         }
-        StringBuilder raw = new StringBuilder(glyphs.size());
-        for (Glyph g : glyphs) {
-            raw.append(g.text());
-        }
-        String text = raw.toString();
+        // 段ごとの読み順に並べ、行端の空白・改行を取り除いた検索用テキストを作る
+        // （改修: 行をまたぐ語・2段組の折り返し語も一致させる）
+        SearchText searchText = SearchText.of(glyphs);
+        List<Glyph> ordered = searchText.glyphs();
+        String text = searchText.compact();
         String normalized = TextNormalizer.normalize(text, caseSensitive, widthSensitive);
         int i = 0;
         while (i < normalized.length()) {
-            LinterWord matched = null;
-            int matchedLength = 0;
+            Pattern matched = null;
+            int to = -1;
             // 長いワード順に先頭一致を試す（最長一致優先）
-            for (LinterWord word : sorted) {
-                String pattern = TextNormalizer.normalize(word.getWord(),
-                        caseSensitive, widthSensitive);
-                if (!pattern.isEmpty() && normalized.startsWith(pattern, i)) {
-                    matched = word;
-                    matchedLength = pattern.length();
+            for (Pattern pattern : patterns) {
+                int end = TextMatcher.matchAt(normalized, i, pattern.normalized());
+                if (end >= 0) {
+                    matched = pattern;
+                    to = end;
                     break;
                 }
             }
             if (matched != null) {
-                int to = i + matchedLength;
+                // 行をまたぐ一致は行ごとの矩形にしてハイライトの範囲を正しくする（改修）
                 hits.add(new SearchHit(pageIndex, text.substring(i, to),
-                        unionBounds(glyphs, i, to), matched));
+                        searchText.boundsByLine(i, to), matched.word()));
                 i = to;
             } else {
                 i++;
@@ -114,19 +122,4 @@ public final class LinterService {
         }
     }
 
-    /** 一致範囲 [from, to) の文字矩形を包含する矩形。 */
-    private static Rectangle2D unionBounds(List<Glyph> glyphs, int from, int to) {
-        double minX = Double.MAX_VALUE;
-        double minY = Double.MAX_VALUE;
-        double maxX = -Double.MAX_VALUE;
-        double maxY = -Double.MAX_VALUE;
-        for (int i = from; i < to; i++) {
-            Rectangle2D b = glyphs.get(i).bounds();
-            minX = Math.min(minX, b.getMinX());
-            minY = Math.min(minY, b.getMinY());
-            maxX = Math.max(maxX, b.getMaxX());
-            maxY = Math.max(maxY, b.getMaxY());
-        }
-        return new Rectangle2D(minX, minY, maxX - minX, maxY - minY);
-    }
 }

@@ -34,6 +34,7 @@ import com.ppap2.model.ShapeAnnotation;
 import com.ppap2.model.StrikeoutAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
 import com.ppap2.service.PageCoordinateMapper;
+import com.ppap2.service.TextNormalizer;
 import com.ppap2.service.WebSearchService;
 import com.ppap2.viewmodel.AnnotationViewModel;
 import com.ppap2.viewmodel.ToolPanelViewModel;
@@ -42,6 +43,9 @@ import javafx.geometry.Rectangle2D;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Menu;
 import javafx.scene.control.MenuItem;
+import javafx.scene.control.SeparatorMenuItem;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
 import javafx.scene.paint.Color;
 
 /**
@@ -571,15 +575,24 @@ final class ContextMenuBuilder {
             Consumer<String> addLinterWord,
             Consumer<List<PdfAnnotationObject>> afterToritsume) {
         ContextMenu menu = new ContextMenu();
+        // 選択文字列に改行が含まれる場合は、各機能へ渡すときに改行を取り除く（改修）
+        String selectedText = actionText(selection);
+
+        // 0. コピー（OSクリップボードへ・改修）
+        MenuItem copy = new MenuItem("コピー");
+        copy.setOnAction(e -> {
+            ClipboardContent content = new ClipboardContent();
+            content.putString(selectedText);
+            Clipboard.getSystemClipboard().setContent(content);
+        });
 
         // 1. リンタワード追加（仕様16）
         MenuItem linter = new MenuItem("リンタワード追加");
-        linter.setOnAction(e -> addLinterWord.accept(
-                selection.getText().replace("\n", " ").strip()));
+        linter.setOnAction(e -> addLinterWord.accept(selectedText.strip()));
 
         // 2. ウェブ検索（仕様15）
         MenuItem webSearch = new MenuItem("ウェブ検索");
-        webSearch.setOnAction(e -> WebSearchService.search(selection.getText()));
+        webSearch.setOnAction(e -> WebSearchService.search(selectedText));
 
         // 3. トルツメ（仕様19: Text Select → トルツメ）
         MenuItem toritsume = new MenuItem("トルツメ");
@@ -601,7 +614,17 @@ final class ContextMenuBuilder {
                     new HighlightAnnotation(quads, tools.getHighlightColor()));
         });
 
-        menu.getItems().addAll(linter, webSearch, toritsume, highlight);
+        menu.getItems().addAll(copy, new SeparatorMenuItem(),
+                linter, webSearch, toritsume, highlight);
         return menu;
+    }
+
+    /**
+     * Text Select のコンテキストメニューから機能を実行するときに使う文字列（改修）。
+     * 選択範囲の折り返しなどで含まれる改行文字を取り除く。
+     */
+    static String actionText(PdfSelection selection) {
+        return selection == null ? ""
+                : TextNormalizer.removeNewlines(selection.getText());
     }
 }

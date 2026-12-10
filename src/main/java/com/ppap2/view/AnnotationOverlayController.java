@@ -807,11 +807,13 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             if (hit.getPageIndex() != pageIndex) {
                 continue;
             }
-            Rectangle node = hitRect(hit);
             boolean current = hit == searchVm.getCurrentHit();
-            node.getStyleClass().add(current
-                    ? "search-current-rect" : "search-hit-rect");
-            searchOverlay.getChildren().add(node);
+            // 行をまたぐ一致は行ごとに描く（改修）
+            for (Rectangle node : hitRects(hit)) {
+                node.getStyleClass().add(current
+                        ? "search-current-rect" : "search-hit-rect");
+                searchOverlay.getChildren().add(node);
+            }
         }
     }
 
@@ -827,35 +829,46 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         if (hit.getPageIndex() != pageIndex || highlight == null) {
             return;
         }
-        Rectangle node = hitRect(hit);
-        // 高さを1.5倍（拡大表示ON時は2.4倍）に広げる（改修）。
-        // グリフ密着の矩形は見づらいため上下対称に広げ、上側へ少しずらす。
-        double baseHeight = node.getHeight();
-        double heightScale = enlarge ? 2.4 : LINTER_HIT_HEIGHT_SCALE;
-        double upShift = enlarge ? 0.3 : LINTER_HIT_UP_SHIFT;
-        double extra = baseHeight * (heightScale - 1);
-        // 拡大表示時は横方向にも広げて検索対象を目立たせる
-        double sideMargin = enlarge ? baseHeight * 0.35 : 0;
-        node.setX(node.getX() - sideMargin);
-        node.setWidth(node.getWidth() + sideMargin * 2);
-        node.setY(node.getY() - extra / 2 - baseHeight * upShift);
-        node.setHeight(baseHeight + extra);
-        node.getStyleClass().add(selected
-                ? "linter-hit-selected-rect"
-                : (enlarge ? "linter-hit-enlarged-rect" : "linter-hit-rect"));
-        // ハイライトの塗りは不透明度30%（選択中は45%、拡大時は40%・改修）。
-        double opacity = selected ? 0.45 : (enlarge ? 0.4 : 0.3);
-        node.setFill(Color.color(highlight.getRed(), highlight.getGreen(),
-                highlight.getBlue(), opacity));
-        searchOverlay.getChildren().add(node);
+        // 行をまたぐ一致は行ごとに描く（改修）
+        for (Rectangle node : hitRects(hit)) {
+            // 高さを1.5倍（拡大表示ON時は2.4倍）に広げる（改修）。
+            // グリフ密着の矩形は見づらいため上下対称に広げ、上側へ少しずらす。
+            double baseHeight = node.getHeight();
+            double heightScale = enlarge ? 2.4 : LINTER_HIT_HEIGHT_SCALE;
+            double upShift = enlarge ? 0.3 : LINTER_HIT_UP_SHIFT;
+            double extra = baseHeight * (heightScale - 1);
+            // 拡大表示時は横方向にも広げて検索対象を目立たせる
+            double sideMargin = enlarge ? baseHeight * 0.35 : 0;
+            node.setX(node.getX() - sideMargin);
+            node.setWidth(node.getWidth() + sideMargin * 2);
+            node.setY(node.getY() - extra / 2 - baseHeight * upShift);
+            node.setHeight(baseHeight + extra);
+            node.getStyleClass().add(selected
+                    ? "linter-hit-selected-rect"
+                    : (enlarge ? "linter-hit-enlarged-rect" : "linter-hit-rect"));
+            // ハイライトの塗りは不透明度30%（選択中は45%、拡大時は40%・改修）。
+            double opacity = selected ? 0.45 : (enlarge ? 0.4 : 0.3);
+            node.setFill(Color.color(highlight.getRed(), highlight.getGreen(),
+                    highlight.getBlue(), opacity));
+            searchOverlay.getChildren().add(node);
+        }
     }
 
-    private static Rectangle hitRect(SearchHit hit) {
-        Rectangle2D bounds = hit.getBounds();
-        Rectangle node = new Rectangle(bounds.getMinX(), bounds.getMinY(),
-                bounds.getWidth(), bounds.getHeight());
-        node.setMouseTransparent(true);
-        return node;
+    /** 検索ヒットのハイライト矩形（行をまたぐ一致は行ごとに1件・改修）。 */
+    private static List<Rectangle> hitRects(SearchHit hit) {
+        List<Rectangle2D> segments = hit.getSegments();
+        if (segments == null || segments.isEmpty()) {
+            Rectangle2D bounds = hit.getBounds();
+            segments = bounds == null ? List.of() : List.of(bounds);
+        }
+        List<Rectangle> rects = new ArrayList<>(segments.size());
+        for (Rectangle2D bounds : segments) {
+            Rectangle node = new Rectangle(bounds.getMinX(), bounds.getMinY(),
+                    bounds.getWidth(), bounds.getHeight());
+            node.setMouseTransparent(true);
+            rects.add(node);
+        }
+        return rects;
     }
 
     /**
@@ -949,36 +962,33 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
      * <p>Text Select では選択範囲のコンテキストメニュー（仕様10: 5項目）を表示する。
      * 選択範囲外を右クリックした場合は選択を解除する。</p>
      *
-     * <p>選択ツール・ペンツールでは、左クリックの選択判定と同じく、対象オブジェクトの
-     * バウンディングボックス内を右クリックしたときもその annotation を選択して
-     * 編集メニューを表示する（改修。アノテーションそのものを右クリックした場合は
-     * 先にノード側の showContextMenu が処理する）。Ctrl押下中はバウンディング
-     * ボックスによる判定を行わない（左クリックと同じ規則）。</p>
+     * <p>選択ツール・投げ縄ツール・ペンツールでは、左クリックの選択判定と同じく、
+     * 対象オブジェクトのバウンディングボックス内を右クリックしたときもその
+     * annotation を選択して編集メニューを表示する（改修。アノテーションそのものを
+     * 右クリックした場合は先にノード側の showContextMenu が処理する）。投げ縄
+     * ツールは選択ツールと同じ挙動とし、複数選択中は選択全体の共通メニューを
+     * 表示する。Ctrl押下中はバウンディングボックスによる判定を行わない
+     * （左クリックと同じ規則）。</p>
      */
     private void handleContextMenuRequested(ContextMenuEvent e) {
         if (tools.getSelectedTool() != ToolType.TEXT_SELECT) {
             ToolType tool = tools.getSelectedTool();
-            // 投げ縄で複数選択している場合は、ページ上の右クリックでも
-            // 選択全体に共通するメニューを表示する
-            if (tool == ToolType.LASSO) {
-                List<PdfAnnotationObject> selected = selectionOnPage();
-                if (selected.size() > 1) {
-                    showSelectionContextMenu(selected, pageNode, e);
-                }
-                return;
-            }
-            if (tool != ToolType.SELECT && !tool.isPenTool()) {
+            // 選択ツールと投げ縄ツールは同じ挙動にする（複数選択の共通メニュー・
+            // バウンディングボックス内の右クリックで対象オブジェクトのメニュー）。
+            if (tool != ToolType.SELECT && tool != ToolType.LASSO
+                    && !tool.isPenTool()) {
                 return;
             }
             if (lastMouseCtrlDown) {
                 return;
             }
-            // 改修: 選択ツールで複数選択している場合は、選択中のオブジェクトまたは
-            // 余白の右クリックで選択全体の共通メニュー（グループ化など）を表示する。
-            // 未選択のオブジェクト上では、そのオブジェクトのメニューを優先する。
+            // 改修: 選択ツール・投げ縄ツールで複数選択している場合は、選択中の
+            // オブジェクトまたは余白の右クリックで選択全体の共通メニュー
+            // （グループ化など）を表示する。未選択のオブジェクト上では、
+            // そのオブジェクトのメニューを優先する。
             PdfAnnotationObject hit = hitTest.hitTest(
                     hitTestCandidates(), page, toDisplay(e));
-            if (tool == ToolType.SELECT) {
+            if (tool == ToolType.SELECT || tool == ToolType.LASSO) {
                 List<PdfAnnotationObject> selected = selectionOnPage();
                 if (selected.size() > 1
                         && (hit == null || selected.contains(hit))) {
@@ -1017,7 +1027,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
         ContextMenu menu = ContextMenuBuilder.buildSelection(selection, page,
                 annotations, tools,
-                owner.getMainVm()::addLinterWord,
+                this::addLinterWordAndRefresh,
                 members -> {
                     // 作成後は選択ツールへ戻し、グループを選択して移動できるようにする
                     tools.setSelectedTool(ToolType.SELECT);
@@ -1026,6 +1036,19 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
                 });
         if (menu != null) {
             ContextMenuTracker.show(menu, pageNode, screenX, screenY);
+        }
+    }
+
+    /**
+     * テキスト選択メニューからリンタワードを追加し、リンタ検索ON中は
+     * 追加したワードが即座に検索対象になるよう再検索する（改修）。
+     */
+    private void addLinterWordAndRefresh(String word) {
+        MainViewModel mainVm = owner.getMainVm();
+        mainVm.addLinterWord(word);
+        SearchViewModel search = mainVm.getSearch();
+        if (search.isLinterOn()) {
+            search.lint(mainVm.getLinterWords());
         }
     }
 
@@ -1144,7 +1167,10 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         // 改修: テキストツールでは、選択中のテキストメモを選択矩形のドラッグで
         // 移動できるよう選択を維持する（選択解除は TEXT_MEMO 分岐で判定する）。
         boolean textMemoTool = tools.getSelectedTool() == ToolType.TEXT_MEMO;
-        if (tools.getSelectedTool() != ToolType.SELECT && !textMemoTool
+        // 右クリックはコンテキストメニュー用なので、選択（特に投げ縄で選んだ
+        // テキストメモ）を解除しない。左クリック時のみ従来どおり解除する。
+        if (e.getButton() == MouseButton.PRIMARY
+                && tools.getSelectedTool() != ToolType.SELECT && !textMemoTool
                 && !lassoMoveStart && !lassoAdditive) {
             annotations.deselectTextMemos();
         }

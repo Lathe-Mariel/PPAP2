@@ -487,6 +487,35 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         return redlines;
     }
 
+    // ------------------------------------------ アノテーションのコピー＆ペースト
+
+    /** 選択中の annotation をコピーする（編集レイヤ）。 */
+    public void copyAnnotations() {
+        annotations.copySelectionToClipboard();
+    }
+
+    /** 選択中の annotation を切り取る（コピーして削除・1 Undo）。 */
+    public void cutAnnotations() {
+        annotations.cutSelectionToClipboard();
+    }
+
+    /**
+     * クリップボードの annotation を現在ページへ貼り付ける（1 Undo）。
+     * 分割表示では最後にフォーカスしたビューのページを使う。
+     */
+    public void pasteAnnotations() {
+        PdfDocument doc = viewer.getDocument();
+        ViewerState state = viewer.getActiveState();
+        if (doc == null || state == null) {
+            return;
+        }
+        int pageIndex = state.getPage() - 1;
+        if (pageIndex < 0 || pageIndex >= doc.getPageCount()) {
+            return;
+        }
+        annotations.pasteFromClipboard(doc.getPage(pageIndex));
+    }
+
     // ------------------------------------------ 赤入れ一覧の表示リンク（改修）
 
     /** 赤入れ一覧の絞り込みと PDF ビューワの表示を連動するか。 */

@@ -25,8 +25,6 @@ import com.ppap2.model.PdfDocument;
 import com.ppap2.model.PdfPage;
 import com.ppap2.model.SearchHit;
 
-import javafx.geometry.Rectangle2D;
-
 /**
  * 全文検索（仕様3: 筆者向け検索機能）。
  *
@@ -67,47 +65,38 @@ public final class SearchService {
         if (glyphs.isEmpty()) {
             return;
         }
+        // 段ごとの読み順に並べ、行端の空白・改行を取り除いた検索用テキストを作る
+        // （改修: 行をまたぐ語・2段組の折り返し語も一致させる）
+        SearchText searchText = SearchText.of(glyphs);
+        List<Glyph> ordered = searchText.glyphs();
+        String text = searchText.compact();
         // 段組を考慮した行（前後の文脈取得・改修）を1ページにつき1回だけ求める
-        TextContext context = new TextContext(TextLineLayout.lines(glyphs));
-        StringBuilder raw = new StringBuilder(glyphs.size());
-        for (Glyph g : glyphs) {
-            raw.append(g.text());
-        }
-        String text = raw.toString();
+        TextContext context = new TextContext(TextLineLayout.lines(ordered));
         String normalizedText = TextNormalizer.normalize(text, caseSensitive, widthSensitive);
-        String normalizedWord = TextNormalizer.normalize(word, caseSensitive, widthSensitive);
+        // 対象ワード自身に改行が入っている場合も一致させる（改修）
+        String normalizedWord = TextMatcher.stripNewlines(
+                TextNormalizer.normalize(word, caseSensitive, widthSensitive));
         if (normalizedWord.isEmpty()) {
             return;
         }
         int from = 0;
-        while (from <= normalizedText.length() - normalizedWord.length()) {
-            int at = normalizedText.indexOf(normalizedWord, from);
-            if (at < 0) {
+        while (from < normalizedText.length()) {
+            TextMatcher.Span span = TextMatcher.indexOf(normalizedText, normalizedWord, from);
+            if (span == null) {
                 break;
             }
-            int to = at + normalizedWord.length();   // exclusive
+            int at = span.from();
+            int to = span.to();   // exclusive
+            int glyphFrom = searchText.glyphIndexAt(at);
+            int glyphTo = searchText.glyphIndexAt(to - 1) + 1;
             // 検索対象リスト用に前後10文字を添える（段組を考慮・改修）
-            TextContext.Context hitContext = context.around(glyphs, at, to);
+            TextContext.Context hitContext = context.around(ordered, glyphFrom, glyphTo);
+            // 行をまたぐ一致は行ごとの矩形にしてハイライトの範囲を正しくする（改修）
             hits.add(new SearchHit(pageIndex, text.substring(at, to),
-                    unionBounds(glyphs, at, to),
+                    searchText.boundsByLine(at, to),
                     hitContext.before(), hitContext.after()));
-            from = to;
+            from = Math.max(to, at + 1);
         }
     }
 
-    /** 一致範囲 [from, to) の文字矩形を包含する矩形。 */
-    private static Rectangle2D unionBounds(List<Glyph> glyphs, int from, int to) {
-        double minX = Double.MAX_VALUE;
-        double minY = Double.MAX_VALUE;
-        double maxX = -Double.MAX_VALUE;
-        double maxY = -Double.MAX_VALUE;
-        for (int i = from; i < to; i++) {
-            Rectangle2D b = glyphs.get(i).bounds();
-            minX = Math.min(minX, b.getMinX());
-            minY = Math.min(minY, b.getMinY());
-            maxX = Math.max(maxX, b.getMaxX());
-            maxY = Math.max(maxY, b.getMaxY());
-        }
-        return new Rectangle2D(minX, minY, maxX - minX, maxY - minY);
-    }
 }

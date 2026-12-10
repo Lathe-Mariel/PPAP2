@@ -52,6 +52,29 @@ public final class TextNormalizer {
         return sb.toString();
     }
 
+    /**
+     * 改行文字（CR/LF・Unicode 行区切り U+2028/U+2029）を取り除く（改修）。
+     * テキスト選択した文字列をコンテキストメニューの各機能へ渡すときに使う。
+     */
+    public static String removeNewlines(String text) {
+        if (text == null || text.isEmpty()) {
+            return text == null ? "" : text;
+        }
+        StringBuilder sb = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (!isNewline(c)) {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 改行文字か（CR/LF・Unicode 行区切り）。 */
+    public static boolean isNewline(char c) {
+        return c == '\n' || c == '\r' || c == ' ' || c == ' ';
+    }
+
     /** 全角ASCII・全角空白を半角へ（それ以外はそのまま）。 */
     private static char toHalfWidth(char c) {
         if (c >= 0xFF01 && c <= 0xFF5E) {

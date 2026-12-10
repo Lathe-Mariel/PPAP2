@@ -112,6 +112,36 @@ class LinterServiceTest {
     }
 
     @Test
+    void findsWordSplitAcrossLinesInTwoColumnLayout() throws IOException {
+        Path pdf = TestPdfGenerator.generateSplitWordTwoColumnPdf(
+                tempDir.resolve("split-word-lint.pdf"));
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(pdf)) {
+            List<SearchHit> hits = service.lint(doc,
+                    List.of(new LinterWord("OpenAI", Color.BLUE)), true, true);
+            assertEquals(1, hits.size(), "折り返された OpenAI にヒットする");
+            assertEquals("OpenAI", hits.get(0).getMatchedText(),
+                    "一致語は行端の空白を含まない");
+            assertTrue(hits.get(0).getBounds().getMaxX() < 300,
+                    "ヒット矩形が右段へ広がらないこと");
+            assertEquals(2, hits.get(0).getSegments().size(),
+                    "行をまたぐ一致は行ごとの矩形に分割される");
+        }
+    }
+
+    @Test
+    void linterWordContainingNewlineAlsoMatches() throws IOException {
+        try (PdfDocument doc = loadTextPdf(1)) {
+            List<SearchHit> hits = service.lint(doc,
+                    List.of(new LinterWord("Open\nAI", Color.BLUE)), true, true);
+            assertEquals(2, hits.size(), "改行入りワードも通常の OpenAI に一致する");
+            for (SearchHit hit : hits) {
+                assertEquals("OpenAI", hit.getMatchedText(),
+                        "ヒットの表示文字列から改行は取り除かれる");
+            }
+        }
+    }
+
+    @Test
     void caseAndWidthOptions() throws IOException {
         try (PdfDocument doc = loadTextPdf(1)) {
             List<SearchHit> insensitive = service.lint(doc,

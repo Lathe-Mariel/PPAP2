@@ -78,4 +78,12 @@ class TextNormalizerTest {
         assertEquals("", TextNormalizer.normalize(null, false, false));
         assertEquals("", TextNormalizer.normalize(null, true, true));
     }
+
+    @Test
+    void removeNewlinesDeletesCrLfAndUnicodeSeparators() {
+        assertEquals("ソフトウェア", TextNormalizer.removeNewlines("ソフト\nウェア"));
+        assertEquals("ソフトウェア", TextNormalizer.removeNewlines("ソフト\r\nウェア"));
+        assertEquals("ソフトウェア", TextNormalizer.removeNewlines("ソフト ウェア"));
+        assertEquals("", TextNormalizer.removeNewlines(null));
+    }
 }

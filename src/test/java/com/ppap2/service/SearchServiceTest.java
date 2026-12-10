@@ -163,6 +163,43 @@ class SearchServiceTest {
     }
 
     @Test
+    void findsWordSplitAcrossLinesInTwoColumnLayout() throws IOException {
+        Path pdf = TestPdfGenerator.generateSplitWordTwoColumnPdf(
+                tempDir.resolve("split-word.pdf"));
+        try (PdfDocument doc = new PdfBoxDocumentAdapter().load(pdf)) {
+            // 左段1行目末尾の "Open" と2行目先頭の "AI" が行・段をまたいで続く。
+            // 行ごとの抽出順では右段の文字が間に入るため、段ごとの読み順で連結する。
+            List<SearchHit> hits = service.search(doc, "OpenAI", true, true);
+            assertEquals(1, hits.size(), "折り返された OpenAI にヒットする");
+            SearchHit hit = hits.get(0);
+            assertEquals("OpenAI", hit.getMatchedText(),
+                    "一致語は行端の空白を含まない");
+            assertTrue(hit.getBounds().getMaxX() < 300,
+                    "ヒット矩形が右段へ広がらないこと: " + hit.getBounds());
+            assertEquals(2, hit.getSegments().size(),
+                    "行をまたぐ一致は行ごとの矩形に分割される");
+            for (var segment : hit.getSegments()) {
+                assertTrue(segment.getMaxX() < 300,
+                        "行ごとの矩形も右段へ広がらないこと: " + segment);
+                assertTrue(segment.getWidth() < 100,
+                        "行ごとの矩形が行全体を覆わないこと: " + segment);
+            }
+        }
+    }
+
+    @Test
+    void searchWordContainingNewlineAlsoMatches() throws IOException {
+        try (PdfDocument doc = loadTextPdf(1)) {
+            List<SearchHit> hits = service.search(doc, "Open\nAI", true, true);
+            assertEquals(2, hits.size(), "改行入りワードも通常の OpenAI に一致する");
+            for (SearchHit hit : hits) {
+                assertEquals("OpenAI", hit.getMatchedText(),
+                        "ヒットの表示文字列から改行は取り除かれる");
+            }
+        }
+    }
+
+    @Test
     void noHitsForMissingOrEmptyWord() throws IOException {
         try (PdfDocument doc = loadTextPdf(2)) {
             assertTrue(service.search(doc, "zebra", false, false).isEmpty());

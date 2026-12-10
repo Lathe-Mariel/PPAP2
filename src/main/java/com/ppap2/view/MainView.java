@@ -400,6 +400,23 @@ public class MainView {
         redoItem.disableProperty().bind(vm.getUndoRedo().canRedoProperty().not());
         redoItem.setOnAction(e -> vm.getUndoRedo().redo());
 
+        // アノテーションオブジェクトのコピー／切り取り／貼り付け（改修）
+        MenuItem cutItem = new MenuItem("切り取り");
+        cutItem.disableProperty().bind(
+                Bindings.isEmpty(vm.getAnnotations().getSelection()));
+        cutItem.setOnAction(e -> vm.cutAnnotations());
+
+        MenuItem copyItem = new MenuItem("コピー");
+        copyItem.disableProperty().bind(
+                Bindings.isEmpty(vm.getAnnotations().getSelection()));
+        copyItem.setOnAction(e -> vm.copyAnnotations());
+
+        MenuItem pasteItem = new MenuItem("貼り付け");
+        pasteItem.disableProperty().bind(
+                vm.getViewer().documentProperty().isNull()
+                        .or(vm.getAnnotations().clipboardHasContentProperty().not()));
+        pasteItem.setOnAction(e -> vm.pasteAnnotations());
+
         MenuItem deleteItem = new MenuItem("削除");
         // 改修: 編集レイヤに加え、参照オーバレイ・AI校正レイヤの選択も削除できる
         deleteItem.disableProperty().bind(
@@ -409,6 +426,7 @@ public class MainView {
         deleteItem.setOnAction(e -> deleteSelection());
 
         editMenu.getItems().addAll(undoItem, redoItem,
+                new SeparatorMenuItem(), cutItem, copyItem, pasteItem,
                 new SeparatorMenuItem(), deleteItem);
 
         // ページ編集（仕様21: 各操作 = 1 Undo）
@@ -886,6 +904,22 @@ public class MainView {
                         || (e.getCode() == KeyCode.Z && e.isShiftDown()))) {
                 if (vm.getUndoRedo().canRedoProperty().get()) {
                     vm.getUndoRedo().redo();
+                    e.consume();
+                }
+            } else if (e.isControlDown() && e.getCode() == KeyCode.X) {
+                if (!vm.getAnnotations().getSelection().isEmpty()) {
+                    vm.cutAnnotations();
+                    e.consume();
+                }
+            } else if (e.isControlDown() && e.getCode() == KeyCode.C) {
+                if (!vm.getAnnotations().getSelection().isEmpty()) {
+                    vm.copyAnnotations();
+                    e.consume();
+                }
+            } else if (e.isControlDown() && e.getCode() == KeyCode.V) {
+                if (vm.getViewer().getDocument() != null
+                        && vm.getAnnotations().clipboardHasContentProperty().get()) {
+                    vm.pasteAnnotations();
                     e.consume();
                 }
             } else if (e.getCode() == KeyCode.DELETE) {

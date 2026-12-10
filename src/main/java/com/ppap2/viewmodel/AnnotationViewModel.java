@@ -62,7 +62,9 @@ import com.ppap2.model.TextMemoAnnotation;
 import com.ppap2.model.UnsupportedAnnotation;
 import com.ppap2.service.PageCoordinateMapper;
 
+import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.ObjectProperty;
+import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -91,6 +93,19 @@ public final class AnnotationViewModel {
     private final ObservableList<PdfAnnotationObject> selection = FXCollections.observableArrayList();
     /** 選択中 annotation が属するページ。 */
     private final ObjectProperty<PdfPage> selectionPage = new SimpleObjectProperty<>();
+
+    /**
+     * クリップボードの1項目。コピー時点の複製・コピー元ページ・コピー元グループ。
+     * グループIDが null の注釈はグループに属さない。
+     */
+    private record ClipboardItem(PdfAnnotationObject annotation, PdfPage sourcePage,
+            UUID sourceGroupId) {
+    }
+
+    /** アプリ内クリップボード（コピー／切り取りした annotation の複製）。 */
+    private final List<ClipboardItem> clipboard = new ArrayList<>();
+    /** 貼り付けできる内容がクリップボードにあるか（メニューの有効化用）。 */
+    private final BooleanProperty clipboardHasContent = new SimpleBooleanProperty(false);
 
     public AnnotationViewModel(UndoManager undoManager, PageLookup pageLookup,
             Runnable modifiedNotifier) {
@@ -481,26 +496,7 @@ public final class AnnotationViewModel {
      * グループ化された annotation は構成メンバー全体をまとめて削除する。
      */
     public void delete(List<PdfAnnotationObject> targets) {
-        if (targets.isEmpty()) {
-            return;
-        }
-        // グループを構成するメンバーを展開する（グループ単位の削除・Undo）
-        Set<PdfAnnotationObject> expanded = new LinkedHashSet<>();
-        for (PdfAnnotationObject target : targets) {
-            PdfPage page = pageLookup.pageOf(target);
-            if (page == null) {
-                continue;
-            }
-            expanded.add(target);
-            UUID groupId = target.getGroupId().orElse(null);
-            if (groupId != null) {
-                for (PdfAnnotationObject a : page.getAnnotations()) {
-                    if (a.getGroupId().filter(groupId::equals).isPresent()) {
-                        expanded.add(a);
-                    }
-                }
-            }
-        }
+        List<PdfAnnotationObject> expanded = expandedTargets(targets);
         if (expanded.isEmpty()) {
             return;
         }
@@ -518,6 +514,129 @@ public final class AnnotationViewModel {
         execute(commands.size() == 1
                 ? commands.get(0)
                 : new CompositeCommand("削除", commands));
+    }
+
+    /**
+     * 削除・コピーの対象をグループ単位に展開する（グループ選択用）。
+     * ページに属さない annotation は対象外。
+     */
+    private List<PdfAnnotationObject> expandedTargets(List<PdfAnnotationObject> targets) {
+        Set<PdfAnnotationObject> expanded = new LinkedHashSet<>();
+        for (PdfAnnotationObject target : targets) {
+            PdfPage page = pageLookup.pageOf(target);
+            if (page == null) {
+                continue;
+            }
+            expanded.add(target);
+            UUID groupId = target.getGroupId().orElse(null);
+            if (groupId != null) {
+                for (PdfAnnotationObject a : page.getAnnotations()) {
+                    if (a.getGroupId().filter(groupId::equals).isPresent()) {
+                        expanded.add(a);
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(expanded);
+    }
+
+    // -------------------------------------------------------------- clipboard
+
+    /** 貼り付けできる内容がクリップボードにあるか（メニューの有効化用）。 */
+    public BooleanProperty clipboardHasContentProperty() {
+        return clipboardHasContent;
+    }
+
+    /** 選択中の annotation をクリップボードへコピーする（グループは構成メンバー全体）。 */
+    public void copySelectionToClipboard() {
+        storeSelectionInClipboard(false);
+    }
+
+    /** 選択中の annotation をクリップボードへコピーして削除する（切り取り・1 Undo）。 */
+    public void cutSelectionToClipboard() {
+        storeSelectionInClipboard(true);
+    }
+
+    private void storeSelectionInClipboard(boolean cut) {
+        if (selection.isEmpty()) {
+            return;
+        }
+        List<PdfAnnotationObject> targets = expandedTargets(selection);
+        List<ClipboardItem> items = new ArrayList<>();
+        for (PdfAnnotationObject target : targets) {
+            PdfPage page = pageLookup.pageOf(target);
+            PdfAnnotationObject copy = target.copy();
+            if (page == null || copy == null) {
+                continue;
+            }
+            items.add(new ClipboardItem(copy, page, target.getGroupId().orElse(null)));
+        }
+        if (items.isEmpty()) {
+            return;
+        }
+        clipboard.clear();
+        clipboard.addAll(items);
+        clipboardHasContent.set(true);
+        if (cut) {
+            delete(targets);
+        }
+    }
+
+    /**
+     * クリップボードの annotation を指定ページへ貼り付ける（1 Undo）。
+     *
+     * <p>コピー元と異なるページへ貼り付ける場合は、表示空間（ページ左上原点・
+     * 回転適用済み）の位置を保つ。同一ページへの貼り付けは元と重ならないよう
+     * 少し右下へずらす。コピー元のグループは新しいグループIDで再現する。</p>
+     */
+    public void pasteFromClipboard(PdfPage targetPage) {
+        if (targetPage == null || clipboard.isEmpty()) {
+            return;
+        }
+        List<PdfAnnotationObject> pasted = new ArrayList<>();
+        Map<UUID, UUID> remappedGroups = new LinkedHashMap<>();
+        for (ClipboardItem item : clipboard) {
+            PdfAnnotationObject copy = item.annotation().copy();
+            if (copy == null) {
+                continue;
+            }
+            placeOnPage(copy, item.sourcePage(), targetPage);
+            UUID sourceGroup = item.sourceGroupId();
+            if (sourceGroup != null) {
+                copy.setGroupId(remappedGroups.computeIfAbsent(
+                        sourceGroup, key -> UUID.randomUUID()));
+            }
+            // 複製と同様に、貼り付けたオブジェクトの作成者は現在の作成者名にする
+            String author = currentAuthor();
+            if (!author.isEmpty()) {
+                copy.initAuthor(author);
+            }
+            pasted.add(copy);
+        }
+        if (pasted.isEmpty()) {
+            return;
+        }
+        execute(new AddAnnotationsCommand(targetPage, pasted, "貼り付け"));
+        selectMultiple(pasted, targetPage);
+    }
+
+    /**
+     * コピー元ページでの表示位置を基準に、貼り付け先ページのユーザー座標へ移す。
+     * 同一ページなら重ならないよう右下へずらす。
+     */
+    private static void placeOnPage(PdfAnnotationObject annotation,
+            PdfPage sourcePage, PdfPage targetPage) {
+        Rectangle2D display = PageCoordinateMapper.rectToDisplay(
+                annotation.getBounds(), sourcePage);
+        if (sourcePage == targetPage) {
+            display = new Rectangle2D(
+                    display.getMinX() + DUPLICATE_OFFSET,
+                    display.getMinY() + DUPLICATE_OFFSET,
+                    display.getWidth(), display.getHeight());
+        }
+        Rectangle2D target = PageCoordinateMapper.rectToUser(display, targetPage);
+        annotation.translate(target.getMinX() - annotation.getBounds().getMinX(),
+                target.getMinY() - annotation.getBounds().getMinY());
     }
 
     // -------------------------------------------------------------- duplicate

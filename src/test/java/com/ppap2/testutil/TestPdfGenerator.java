@@ -279,6 +279,42 @@ public final class TestPdfGenerator {
         return underline;
     }
 
+    /**
+     * 2段組で、左段の折り返し位置に単語が分断されているPDFを生成する
+     * （検索・リンタの行またぎ対応テスト用・改修）。
+     *
+     * <p>左段1行目を "Left Open "（末尾空白）、2行目を "AI test line" とするため、
+     * 単純な文字矩形の連結順（行ごとに左右段が交互）では "OpenAI" が連続しない。
+     * 段ごとの読み順に並べ、行端の空白を取り除くことで一致することを確認する。</p>
+     */
+    public static Path generateSplitWordTwoColumnPdf(Path file) throws IOException {
+        String[][] columns = {
+                {"Left column sample text Open ", "AI test line with more words",
+                        "left third line with more words", "left fourth line with more words"},
+                {"Right column sample text here", "right second line with more words",
+                        "right third line with more words", "right fourth line with more words"}
+        };
+        try (PDDocument doc = new PDDocument()) {
+            PDPage page = new PDPage(PDRectangle.A4);
+            doc.addPage(page);
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                PDType1Font font = new PDType1Font(FontName.HELVETICA);
+                for (int column = 0; column < 2; column++) {
+                    float x = column == 0 ? 72 : 320;
+                    for (int row = 0; row < 4; row++) {
+                        cs.beginText();
+                        cs.setFont(font, 10);
+                        cs.newLineAtOffset(x, 700 - row * 14);
+                        cs.showText(columns[column][row]);
+                        cs.endText();
+                    }
+                }
+            }
+            doc.save(file.toFile());
+        }
+        return file;
+    }
+
     /** テスト用の一時ファイルパス（target/test-pdfs 配下）。 */
     public static Path tempPath(String name) throws IOException {
         File dir = new File("target/test-pdfs");

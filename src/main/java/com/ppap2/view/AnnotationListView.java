@@ -803,6 +803,23 @@ public final class AnnotationListView {
         }
     }
 
+    /**
+     * 赤入れ一覧「編集」タブの右クリック「削除」。
+     * 対象の annotation を削除し、一覧のリストボックスを未選択状態にする。
+     * グループ化された annotation は {@link com.ppap2.viewmodel.AnnotationViewModel#delete}
+     * が構成メンバー全体をまとめて削除する（1 Undo）。
+     */
+    private void deleteEditEntry(MainViewModel.AnnotationEntry entry) {
+        if (entry == null) {
+            return;
+        }
+        vm.getAnnotations().delete(List.of(entry.annotation()));
+        // 他の annotation の選択が残っていると同期で行が再選択されるため、
+        // PDF 側の選択も解除してから一覧の選択を空にする。
+        vm.getAnnotations().select(null, null);
+        list.getSelectionModel().clearSelection();
+    }
+
     /** 一覧の再構築中は複数回通知されるため、選択復元を1回にまとめる。 */
     private void scheduleSyncSelection() {
         if (syncScheduled) {
@@ -1012,7 +1029,17 @@ public final class AnnotationListView {
                     e.consume();
                 });
             } else {
-                setOnContextMenuRequested(null);
+                // 赤入れ一覧「編集」タブ: 右クリックで「削除」メニューを表示する
+                setOnContextMenuRequested(e -> {
+                    MenuItem deleteItem = new MenuItem("削除");
+                    deleteItem.setOnAction(ev -> {
+                        deleteEditEntry(entry);
+                        ev.consume();
+                    });
+                    ContextMenu menu = new ContextMenu(deleteItem);
+                    ContextMenuTracker.show(menu, this, e.getScreenX(), e.getScreenY());
+                    e.consume();
+                });
             }
 
             updateCopyVisibility();
