@@ -24,6 +24,7 @@ import com.ppap2.adapter.TextRectangleExtractor.Glyph;
 import com.ppap2.model.PdfPage;
 import com.ppap2.model.PdfSelection;
 import com.ppap2.model.TextMemoAnnotation;
+import com.ppap2.service.HeaderFooterFilter;
 import com.ppap2.service.MarkerHighlightService;
 import com.ppap2.service.PageCoordinateMapper;
 import com.ppap2.service.TextLineLayout;
@@ -48,6 +49,11 @@ public final class TextSelectionViewModel {
     private final ObjectProperty<PdfSelection> selection = new SimpleObjectProperty<>();
     /** Shift選択の基準点（表示空間）。 */
     private Point2D anchor;
+    /** ヘッダー・フッター除外済み文字列のキャッシュ（ページ・抽出結果・高さ単位）。 */
+    private PdfPage cachedPage;
+    private List<Glyph> cachedGlyphs;
+    private double cachedHeight;
+    private List<Glyph> cachedBodyGlyphs;
 
     public TextSelectionViewModel(TextRectangleExtractor extractor) {
         this.extractor = extractor;
@@ -158,8 +164,23 @@ public final class TextSelectionViewModel {
      * 同じ判定）。行間や余白近くでも文字を掴める。
      */
     private void applyRange(PdfPage page, Point2D from, Point2D to) {
-        List<Glyph> glyphs = extractor.getGlyphs(page);
+        // 本文のドラッグ選択ではノンブル・フッター・ヘッダーを無視する（改修）
+        List<Glyph> glyphs = bodyGlyphs(page);
         setSelected(page, MarkerHighlightService.selectGlyphs(glyphs, from, to));
+    }
+
+    /** 表示用の文字矩形（ヘッダー・フッターを除外）。抽出結果が変わるまでキャッシュする。 */
+    private List<Glyph> bodyGlyphs(PdfPage page) {
+        List<Glyph> glyphs = extractor.getGlyphs(page);
+        double height = page.getDisplayHeight();
+        if (page == cachedPage && glyphs == cachedGlyphs && height == cachedHeight) {
+            return cachedBodyGlyphs;
+        }
+        cachedPage = page;
+        cachedGlyphs = glyphs;
+        cachedHeight = height;
+        cachedBodyGlyphs = HeaderFooterFilter.bodyGlyphs(glyphs, height);
+        return cachedBodyGlyphs;
     }
 
     private void setSelected(PdfPage page, List<Glyph> selected) {

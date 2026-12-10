@@ -184,6 +184,14 @@ public final class PdfViewerView {
     private double panStartVvalue;
     /** パン開始前のカーソル（解放時に戻す）。 */
     private Cursor panPreviousCursor;
+    /** PDFのない余白を押下したか（クリックで選択解除するため・改修）。 */
+    private boolean emptyAreaPressed;
+    /** 余白押下後にクリック判定の許容を超えて動いたか（ドラッグでは解除しない）。 */
+    private boolean emptyAreaDragged;
+    private double emptyAreaPressSceneX;
+    private double emptyAreaPressSceneY;
+    /** 余白のクリックとみなす移動許容（画面ピクセル・改修）。 */
+    private static final double EMPTY_AREA_CLICK_TOLERANCE = 4;
 
     public PdfViewerView(MainViewModel mainVm, ViewerState state, boolean primary) {
         this.mainVm = mainVm;
@@ -932,7 +940,12 @@ public final class PdfViewerView {
             double base = smoothZoomAnimating ? smoothZoomTarget : state.getZoom();
             double next = base * Math.pow(ZOOM_WHEEL_FACTOR, notches);
             smoothZoomTarget = clampZoom(next);
-            smoothZoomAnchor = captureZoomAnchor(e.getSceneX(), e.getSceneY());
+            // 連続ホイール中は最初のマウス位置を基準に固定する（改修）。
+            // アニメーション途中の画面は1フレーム分ズームが先行しており、
+            // そこでアンカーを取り直すと補正のたびに基準がずれて画面が揺れる。
+            if (!smoothZoomAnimating && !smoothZoomTimerRunning) {
+                smoothZoomAnchor = captureZoomAnchor(e.getSceneX(), e.getSceneY());
+            }
             // 上限・下限に達して変化しない場合はアニメーションを起こさない
             if (!smoothZoomAnimating && smoothZoomTarget == state.getZoom()) {
                 return;
@@ -991,6 +1004,12 @@ public final class PdfViewerView {
         scrollPane.addEventFilter(MouseEvent.MOUSE_PRESSED, e -> {
             // 解放イベントを取りこぼしても、次の押下でパン状態を必ず解除する
             finishPan();
+            // PDFのない余白のクリック（ドラッグなし）でアノテーション選択を解除する
+            // （改修）。パンできるかどうかに関係なく判定する。
+            emptyAreaPressed = e.getButton() == MouseButton.PRIMARY && isEmptyArea(e);
+            emptyAreaDragged = false;
+            emptyAreaPressSceneX = e.getSceneX();
+            emptyAreaPressSceneY = e.getSceneY();
             if (e.getButton() != MouseButton.PRIMARY || !canStartPan(e)) {
                 return;
             }
@@ -1007,6 +1026,12 @@ public final class PdfViewerView {
             e.consume();
         });
         scrollPane.addEventFilter(MouseEvent.MOUSE_DRAGGED, e -> {
+            if (emptyAreaPressed
+                    && Math.hypot(e.getSceneX() - emptyAreaPressSceneX,
+                            e.getSceneY() - emptyAreaPressSceneY)
+                            > EMPTY_AREA_CLICK_TOLERANCE) {
+                emptyAreaDragged = true;
+            }
             if (!panning) {
                 return;
             }
@@ -1016,6 +1041,16 @@ public final class PdfViewerView {
             e.consume();
         });
         scrollPane.addEventFilter(MouseEvent.MOUSE_RELEASED, e -> {
+            if (emptyAreaPressed) {
+                boolean click = !emptyAreaDragged;
+                emptyAreaPressed = false;
+                emptyAreaDragged = false;
+                if (click) {
+                    // 余白のクリック（ドラッグなし）→ 選択解除（改修）
+                    mainVm.getAnnotations().select(null, null);
+                    mainVm.clearOverlaySelections();
+                }
+            }
             if (!panning) {
                 return;
             }
@@ -1034,9 +1069,12 @@ public final class PdfViewerView {
         panPreviousCursor = null;
     }
 
-    /** 余白ドラッグによるパンを開始できるか。ページ上・スクロールバー上では開始しない。 */
-    private boolean canStartPan(MouseEvent e) {
-        if (vm.getDocument() == null || !(e.getTarget() instanceof Node target)) {
+    /**
+     * PDFのない余白（ページ間ギャップ・ページ外の余白）を押したか（改修）。
+     * ページ上・スクロールバー上は余白とみなさない。
+     */
+    private boolean isEmptyArea(MouseEvent e) {
+        if (!(e.getTarget() instanceof Node target)) {
             return false;
         }
         for (Node node = target; node != null && node != scrollPane;
@@ -1044,6 +1082,14 @@ public final class PdfViewerView {
             if (node instanceof PageNode || node instanceof ScrollBar) {
                 return false;
             }
+        }
+        return true;
+    }
+
+    /** 余白ドラッグによるパンを開始できるか。ページ上・スクロールバー上では開始しない。 */
+    private boolean canStartPan(MouseEvent e) {
+        if (vm.getDocument() == null || !isEmptyArea(e)) {
+            return false;
         }
         Bounds viewport = scrollPane.getViewportBounds();
         double viewW = viewport == null ? scrollPane.getWidth() : viewport.getWidth();
@@ -1255,9 +1301,11 @@ public final class PdfViewerView {
     /**
      * 平滑化ズームの1フレーム。
      *
-     * <p>パルス先頭では前パルスのレイアウトが確定済みなので、まず前フレームで
-     * 適用したズームのアンカー補正を行い、その後に次フレームのズームを適用する。
-     * これにより Platform.runLater を多重に積まず、1フレーム1回で補正できる。</p>
+     * <p>ズームを適用した直後に {@code ScrollPane.layout()} でレイアウトを確定させ、
+     * 同じフレーム内でアンカー位置のスクロール補正を行う（改修）。補正を次フレームに
+     * 回すと、1フレーム分のズーム差分だけアンカーがずれてページが前後に揺れる。
+     * 特に高倍率ではその差分が画面ピクセルで大きくなる。前フレームの補正待ちは、
+     * スクロールバー幅など実レイアウト由来の微調整として先頭で適用する。</p>
      */
     private void handleSmoothZoomFrame(long now) {
         ZoomAnchor pending = pendingZoomAnchor;
@@ -1294,10 +1342,16 @@ public final class PdfViewerView {
             anchoredZoomChange = false;
             zoomRasterSuppressed = false;
         }
+        // ズーム変更直後にレイアウトを確定させ、同期済みの寸法でスクロールを
+        // 補正する（改修）。次フレームまで待つと、1フレーム分のズーム差分だけ
+        // アンカーがずれてページが前後に揺れる。
+        scrollPane.layout();
+        applyZoomAnchorNow(smoothZoomAnchor);
         if (done) {
             smoothZoomAnimating = false;
         }
-        // 今回適用したズームの補正は、次フレーム先頭（レイアウト確定後）に行う
+        // レイアウト確定後にもう一度補正して、スクロールバー幅などの
+        // 実レイアウト由来のずれを解消する（通常は上の補正で一致している）
         pendingZoomAnchor = smoothZoomAnchor;
         pendingZoomScrollStamp = stateScrollStamp;
     }
