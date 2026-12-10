@@ -20,7 +20,11 @@ import com.ppap2.model.PdfAnnotationObject;
 import com.ppap2.viewmodel.MainViewModel;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
@@ -35,10 +39,13 @@ import javafx.geometry.Pos;
 import javafx.scene.Group;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ContextMenu;
+import javafx.scene.control.CustomMenuItem;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
+import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.SelectionMode;
 import javafx.scene.control.ComboBox;
@@ -122,12 +129,24 @@ public final class AnnotationListView {
     private final FilteredList<Row> filtered;
     /** 作成者絞り込みのコンボボックス（赤入れ一覧・改修）。 */
     private final ComboBox<String> authorCombo = new ComboBox<>();
-    /** 作成者絞り込みのコンボボックスと「表示リンク」アイコンを並べる行（改修）。 */
+    /** 作成者／色の絞り込みコンボボックスと「表示リンク」アイコンを並べる行（改修）。 */
     private final HBox authorFilterRow = new HBox(4);
     /** 作成者絞り込みがONか（改修）。 */
     private final BooleanProperty authorSearchOn = new SimpleBooleanProperty(false);
     /** コンボボックスの項目を再構築中か（選択変更でフィルタを二重適用しない）。 */
     private boolean updatingAuthorChoices;
+    /** 色で検索のコンボボックス（チェック可能な複数選択メニュー・改修）。 */
+    private final MenuButton colorCombo = new MenuButton("色で検索");
+    /** 色で検索がONか（改修）。 */
+    private final BooleanProperty colorSearchOn = new SimpleBooleanProperty(false);
+    /** 選択中の色（#RRGGBB キー・改修）。 */
+    private final Set<String> selectedColorKeys = new LinkedHashSet<>();
+    /** 色コンボボックスの項目を再構築中か（チェック変更でフィルタを二重適用しない）。 */
+    private boolean updatingColorChoices;
+    /** ヘッダの作成者検索トグル（色で検索との排他制御用・改修）。 */
+    private ToggleButton authorSearchToggle;
+    /** ヘッダの色で検索トグル（作成者検索との排他制御用・改修）。 */
+    private ToggleButton colorSearchToggle;
     /** 「すべての作成者」を表す項目。 */
     private static final String ALL_EDITORS = "（すべて）";
     /** 作業一覧として表示するか（右クリックの「取り消し」を出す・改修）。 */
@@ -238,14 +257,17 @@ public final class AnnotationListView {
         Node headerArea;
         if (tabbedMode) {
             // 改修: 「×」閉じボタンはタイトル（赤入れ一覧）と同じ行の右端へ置き、
-            // 「作成者で絞り込み」「ポップアップノートを表示」のアイコンはその左に並べる。
-            // その下の行にはタブを置く。
-            // （ポップアップノート表示・作成者検索は表示中のタブに作用する）
+            // 「色で検索」「作成者で絞り込み」「ポップアップノートを表示」のアイコンは
+            // その左に並べる。その下の行にはタブを置く。
+            // （ポップアップノート表示・各検索は表示中のタブに作用する）
             VBox area = new VBox(2);
             HBox titleRow = PanelHeader.titleRow(titleLabel, onClose);
             int closeIndex = titleRow.getChildren().size() - 1;
-            titleRow.getChildren().add(closeIndex, buildAuthorSearchToggle());
-            titleRow.getChildren().add(closeIndex + 1, buildCommentToggle());
+            colorSearchToggle = buildColorSearchToggle();
+            authorSearchToggle = buildAuthorSearchToggle();
+            titleRow.getChildren().add(closeIndex, colorSearchToggle);
+            titleRow.getChildren().add(closeIndex + 1, authorSearchToggle);
+            titleRow.getChildren().add(closeIndex + 2, buildCommentToggle());
             area.getChildren().add(titleRow);
             HBox controls = new HBox(4);
             controls.setAlignment(Pos.CENTER_LEFT);
@@ -266,12 +288,20 @@ public final class AnnotationListView {
         HBox.setHgrow(authorCombo, Priority.ALWAYS);
         authorCombo.getEditor().textProperty().addListener((o, ov, nv) -> {
             if (!updatingAuthorChoices) {
-                applyAuthorFilter();
+                applyFilters();
             }
         });
-        // 改修: 表示リンクのアイコンは、作成者で絞り込むコンボボックスの右に置く
+        // 改修: 色で検索のコンボボックス（作成者検索とは排他的に表示する）
+        colorCombo.getStyleClass().add("annotation-color-combo");
+        colorCombo.setMaxWidth(Double.MAX_VALUE);
+        colorCombo.setTooltip(new Tooltip("色で検索（複数選択できます）"));
+        colorCombo.setVisible(false);
+        colorCombo.setManaged(false);
+        HBox.setHgrow(colorCombo, Priority.ALWAYS);
+        // 改修: 表示リンクのアイコンは、作成者／色のコンボボックスの右に置く
         authorFilterRow.setAlignment(Pos.CENTER_LEFT);
-        authorFilterRow.getChildren().addAll(authorCombo, buildViewLinkToggle());
+        authorFilterRow.getChildren().addAll(authorCombo, colorCombo,
+                buildViewLinkToggle());
         authorFilterRow.setVisible(false);
         authorFilterRow.setManaged(false);
         root.getChildren().add(headerArea);
@@ -463,16 +493,43 @@ public final class AnnotationListView {
         toggle.setGraphic(icon);
         toggle.getStyleClass().add("panel-icon-button");
         toggle.setTooltip(new Tooltip("作成者で絞り込む"));
-        toggle.selectedProperty().addListener((o, ov, nv) -> setAuthorSearchActive(nv));
+        toggle.selectedProperty().addListener((o, ov, nv) -> {
+            // 色で検索とは排他的（片方をONにしたら他方はOFFにする・改修）
+            if (nv && colorSearchToggle != null) {
+                colorSearchToggle.setSelected(false);
+            }
+            setAuthorSearchActive(nv);
+        });
+        return toggle;
+    }
+
+    /** 色で検索のトグル（パレットアイコン・改修）。 */
+    private ToggleButton buildColorSearchToggle() {
+        // 三色の丸で「色」を表す（フォント依存の文字を使わない）
+        Group icon = new Group(
+                new Circle(4, 4, 3, Color.web("#e05252")),
+                new Circle(10, 4, 3, Color.web("#52b552")),
+                new Circle(7, 9, 3, Color.web("#5272e0")));
+        icon.setMouseTransparent(true);
+        ToggleButton toggle = new ToggleButton();
+        toggle.setGraphic(icon);
+        toggle.getStyleClass().add("panel-icon-button");
+        toggle.setFocusTraversable(false);
+        toggle.setTooltip(new Tooltip("色で検索"));
+        toggle.selectedProperty().addListener((o, ov, nv) -> {
+            // 作成者で絞り込みとは排他的（片方をONにしたら他方はOFFにする・改修）
+            if (nv && authorSearchToggle != null) {
+                authorSearchToggle.setSelected(false);
+            }
+            setColorSearchActive(nv);
+        });
         return toggle;
     }
 
     /** 作成者絞り込みのON/OFFを反映する（改修）。 */
     private void setAuthorSearchActive(boolean active) {
         authorSearchOn.set(active);
-        // 表示リンクのアイコンもコンボボックスと同じ行で表示/非表示にする（改修）
-        authorFilterRow.setVisible(active);
-        authorFilterRow.setManaged(active);
+        updateFilterRowVisibility();
         if (active) {
             refreshAuthorChoices();
             Platform.runLater(authorCombo::requestFocus);
@@ -484,8 +541,31 @@ public final class AnnotationListView {
             } finally {
                 updatingAuthorChoices = false;
             }
-            applyAuthorFilter();
+            applyFilters();
         }
+    }
+
+    /** 色で検索のON/OFFを反映する（改修）。 */
+    private void setColorSearchActive(boolean active) {
+        colorSearchOn.set(active);
+        updateFilterRowVisibility();
+        if (!active) {
+            // OFF時は色の選択を解除して絞り込みを解除する
+            selectedColorKeys.clear();
+        }
+        refreshColorChoices();
+        applyFilters();
+    }
+
+    /** 作成者／色のどちらかの検索がONのときだけ、コンボボックスの行を表示する。 */
+    private void updateFilterRowVisibility() {
+        boolean show = authorSearchOn.get() || colorSearchOn.get();
+        authorFilterRow.setVisible(show);
+        authorFilterRow.setManaged(show);
+        authorCombo.setVisible(authorSearchOn.get());
+        authorCombo.setManaged(authorSearchOn.get());
+        colorCombo.setVisible(colorSearchOn.get());
+        colorCombo.setManaged(colorSearchOn.get());
     }
 
     /**
@@ -511,7 +591,8 @@ public final class AnnotationListView {
         } finally {
             updatingAuthorChoices = false;
         }
-        applyAuthorFilter();
+        refreshColorChoices();
+        applyFilters();
     }
 
     /**
@@ -538,20 +619,44 @@ public final class AnnotationListView {
                 && !ALL_EDITORS.equals(query.strip());
     }
 
-    /** コンボボックスの入力・選択で表示中のタブを絞り込む（改修）。 */
-    private void applyAuthorFilter() {
-        boolean active = isAuthorFilterActive();
+    /** 色の絞り込みが実際に効いているか（改修）。 */
+    private boolean isColorFilterActive() {
+        return colorSearchOn.get() && !selectedColorKeys.isEmpty();
+    }
+
+    /** 作成者・色のどちらかの絞り込みが効いているか（表示リンク用・改修）。 */
+    private boolean isFilterActive() {
+        return isAuthorFilterActive() || isColorFilterActive();
+    }
+
+    /**
+     * コンボボックスの入力・選択と色の選択で表示中のタブを絞り込む（改修）。
+     */
+    private void applyFilters() {
+        boolean authorActive = isAuthorFilterActive();
+        boolean colorActive = isColorFilterActive();
         // 絞り込みで非表示になった行の選択解除を「一覧からの選択変更」として
         // PDF 側へ反映しない（PDF の選択はそのまま維持し、後段で表示行のみ同期する）
         syncing = true;
         try {
-            if (!active) {
+            if (!authorActive && !colorActive) {
                 filtered.setPredicate(entry -> true);
             } else {
-                String lower = authorCombo.getEditor().getText().strip()
-                        .toLowerCase(java.util.Locale.ROOT);
-                filtered.setPredicate(row -> MainViewModel.entryAuthor(row.annotation())
-                        .strip().toLowerCase(java.util.Locale.ROOT).contains(lower));
+                String lower = authorActive
+                        ? authorCombo.getEditor().getText().strip()
+                                .toLowerCase(java.util.Locale.ROOT)
+                        : null;
+                filtered.setPredicate(row -> {
+                    if (authorActive
+                            && !MainViewModel.entryAuthor(row.annotation()).strip()
+                                    .toLowerCase(java.util.Locale.ROOT).contains(lower)) {
+                        return false;
+                    }
+                    if (colorActive && !matchesColor(row)) {
+                        return false;
+                    }
+                    return true;
+                });
             }
         } finally {
             syncing = false;
@@ -560,15 +665,102 @@ public final class AnnotationListView {
         scheduleSyncSelection();
     }
 
+    /** 行のアノテーション（グループは全メンバー）に選択中の色が含まれるか（改修）。 */
+    private boolean matchesColor(Row row) {
+        for (PdfAnnotationObject member : row.members()) {
+            Color color = member.getColor();
+            if (color != null && selectedColorKeys.contains(toCssColor(color))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 表示中のタブのアノテーションから色を収集し、色で検索コンボボックスへ並べる（改修）。
+     * 選択中の色が候補から消えた場合は選択を解除する。
+     */
+    private void refreshColorChoices() {
+        // 見た目が同じ色（8bit RGB）は1項目にまとめる
+        Map<String, Color> available = new LinkedHashMap<>();
+        for (Row row : rows) {
+            for (PdfAnnotationObject member : row.members()) {
+                Color color = member.getColor();
+                if (color != null) {
+                    available.putIfAbsent(toCssColor(color), color);
+                }
+            }
+        }
+        List<String> keys = new ArrayList<>(available.keySet());
+        keys.sort(String::compareTo);
+        selectedColorKeys.retainAll(keys);
+        updatingColorChoices = true;
+        try {
+            colorCombo.getItems().clear();
+            if (keys.isEmpty()) {
+                MenuItem none = new MenuItem("（色なし）");
+                none.setDisable(true);
+                colorCombo.getItems().add(none);
+            } else {
+                for (String key : keys) {
+                    colorCombo.getItems().add(buildColorMenuItem(key, available.get(key)));
+                }
+            }
+        } finally {
+            updatingColorChoices = false;
+        }
+        updateColorComboText();
+    }
+
+    /** 色コンボボックスの1項目（色見本＋チェックボックス・複数選択可・改修）。 */
+    private CustomMenuItem buildColorMenuItem(String key, Color color) {
+        Region swatch = new Region();
+        swatch.setPrefSize(12, 12);
+        swatch.setMinSize(12, 12);
+        swatch.setStyle("-fx-background-color: " + key
+                + "; -fx-border-color: #888888;");
+        CheckBox check = new CheckBox(key);
+        check.setGraphic(swatch);
+        check.setSelected(selectedColorKeys.contains(key));
+        check.getStyleClass().add("annotation-color-check");
+        check.selectedProperty().addListener((o, ov, nv) -> {
+            if (updatingColorChoices) {
+                return;
+            }
+            if (nv) {
+                selectedColorKeys.add(key);
+            } else {
+                selectedColorKeys.remove(key);
+            }
+            updateColorComboText();
+            applyFilters();
+        });
+        // メニューを閉じずに複数の色を選べるようにする（改修）
+        CustomMenuItem item = new CustomMenuItem(check, false);
+        item.getStyleClass().add("annotation-color-menu-item");
+        return item;
+    }
+
+    /** 色コンボボックスの表示文字列を選択状態に合わせる（改修）。 */
+    private void updateColorComboText() {
+        if (selectedColorKeys.isEmpty()) {
+            colorCombo.setText("色で検索");
+        } else if (selectedColorKeys.size() == 1) {
+            colorCombo.setText(selectedColorKeys.iterator().next());
+        } else {
+            colorCombo.setText(selectedColorKeys.size() + "色を選択");
+        }
+    }
+
     /**
      * 「表示リンク」の状態を PDF ビューワへ反映する（改修）。
      *
-     * <p>ON かつ作成者で絞り込んでいる場合、PDF ビューワには表示中の行に
+     * <p>ON かつ作成者または色で絞り込んでいる場合、PDF ビューワには表示中の行に
      * 含まれるアノテーションだけを表示する。OFF・絞り込みなしのときは
      * すべて表示する。対象は表示中のタブのレイヤ（編集／参照／AI校正）。</p>
      */
     private void updateViewLinkVisibility() {
-        if (!tabbedMode || !vm.isRedlineViewLink() || !isAuthorFilterActive()) {
+        if (!tabbedMode || !vm.isRedlineViewLink() || !isFilterActive()) {
             vm.clearRedlineVisibleAnnotations();
             return;
         }
@@ -610,7 +802,7 @@ public final class AnnotationListView {
         toggle.selectedProperty().addListener((o, ov, nv) -> {
             vm.setRedlineViewLink(nv);
             // ON/OFF を即座に反映する（OFF のときは全表示へ戻る）
-            applyAuthorFilter();
+            applyFilters();
         });
         return toggle;
     }
@@ -834,6 +1026,14 @@ public final class AnnotationListView {
 
     public Node getNode() {
         return root;
+    }
+
+    /** JavaFX Color（透明度含む）を CSS の #RRGGBB 表記へ変換する。 */
+    private static String toCssColor(Color c) {
+        return String.format("#%02X%02X%02X",
+                (int) Math.round(c.getRed() * 255),
+                (int) Math.round(c.getGreen() * 255),
+                (int) Math.round(c.getBlue() * 255));
     }
 
     private final class EntryCell extends ListCell<Row> {
@@ -1064,12 +1264,5 @@ public final class AnnotationListView {
             Clipboard.getSystemClipboard().setContent(content);
         }
 
-        /** JavaFX Color（透明度含む）を CSS の #RRGGBB 表記へ変換する。 */
-        private static String toCssColor(Color c) {
-            return String.format("#%02X%02X%02X",
-                    (int) Math.round(c.getRed() * 255),
-                    (int) Math.round(c.getGreen() * 255),
-                    (int) Math.round(c.getBlue() * 255));
-        }
     }
 }

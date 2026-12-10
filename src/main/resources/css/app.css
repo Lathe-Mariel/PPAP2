@@ -441,6 +441,32 @@
     -fx-padding: 2 4 2 4;
 }
 
+/* 赤入れ一覧の「色で検索」コンボボックス（改修） */
+.annotation-color-combo {
+    -fx-background-color: #3c3f41;
+    -fx-border-color: #5c5f62;
+    -fx-border-radius: 3;
+    -fx-background-radius: 3;
+    -fx-padding: 0;
+}
+
+.annotation-color-combo > .label {
+    -fx-text-fill: #dddddd;
+    -fx-padding: 2 4 2 4;
+}
+
+.annotation-color-combo > .arrow-button {
+    -fx-background-color: transparent;
+}
+
+.annotation-color-combo .arrow {
+    -fx-background-color: #dddddd;
+}
+
+.annotation-color-menu-item {
+    -fx-padding: 2 6 2 6;
+}
+
 /* PDF側で選択した項目を一覧でも明確にハイライトする（改修）。
    一覧がフォーカスを持たない場合も同じ色で表示する。 */
 .annotation-list .list-cell:filled:selected,
