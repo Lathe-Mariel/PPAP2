@@ -110,6 +110,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     /** 特殊タブで選択中のヒットのハイライト色（非選択と区別する・改修）。 */
     private static final Color SPECIAL_SELECTED_HIT_COLOR = Color.web("#FF8C00");
 
+    /** 辞書検索ヒット矩形の高さの拡大率（枠を現在の1.2倍の高さにする・改修）。 */
+    private static final double DICTIONARY_HIT_HEIGHT_SCALE = 1.2;
+
     private final PdfViewerView owner;
     private final PageNode pageNode;
     private final PdfPage page;
@@ -198,6 +201,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private final ListChangeListener<SearchHit> superscriptHitsListener =
             c -> updateSearchOverlay();
     private final ListChangeListener<SearchHit> figureTableHitsListener =
+            c -> updateSearchOverlay();
+    /** 辞書タブで選択したNG単語の一致箇所（改修: NGワード辞書対応）。 */
+    private final ListChangeListener<SearchHit> dictionaryHitsListener =
             c -> updateSearchOverlay();
     /** 特殊タブの検索対象リストの選択変更（オーバーレイ色の変更・改修）。 */
     private final javafx.beans.value.ChangeListener<SearchHit> selectedSpecialHitListener =
@@ -349,6 +355,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         searchVm.getCourierHits().addListener(courierHitsListener);
         searchVm.getSuperscriptHits().addListener(superscriptHitsListener);
         searchVm.getFigureTableHits().addListener(figureTableHitsListener);
+        searchVm.getDictionaryOccurrences().addListener(dictionaryHitsListener);
         searchVm.selectedSpecialHitProperty().addListener(selectedSpecialHitListener);
         searchVm.specialHighlightEnlargedProperty().addListener(specialEnlargedListener);
         searchVm.courierColorProperty().addListener(specialColorListener);
@@ -406,6 +413,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         searchVm.getCourierHits().removeListener(courierHitsListener);
         searchVm.getSuperscriptHits().removeListener(superscriptHitsListener);
         searchVm.getFigureTableHits().removeListener(figureTableHitsListener);
+        searchVm.getDictionaryOccurrences().removeListener(dictionaryHitsListener);
         searchVm.selectedSpecialHitProperty().removeListener(selectedSpecialHitListener);
         searchVm.specialHighlightEnlargedProperty().removeListener(specialEnlargedListener);
         searchVm.courierColorProperty().removeListener(specialColorListener);
@@ -812,6 +820,21 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             for (Rectangle node : hitRects(hit)) {
                 node.getStyleClass().add(current
                         ? "search-current-rect" : "search-hit-rect");
+                searchOverlay.getChildren().add(node);
+            }
+        }
+        // 辞書タブで選択中のNG単語の一致箇所（改修: NGワード辞書対応）。
+        // 通常検索・リンタと区別できるよう緑色で描く。
+        for (SearchHit hit : searchVm.getDictionaryOccurrences()) {
+            if (hit.getPageIndex() != pageIndex) {
+                continue;
+            }
+            for (Rectangle node : hitRects(hit)) {
+                // 緑の枠を現在の高さの1.2倍にする（上下対称に広げる）
+                double extra = node.getHeight() * (DICTIONARY_HIT_HEIGHT_SCALE - 1);
+                node.setY(node.getY() - extra / 2);
+                node.setHeight(node.getHeight() + extra);
+                node.getStyleClass().add("dictionary-hit-rect");
                 searchOverlay.getChildren().add(node);
             }
         }

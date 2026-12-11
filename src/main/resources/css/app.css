@@ -962,6 +962,27 @@
     -fx-font-size: 0.923em;
 }
 
+/* 辞書タブのNG単語リスト（改修: NGワード辞書対応） */
+.dictionary-cell {
+    -fx-padding: 3 4 3 4;
+}
+
+.dictionary-ng-label {
+    -fx-text-fill: #000000;
+    -fx-font-size: 0.923em;
+}
+
+.dictionary-replacement-label {
+    -fx-text-fill: #1a6b2a;
+    -fx-font-size: 0.846em;
+}
+
+/* 選択中は青地に白文字（1行目・2行目とも） */
+.search-hit-list .list-cell:filled:selected .dictionary-ng-label,
+.search-hit-list .list-cell:filled:selected .dictionary-replacement-label {
+    -fx-text-fill: #ffffff;
+}
+
 /* ON/OFFチェックボックス（改修。白地の一覧に合わせる） */
 .linter-word-check {
     -fx-padding: 0 2 0 0;
@@ -990,6 +1011,13 @@
 .linter-hit-selected-rect {
     -fx-stroke: #ff8c00;
     -fx-stroke-width: 1.2;
+}
+
+/* 辞書タブで選択したNG単語のハイライト（改修: NGワード辞書対応） */
+.dictionary-hit-rect {
+    -fx-fill: rgba(60, 180, 90, 0.28);
+    -fx-stroke: rgba(30, 130, 60, 0.85);
+    -fx-stroke-width: 1;
 }
 
 /* 特殊タブの拡大表示ON時（改修） */

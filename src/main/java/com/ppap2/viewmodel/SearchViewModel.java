@@ -21,9 +21,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import com.ppap2.adapter.TextRectangleExtractor;
+import com.ppap2.model.DictionaryHit;
 import com.ppap2.model.LinterWord;
 import com.ppap2.model.PdfDocument;
 import com.ppap2.model.SearchHit;
+import com.ppap2.service.DictionaryService;
 import com.ppap2.service.LinterService;
 import com.ppap2.service.SearchService;
 import com.ppap2.service.SpecialLintService;
@@ -53,6 +55,7 @@ public final class SearchViewModel implements AutoCloseable {
     private final SearchService searchService;
     private final LinterService linterService;
     private final SpecialLintService specialLintService;
+    private final DictionaryService dictionaryService;
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "ppap2-search");
         t.setDaemon(true);
@@ -96,18 +99,29 @@ public final class SearchViewModel implements AutoCloseable {
     /** 特殊タブの検索対象リストで選択中のヒット（オーバーレイ色の変更用・改修）。 */
     private final ObjectProperty<SearchHit> selectedSpecialHit = new SimpleObjectProperty<>();
 
+    // ---- NGワード辞書（改修: 検索パネル「辞書」タブ） ----
+    private final ObservableList<DictionaryHit> dictionaryHits =
+            FXCollections.observableArrayList();
+    /** 辞書リストで選択中のNG単語の一致箇所（PDFビューワのハイライト用）。 */
+    private final ObservableList<SearchHit> dictionaryOccurrences =
+            FXCollections.observableArrayList();
+    /** 辞書検索の状態（ファイル数・NG単語数・エラー説明）。 */
+    private final StringProperty dictionaryStatus = new SimpleStringProperty("");
+
     /** 古い検索結果の反映を破棄するためのリクエスト識別子。 */
     private int searchToken;
     private int lintToken;
     private int courierToken;
     private int superscriptToken;
     private int figureTableToken;
+    private int dictionaryToken;
 
     public SearchViewModel(PdfViewerViewModel viewer, TextRectangleExtractor extractor) {
         this.viewer = viewer;
         this.searchService = new SearchService(extractor);
         this.linterService = new LinterService(extractor);
         this.specialLintService = new SpecialLintService(extractor);
+        this.dictionaryService = new DictionaryService(extractor);
         // 色変更を既存ヒットへ即時反映する（リスト・オーバーレイの再描画はView側）
         courierColor.addListener((o, ov, nv) -> applyColor(courierHits, nv));
         superscriptColor.addListener((o, ov, nv) -> applyColor(superscriptHits, nv));
@@ -483,6 +497,105 @@ public final class SearchViewModel implements AutoCloseable {
         }
     }
 
+    // ----------------------------------------------------------- dictionary
+
+    /** 辞書検索で検出したNG単語の一覧（初出順・NG単語1語につき1件）。 */
+    public ObservableList<DictionaryHit> getDictionaryHits() {
+        return dictionaryHits;
+    }
+
+    /** 辞書検索の状態表示（辞書ファイルが見つからない場合の説明を含む）。 */
+    public StringProperty dictionaryStatusProperty() {
+        return dictionaryStatus;
+    }
+
+    /** 辞書リストで選択中のNG単語の一致箇所（PDFビューワのハイライト用）。 */
+    public ObservableList<SearchHit> getDictionaryOccurrences() {
+        return dictionaryOccurrences;
+    }
+
+    /**
+     * 辞書リストで選択したNG単語の一致箇所をハイライトし、先頭の一致へ移動する。
+     */
+    public void selectDictionaryHit(DictionaryHit hit) {
+        if (hit == null || hit.occurrences().isEmpty()) {
+            clearDictionaryHighlight();
+            return;
+        }
+        dictionaryOccurrences.setAll(hit.occurrences());
+        focusHit(hit.occurrences().get(0));
+    }
+
+    /** 辞書NG単語のハイライトを消す。 */
+    public void clearDictionaryHighlight() {
+        dictionaryOccurrences.clear();
+    }
+
+    /**
+     * 辞書ファイルを読み直し、PDF全体からNG単語を検出する（改修）。
+     *
+     * <p>辞書は毎回読み直すため、テキストファイルを編集してから再検索すると
+     * 変更が反映される。検出したNG単語は一覧へ追加するだけで、置き換えは行わない。</p>
+     */
+    public void scanDictionary() {
+        clearDictionaryHighlight();
+        PdfDocument doc = viewer.getDocument();
+        if (doc == null) {
+            dictionaryToken++;
+            dictionaryHits.clear();
+            dictionaryStatus.set("PDFを開いてください");
+            return;
+        }
+        int token = ++dictionaryToken;
+        dictionaryStatus.set("辞書を検索中…");
+        executor.execute(() -> {
+            DictionaryScan scan = scanDictionaryBlocking(doc);
+            Platform.runLater(() -> {
+                if (token != dictionaryToken) {
+                    return;
+                }
+                dictionaryHits.setAll(scan.hits());
+                dictionaryStatus.set(scan.status());
+            });
+        });
+    }
+
+    /** バックグラウンドで辞書を読み込み、NG単語を検出する。 */
+    private DictionaryScan scanDictionaryBlocking(PdfDocument doc) {
+        DictionaryService.LoadResult loaded = dictionaryService.load();
+        if (!loaded.found()) {
+            return new DictionaryScan(List.of(),
+                    "dictionary フォルダが見つかりません");
+        }
+        if (loaded.entries().isEmpty()) {
+            return new DictionaryScan(List.of(),
+                    "辞書ファイルに有効な行がありません");
+        }
+        List<DictionaryHit> hits = dictionaryService.find(doc, loaded.entries());
+        int occurrences = hits.stream().mapToInt(DictionaryHit::count).sum();
+        String status;
+        if (hits.isEmpty()) {
+            status = "NG単語なし（辞書 " + loaded.entries().size() + " 語 / "
+                    + loaded.files().size() + " ファイル）";
+        } else {
+            status = "NG単語 " + hits.size() + " 語 / 出現 " + occurrences
+                    + " 箇所（辞書 " + loaded.entries().size() + " 語）";
+        }
+        return new DictionaryScan(hits, status);
+    }
+
+    /** 辞書検索の結果と状態表示。 */
+    private record DictionaryScan(List<DictionaryHit> hits, String status) {
+    }
+
+    /** 辞書検索の結果を消す（文書読込時等）。 */
+    public void clearDictionary() {
+        dictionaryToken++;
+        dictionaryHits.clear();
+        dictionaryOccurrences.clear();
+        dictionaryStatus.set("");
+    }
+
     /** 検索・リンタの状態を全て消す（文書読込時）。 */
     public void clearAll() {
         clearSearch();
@@ -491,6 +604,7 @@ public final class SearchViewModel implements AutoCloseable {
         clearSuperscriptLint();
         clearFigureTableLint();
         clearSelectedSpecialHit();
+        clearDictionary();
         focusedHit.set(null);
     }
 

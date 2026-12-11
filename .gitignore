@@ -9,3 +9,4 @@ target/
 .settings/
 /test/
 user_test/
+dictionary/

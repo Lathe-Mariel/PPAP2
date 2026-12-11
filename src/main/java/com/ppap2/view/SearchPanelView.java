@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
+import com.ppap2.model.DictionaryHit;
 import com.ppap2.model.LinterWord;
 import com.ppap2.model.SearchHit;
 import com.ppap2.viewmodel.MainViewModel;
@@ -93,6 +94,11 @@ public final class SearchPanelView {
     private boolean syncingResultSelection;
     /** 特殊リストを色変更に伴って再構築している間のフラグ（改修）。 */
     private boolean refreshingSpecialList;
+    /**
+     * 辞書タブで2行表示（置き換え単語を表示）しているNG単語（改修）。
+     * 同時に1件だけを展開し、同じ項目の再クリックで1行に戻す。
+     */
+    private DictionaryHit expandedDictionaryHit;
 
     public SearchPanelView(MainViewModel vm, Runnable onClose) {
         this.vm = vm;
@@ -291,6 +297,33 @@ public final class SearchPanelView {
         specialContent.setSpacing(6);
         VBox.setVgrow(specialList, Priority.ALWAYS);
 
+        // ------------------------------------------------------------ 辞書
+        // 改修: NGワード辞書の検出。置き換えはせず、NG単語と置き換え単語を提示する。
+        Button dictionarySearchButton = new Button("辞書検索");
+        dictionarySearchButton.getStyleClass().add("search-button");
+        dictionarySearchButton.setMaxWidth(Double.MAX_VALUE);
+        dictionarySearchButton.setOnAction(e -> search.scanDictionary());
+
+        Label dictionaryStatusLabel = new Label(
+                search.dictionaryStatusProperty().get());
+        dictionaryStatusLabel.getStyleClass().add("linter-count-label");
+        dictionaryStatusLabel.setWrapText(true);
+        search.dictionaryStatusProperty().addListener(
+                (o, ov, nv) -> dictionaryStatusLabel.setText(nv));
+
+        ListView<DictionaryHit> dictionaryList =
+                new ListView<>(search.getDictionaryHits());
+        dictionaryList.getStyleClass().addAll("search-hit-list", "dictionary-list");
+        dictionaryList.setCellFactory(v -> new DictionaryHitCell());
+        dictionaryList.setMinHeight(100);
+        dictionaryList.setPrefHeight(160);
+
+        Label dictionaryHeader = new Label("NG単語リスト");
+        dictionaryHeader.getStyleClass().add("panel-section-header");
+        VBox dictionaryContent = tabContent(dictionarySearchButton,
+                dictionaryStatusLabel, dictionaryHeader, dictionaryList);
+        VBox.setVgrow(dictionaryList, Priority.ALWAYS);
+
         // ---------------------------------------------------------- タブ
         TabPane tabs = new TabPane();
         tabs.getStyleClass().add("search-tabs");
@@ -298,10 +331,12 @@ public final class SearchPanelView {
         Tab searchTab = new Tab("検索", searchContent);
         Tab lintTab = new Tab("リンタ検索", lintContent);
         Tab specialTab = new Tab("特殊", specialContent);
+        Tab dictionaryTab = new Tab("辞書", dictionaryContent);
         searchTab.setClosable(false);
         lintTab.setClosable(false);
         specialTab.setClosable(false);
-        tabs.getTabs().addAll(searchTab, lintTab, specialTab);
+        dictionaryTab.setClosable(false);
+        tabs.getTabs().addAll(searchTab, lintTab, specialTab, dictionaryTab);
         VBox.setVgrow(tabs, Priority.ALWAYS);
         node.getChildren().add(tabs);
 
@@ -581,6 +616,60 @@ public final class SearchPanelView {
                     (int) Math.round(c.getRed() * 255),
                     (int) Math.round(c.getGreen() * 255),
                     (int) Math.round(c.getBlue() * 255));
+        }
+    }
+
+    /**
+     * 辞書タブのNG単語リストのセル（改修: NGワード辞書対応）。
+     *
+     * <p>通常はNG単語の1行。クリックすると2行目に置き換え単語を表示し、
+     * 同じ項目をもう一度クリックするか、別の項目をクリックすると1行に戻る。
+     * 2行表示は同時に1件だけである。</p>
+     */
+    private final class DictionaryHitCell extends ListCell<DictionaryHit> {
+
+        private final Label ngLabel = new Label();
+        private final Label replacementLabel = new Label();
+        private final VBox box = new VBox(2, ngLabel, replacementLabel);
+
+        DictionaryHitCell() {
+            getStyleClass().add("dictionary-cell");
+            ngLabel.getStyleClass().add("dictionary-ng-label");
+            replacementLabel.getStyleClass().add("dictionary-replacement-label");
+            ngLabel.setWrapText(true);
+            replacementLabel.setWrapText(true);
+            setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
+            setOnMouseClicked(e -> {
+                if (e.getButton() != javafx.scene.input.MouseButton.PRIMARY
+                        || getItem() == null) {
+                    return;
+                }
+                // 同じ項目なら1行へ、別の項目ならその項目を2行表示にする
+                boolean expand = !getItem().equals(expandedDictionaryHit);
+                expandedDictionaryHit = expand ? getItem() : null;
+                getListView().refresh();
+                if (expand) {
+                    // PDFビューワの該当単語をハイライトし、先頭の一致へ移動する
+                    search.selectDictionaryHit(getItem());
+                } else {
+                    search.clearDictionaryHighlight();
+                }
+            });
+        }
+
+        @Override
+        protected void updateItem(DictionaryHit item, boolean empty) {
+            super.updateItem(item, empty);
+            if (empty || item == null) {
+                setGraphic(null);
+                return;
+            }
+            ngLabel.setText(item.ngWord());
+            boolean expanded = item.equals(expandedDictionaryHit);
+            replacementLabel.setText(expanded ? item.replacement() : "");
+            replacementLabel.setVisible(expanded);
+            replacementLabel.setManaged(expanded);
+            setGraphic(box);
         }
     }
 
