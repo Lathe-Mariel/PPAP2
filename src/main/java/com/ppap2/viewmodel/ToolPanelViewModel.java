@@ -69,6 +69,9 @@ public final class ToolPanelViewModel {
     /** 見開き表示で1ページ目を左側に配置するか（改修）。 */
     private final BooleanProperty firstPageOnLeft =
             new SimpleBooleanProperty(AppPreferences.loadFirstPageOnLeft());
+    /** Link annotation を非表示にするか（設定ダイアログで変更・永続化・改修）。 */
+    private final BooleanProperty hideLinkAnnotations =
+            new SimpleBooleanProperty(AppPreferences.loadHideLinkAnnotations());
     /** テキストメモの既定フォントサイズ（pt）。 */
     public static final float DEFAULT_MEMO_FONT_SIZE = 12f;
     /** テキストメモの既定行間（行の高さ＝フォントサイズ×倍率）。 */
@@ -249,6 +252,19 @@ public final class ToolPanelViewModel {
 
     public void setFirstPageOnLeft(boolean onLeft) {
         firstPageOnLeft.set(onLeft);
+    }
+
+    /** Link annotation を非表示にするか（改修）。 */
+    public BooleanProperty hideLinkAnnotationsProperty() {
+        return hideLinkAnnotations;
+    }
+
+    public boolean isHideLinkAnnotations() {
+        return hideLinkAnnotations.get();
+    }
+
+    public void setHideLinkAnnotations(boolean hide) {
+        hideLinkAnnotations.set(hide);
     }
 
     public ObjectProperty<String> memoFontFamilyProperty() {

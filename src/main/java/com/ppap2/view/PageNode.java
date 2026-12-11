@@ -131,6 +131,16 @@ public final class PageNode extends Pane {
         return annotationOverlay;
     }
 
+    /**
+     * annotation オーバーレイのページ範囲クリップを切り替える（改修: ページ間ドラッグ）。
+     *
+     * <p>ドラッグ中はページ外へはみ出して描画できるようクリップを外し、
+     * ドラッグ終了時に元へ戻す。</p>
+     */
+    public void setAnnotationClipEnabled(boolean enabled) {
+        annotationOverlay.setClip(enabled ? annotationClip : null);
+    }
+
     /** 参照オーバレイの層（読み込んだ別PDFの annotation・改修）。 */
     public Group getReferenceOverlay() {
         return referenceOverlay;

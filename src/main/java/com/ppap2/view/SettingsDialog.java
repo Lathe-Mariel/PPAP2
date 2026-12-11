@@ -55,7 +55,8 @@ import javafx.util.StringConverter;
  * <p>タブ構成で、「表示」タブに文字サイズ・起動時の既定ズーム倍率・
  * 参照オーバレイのウィンドウ色・スプラッシュ表示設定・
  * ページフローティングパネルの常時表示設定・コンテキストメニューの
- * プロパティ表示設定・見開き表示の開始ページ位置設定を、「その他」タブに
+ * プロパティ表示設定・見開き表示の開始ページ位置設定・Link annotation の
+ * 非表示設定を、「その他」タブに
  * 作成者名と青色テキストボックス判定の色相範囲（色相1・色相2のスライダー）を、
  * 「AI」タブに AI校正で使う AI エージェントの選択・起動コード設定と、
  * AI校正のプロンプトへ追加する指示の入力欄を持つ。
@@ -71,6 +72,8 @@ final class SettingsDialog extends Dialog<ButtonType> {
     private final CheckBox propertiesCheck;
     /** 見開き表示で1ページ目を左側に配置する設定（改修）。 */
     private final CheckBox firstPageOnLeftCheck;
+    /** Link annotation を非表示にする設定（改修）。 */
+    private final CheckBox hideLinkCheck;
     /** アプリ全体の文字サイズ（改修）。 */
     private final ComboBox<String> fontSizeCombo;
     /** 起動時の既定ズーム倍率（%・改修）。 */
@@ -185,6 +188,10 @@ final class SettingsDialog extends Dialog<ButtonType> {
         firstPageOnLeftCheck = new CheckBox("1ページ目を左側に配置する（見開き表示）");
         firstPageOnLeftCheck.setSelected(tools.isFirstPageOnLeft());
 
+        // 改修: Link annotation（リンクが張られた文字列）のハイライトを非表示にする
+        hideLinkCheck = new CheckBox("Linkをハイライトしない");
+        hideLinkCheck.setSelected(tools.isHideLinkAnnotations());
+
         // AI校正で使う AI エージェント（改修）
         aiAgentCombo = new ComboBox<>();
         aiAgentCombo.setPrefWidth(240);
@@ -253,7 +260,8 @@ final class SettingsDialog extends Dialog<ButtonType> {
         displayTab.setClosable(false);
         VBox displayBox = new VBox(10, fontSizeRow, defaultZoomRow,
                 referenceOverlayColorRow, splashCheck,
-                floatingPanelCheck, propertiesCheck, firstPageOnLeftCheck);
+                floatingPanelCheck, propertiesCheck, firstPageOnLeftCheck,
+                hideLinkCheck);
         displayBox.getStyleClass().add("settings-box");
         displayTab.setContent(displayBox);
         // 「その他」タブ: 表示以外の設定（作成者名など）
@@ -302,6 +310,9 @@ final class SettingsDialog extends Dialog<ButtonType> {
             // 改修: 見開き表示の開始ページ位置
             tools.setFirstPageOnLeft(firstPageOnLeftCheck.isSelected());
             AppPreferences.saveFirstPageOnLeft(firstPageOnLeftCheck.isSelected());
+            // 改修: Link annotation のハイライト非表示
+            tools.setHideLinkAnnotations(hideLinkCheck.isSelected());
+            AppPreferences.saveHideLinkAnnotations(hideLinkCheck.isSelected());
             // 改修: AI校正で使う AI エージェント
             AppPreferences.saveAiAgents(aiAgents);
             AppPreferences.saveSelectedAiAgentName(aiAgentCombo.getValue());

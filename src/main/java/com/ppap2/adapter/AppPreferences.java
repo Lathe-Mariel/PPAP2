@@ -65,6 +65,8 @@ public final class AppPreferences {
     private static final String KEY_UI_FONT_SIZE = "ui.fontSize";
     /** 見開き表示で1ページ目（開始ページ）を左側に配置するか（改修）。 */
     private static final String KEY_FIRST_PAGE_ON_LEFT = "view.firstPageOnLeft";
+    /** Link annotation を非表示にするか（改修）。 */
+    private static final String KEY_HIDE_LINK_ANNOTATIONS = "view.hideLinkAnnotations";
     /** アプリケーション起動時（PDFを開いたとき）の既定ズーム倍率（改修）。 */
     private static final String KEY_DEFAULT_ZOOM = "view.defaultZoom";
     /** 参照オーバレイの透過ウィンドウの背景色（改修）。 */
@@ -537,6 +539,18 @@ public final class AppPreferences {
     /** 見開き表示で1ページ目を左側に配置するかを永続化する（改修）。 */
     public static void saveFirstPageOnLeft(boolean firstPageOnLeft) {
         PREFS.putBoolean(KEY_FIRST_PAGE_ON_LEFT, firstPageOnLeft);
+    }
+
+    // ------------------------------------------------ Link annotation の表示
+
+    /** Link annotation を非表示にするか（既定 false = 表示・改修）。 */
+    public static boolean loadHideLinkAnnotations() {
+        return PREFS.getBoolean(KEY_HIDE_LINK_ANNOTATIONS, false);
+    }
+
+    /** Link annotation を非表示にするかを永続化する（改修）。 */
+    public static void saveHideLinkAnnotations(boolean hide) {
+        PREFS.putBoolean(KEY_HIDE_LINK_ANNOTATIONS, hide);
     }
 
     // ------------------------------------------------ 起動時の既定ズーム倍率

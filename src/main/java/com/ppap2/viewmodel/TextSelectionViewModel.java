@@ -17,14 +17,17 @@
 package com.ppap2.viewmodel;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 
 import com.ppap2.adapter.TextRectangleExtractor;
 import com.ppap2.adapter.TextRectangleExtractor.Glyph;
 import com.ppap2.model.PdfPage;
 import com.ppap2.model.PdfSelection;
 import com.ppap2.model.TextMemoAnnotation;
-import com.ppap2.service.HeaderFooterFilter;
+import com.ppap2.service.BodyTextFilter;
 import com.ppap2.service.MarkerHighlightService;
 import com.ppap2.service.PageCoordinateMapper;
 import com.ppap2.service.TextLineLayout;
@@ -49,11 +52,11 @@ public final class TextSelectionViewModel {
     private final ObjectProperty<PdfSelection> selection = new SimpleObjectProperty<>();
     /** Shift選択の基準点（表示空間）。 */
     private Point2D anchor;
-    /** ヘッダー・フッター除外済み文字列のキャッシュ（ページ・抽出結果・高さ単位）。 */
+    /** ヘッダー・フッター等を除いた本文文字列のキャッシュ（ページ・抽出結果単位）。 */
     private PdfPage cachedPage;
     private List<Glyph> cachedGlyphs;
-    private double cachedHeight;
     private List<Glyph> cachedBodyGlyphs;
+    private Set<Glyph> cachedBodySet = Collections.emptySet();
 
     public TextSelectionViewModel(TextRectangleExtractor extractor) {
         this.extractor = extractor;
@@ -103,14 +106,16 @@ public final class TextSelectionViewModel {
             selection.set(new PdfSelection(page.getPageIndex(), "", List.of()));
             return;
         }
+        Glyph target = glyphs.get(index);
+        List<Glyph> source = selectionSource(page, target);
         // 単語は同じ視覚行（同一段）の中だけで前後に広げる（改修: 2段組対応）。
         // 段をまたいだり、行をまたいでページ全体を1語として扱ったりしない。
-        List<Glyph> line = lineGlyphs(glyphs, glyphs.get(index));
+        List<Glyph> line = lineGlyphs(source, target);
         if (line == null) {
             selection.set(new PdfSelection(page.getPageIndex(), "", List.of()));
             return;
         }
-        int inLine = indexOfSame(line, glyphs.get(index));
+        int inLine = indexOfSame(line, target);
         if (inLine < 0) {
             selection.set(new PdfSelection(page.getPageIndex(), "", List.of()));
             return;
@@ -136,8 +141,10 @@ public final class TextSelectionViewModel {
             selection.set(new PdfSelection(page.getPageIndex(), "", List.of()));
             return;
         }
+        Glyph target = glyphs.get(index);
+        List<Glyph> source = selectionSource(page, target);
         // 2段組では段ごとの行になる（改修: ページ幅いっぱいの1行にしない）
-        List<Glyph> line = lineGlyphs(glyphs, glyphs.get(index));
+        List<Glyph> line = lineGlyphs(source, target);
         if (line == null) {
             selection.set(new PdfSelection(page.getPageIndex(), "", List.of()));
             return;
@@ -164,23 +171,51 @@ public final class TextSelectionViewModel {
      * 同じ判定）。行間や余白近くでも文字を掴める。
      */
     private void applyRange(PdfPage page, Point2D from, Point2D to) {
-        // 本文のドラッグ選択ではノンブル・フッター・ヘッダーを無視する（改修）
-        List<Glyph> glyphs = bodyGlyphs(page);
-        setSelected(page, MarkerHighlightService.selectGlyphs(glyphs, from, to));
+        List<Glyph> all = extractor.getGlyphs(page);
+        List<Glyph> allSelected = MarkerHighlightService.selectGlyphs(all, from, to);
+        Set<Glyph> body = bodyGlyphSet(page);
+        // 選択範囲に本文が含まれる場合は、本文だけを選択対象にする（改修）。
+        // 本文が含まれない（図・キャプションだけをなぞった等）場合は通常どおり選ぶ。
+        if (body.isEmpty() || allSelected.stream().noneMatch(body::contains)) {
+            setSelected(page, allSelected);
+            return;
+        }
+        List<Glyph> bodySelected = new ArrayList<>(allSelected.size());
+        for (Glyph glyph : allSelected) {
+            if (body.contains(glyph)) {
+                bodySelected.add(glyph);
+            }
+        }
+        setSelected(page, bodySelected);
     }
 
-    /** 表示用の文字矩形（ヘッダー・フッターを除外）。抽出結果が変わるまでキャッシュする。 */
+    /** ダブルクリック・トリプルクリックの対象文字列（本文なら本文だけ）。 */
+    private List<Glyph> selectionSource(PdfPage page, Glyph target) {
+        return isBodyGlyph(page, target) ? bodyGlyphs(page) : extractor.getGlyphs(page);
+    }
+
+    /** 本文と判定された文字だけ（本文以外を含まない）。 */
     private List<Glyph> bodyGlyphs(PdfPage page) {
         List<Glyph> glyphs = extractor.getGlyphs(page);
-        double height = page.getDisplayHeight();
-        if (page == cachedPage && glyphs == cachedGlyphs && height == cachedHeight) {
+        if (page == cachedPage && glyphs == cachedGlyphs) {
             return cachedBodyGlyphs;
         }
         cachedPage = page;
         cachedGlyphs = glyphs;
-        cachedHeight = height;
-        cachedBodyGlyphs = HeaderFooterFilter.bodyGlyphs(glyphs, height);
+        cachedBodyGlyphs = BodyTextFilter.bodyGlyphs(glyphs);
+        Set<Glyph> body = Collections.newSetFromMap(new IdentityHashMap<>());
+        body.addAll(cachedBodyGlyphs);
+        cachedBodySet = body;
         return cachedBodyGlyphs;
+    }
+
+    private Set<Glyph> bodyGlyphSet(PdfPage page) {
+        bodyGlyphs(page);
+        return cachedBodySet;
+    }
+
+    private boolean isBodyGlyph(PdfPage page, Glyph glyph) {
+        return bodyGlyphSet(page).contains(glyph);
     }
 
     private void setSelected(PdfPage page, List<Glyph> selected) {

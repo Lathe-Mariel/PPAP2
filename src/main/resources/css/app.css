@@ -317,7 +317,7 @@
     -fx-text-fill: #9e9e9e;
 }
 
-/* 改修: インラインエディタは窓枠を表示せず透過。入力範囲は鎖線枠で示す */
+/* 改修: インラインエディタは窓枠を表示せず、描画状態に重ねて透過表示する */
 .memo-editor {
     -fx-background-color: transparent;
     -fx-background-insets: 0;
@@ -327,12 +327,21 @@
     -fx-faint-focus-color: transparent;
 }
 
-/* 編集中の入力用バウンディングボックスを囲う鎖線 */
-.memo-edit-frame {
-    -fx-fill: transparent;
-    -fx-stroke: #4a90d9;
-    -fx-stroke-width: 1;
-    -fx-stroke-dash-array: 5 4;
+/* 内部のスクロールペイン・余白も透過し、本文だけが見えるようにする */
+.memo-editor .scroll-pane,
+.memo-editor .scroll-pane .viewport,
+.memo-editor .content {
+    -fx-background-color: transparent;
+    -fx-padding: 0;
+}
+
+.memo-editor .scroll-bar:vertical,
+.memo-editor .scroll-bar:horizontal {
+    -fx-opacity: 0;
+    -fx-pref-width: 0;
+    -fx-pref-height: 0;
+    -fx-max-width: 0;
+    -fx-max-height: 0;
 }
 
 .create-preview {

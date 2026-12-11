@@ -55,4 +55,9 @@ public final class UnsupportedAnnotation extends PdfAnnotationObject {
                 .map(a -> "Popup".equals(a.getSubtype()))
                 .orElse(false);
     }
+
+    /** リンク annotation か（設定で非表示にできる・改修）。 */
+    public boolean isLink() {
+        return "Link".equalsIgnoreCase(subtype);
+    }
 }

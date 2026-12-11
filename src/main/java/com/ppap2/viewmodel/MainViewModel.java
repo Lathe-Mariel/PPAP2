@@ -383,6 +383,8 @@ public final class MainViewModel implements AutoCloseable, AnnotationViewModel.P
         refreshWorkItems();
         refreshRedlines();
         refreshBlueTextCount();
+        // ページ間移動の Undo/Redo 後も選択ページを正しく保つ（改修）
+        annotations.refreshSelectionPage();
     }
 
     /** 削除コマンド（CompositeCommand 内も含む）の対象を作業一覧へ記録する（改修）。 */

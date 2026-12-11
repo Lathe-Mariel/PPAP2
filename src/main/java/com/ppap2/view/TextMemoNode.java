@@ -54,14 +54,17 @@ import javafx.scene.text.Text;
  * テキストメモ（Subtype=FreeText）。本文をPDF上に常時表示する。
  * ダブルクリックでその場にエディタを開き、確定時に1 Undo（仕様24）。
  *
- * <p>改修: インライン編集は別ウィンドウのような枠を表示せず、入力用の
- * バウンディングボックスを鎖線で囲うだけにする。バウンディングボックスの
+ * <p>改修: インライン編集は別ウィンドウのような枠を表示せず、PDF上の描画状態
+ * （塗りつぶし・境界線・フォント・色）のまま入力できるようにする。編集中は
+ * 選択状態を示す矩形と入力カーソルだけを表示する。バウンディングボックスの
  * 4隅にハンドルを付け、ドラッグで拡縮できる（確定時に1 Undo）。</p>
  */
 public final class TextMemoNode extends AnnotationNode {
 
     /** 編集ボックス拡縮の最小サイズ（表示空間pt）。 */
     private static final double MIN_EDIT_SIZE = 20;
+    /** 点線の選択矩形とハンドルの間隔（表示空間pt・改修）。 */
+    private static final double HANDLE_GAP = 1;
 
     private final Text text = new Text();
     /** 塗りつぶし色の背景矩形（カラーなしのときは非表示・改修）。 */
@@ -88,14 +91,14 @@ public final class TextMemoNode extends AnnotationNode {
     /** 画像生成時の appearance stream。保存で再生成されたら古い画像を使わない。 */
     private COSStream appearanceStream;
     private TextArea editor;
-    /** 編集中の鎖線枠（入力用バウンディングボックス）。 */
-    private Rectangle editFrame;
     /** 編集中の拡縮ハンドル（4隅）。 */
     private final Map<ResizeHandle, Rectangle> editHandles = new EnumMap<>(ResizeHandle.class);
     /** 拡縮ドラッグ中のハンドル（null = ドラッグ中でない）。 */
     private ResizeHandle resizingHandle;
     /** 拡縮ドラッグ開始時のユーザー空間 bounds（Undo 用）。 */
     private Rectangle2D resizeOriginalUser;
+    /** 拡縮ハンドル押下位置と枠の角との差（表示空間・改修）。 */
+    private Point2D editResizeOffset = new Point2D(0, 0);
     /** 編集セッションの ViewModel（確定・拡縮の Undo 登録用）。 */
     private AnnotationViewModel editVm;
     /** テキストツールで新規作成した直後の編集か（ESC で空なら削除・改修）。 */
@@ -112,6 +115,13 @@ public final class TextMemoNode extends AnnotationNode {
     private final Map<ResizeHandle, Rectangle> resizeHandles = new EnumMap<>(ResizeHandle.class);
     /** 選択中か（ハンドルの表示切替用）。 */
     private boolean selected;
+    /**
+     * 編集開始時の選択矩形の基準（改修）。
+     * 編集で本文を隠すとコンテンツの外接矩形が変わるため、選択時の位置を保つ。
+     */
+    private Bounds frozenSelectionBounds;
+    /** この編集セッションで拡縮ハンドルに触れたか（改修: 自動調整の条件）。 */
+    private boolean handlesTouched;
 
     public TextMemoNode(TextMemoAnnotation model, PdfPage page) {
         super(model, page);
@@ -215,7 +225,8 @@ public final class TextMemoNode extends AnnotationNode {
             }
         });
         resizeHandles.put(position, handle);
-        content.getChildren().add(handle);
+        // 選択矩形（content）の外側へ配置するため、ノード直下に置く（改修）
+        getChildren().add(handle);
     }
 
     @Override
@@ -276,11 +287,20 @@ public final class TextMemoNode extends AnnotationNode {
         text.setFill(memo.getColor());
         text.setRotate(memo.getRotation());
 
-        double naturalW = text.getLayoutBounds().getWidth();
         double naturalH = text.getLayoutBounds().getHeight();
-        double cx = d.getMinX() + d.getWidth() / 2;
-        double cy = d.getMinY() + d.getHeight() / 2;
-        text.relocate(cx - naturalW / 2, cy - naturalH / 2);
+        if (Math.floorMod(memo.getRotation(), 360) == 0) {
+            // 改修: 回転なしは本文ブロックを枠の中心に置く。
+            double maxLine = maxExplicitLineWidth(memo.getText(), text.getFont());
+            double blockW = Math.min(d.getWidth(), maxLine);
+            double x = d.getMinX() + Math.max(0, (d.getWidth() - blockW) / 2);
+            double y = d.getMinY() + Math.max(0, (d.getHeight() - naturalH) / 2);
+            text.relocate(x, y);
+        } else {
+            double naturalW = text.getLayoutBounds().getWidth();
+            double cx = d.getMinX() + d.getWidth() / 2;
+            double cy = d.getMinY() + d.getHeight() / 2;
+            text.relocate(cx - naturalW / 2, cy - naturalH / 2);
+        }
 
         // 改修: appearance 画像があるときは、塗り・枠・本文の代わりに画像を表示する
         appearanceView.setVisible(showAppearance);
@@ -294,19 +314,10 @@ public final class TextMemoNode extends AnnotationNode {
         borderRect.setVisible(!showAppearance);
         text.setVisible(!showAppearance && !editing);
 
-        // リサイズハンドルをバウンディングボックスの4隅へ配置（中心を角に合わせる）
-        for (Map.Entry<ResizeHandle, Rectangle> entry : resizeHandles.entrySet()) {
-            ResizeHandle position = entry.getKey();
-            Rectangle handle = entry.getValue();
-            boolean left = position == ResizeHandle.TOP_LEFT
-                    || position == ResizeHandle.BOTTOM_LEFT;
-            boolean top = position == ResizeHandle.TOP_LEFT
-                    || position == ResizeHandle.TOP_RIGHT;
-            handle.setX((left ? d.getMinX() : d.getMaxX()) - HANDLE_SIZE / 2);
-            handle.setY((top ? d.getMinY() : d.getMaxY()) - HANDLE_SIZE / 2);
-        }
+        // リサイズハンドルを点線の選択矩形に重ならない外側へ配置する（改修）
+        layoutHandles(resizeHandles);
 
-        // 編集中はエディタ・鎖線枠・ハンドルも bounds に追従させる（拡縮のライブ反映）
+        // 編集中はエディタとハンドルも bounds に追従させる（拡縮のライブ反映）
         if (editor != null) {
             layoutEditingOverlay();
         }
@@ -317,6 +328,32 @@ public final class TextMemoNode extends AnnotationNode {
     protected void onSelectionChanged(boolean selected) {
         this.selected = selected;
         updateResizeHandlesVisibility();
+    }
+
+    /**
+     * テキストメモの選択矩形は、ハンドルを外側へ置く前と同じ広さに保つ（改修）。
+     * 以前はハンドル（8pt）の半分がコンテンツの外側にあったため、その分を加える。
+     */
+    @Override
+    protected double selectionMargin() {
+        return SELECTION_MARGIN + HANDLE_SIZE / 2;
+    }
+
+    /**
+     * 選択矩形・ハンドルの基準をオブジェクトの矩形（モデルの表示 bounds）にする（改修）。
+     *
+     * <p>塗り・境界線が無いテキストメモではコンテンツの外接矩形が本文だけになり、
+     * 枠全体より小さくなる。ハンドルを枠の四隅に置き、ドラッグで枠サイズを
+     * 正しく調整できるよう、常にモデルの表示矩形を基準にする。編集開始時の
+     * 位置は {@link #frozenSelectionBounds} で保つ。</p>
+     */
+    @Override
+    protected Bounds selectionBounds() {
+        if (editor != null && frozenSelectionBounds != null) {
+            return frozenSelectionBounds;
+        }
+        Rectangle2D d = displayBounds();
+        return new BoundingBox(d.getMinX(), d.getMinY(), d.getWidth(), d.getHeight());
     }
 
     /** リサイズハンドルは「選択中 かつ 編集中でない」ときだけ表示・操作可能にする。 */
@@ -336,6 +373,21 @@ public final class TextMemoNode extends AnnotationNode {
     /** その場編集を開始する（確定 = 1 Undo）。 */
     public void startEdit(AnnotationViewModel vm) {
         startEdit(vm, false);
+    }
+
+    /**
+     * 作成直後・Select ツールでの編集で共用するインライン入力エリア（改修）。
+     *
+     * <p>背景・枠を持たず、PDF上の描画状態（フォント・色・塗り・境界線）に
+     * 重ねて表示する。入力カーソルとテキスト選択だけが見える。</p>
+     */
+    private static TextArea createEditor(TextMemoAnnotation memo) {
+        TextArea area = new TextArea(memo.getText());
+        area.getStyleClass().add("memo-editor");
+        area.setWrapText(true);
+        area.setManaged(false);
+        area.setStyle("-fx-text-fill: " + colorWeb(memo.getColor()) + ";");
+        return area;
     }
 
     /**
@@ -370,25 +422,20 @@ public final class TextMemoNode extends AnnotationNode {
         editHost = pane;
         this.newDraft = newDraft;
         toolPanel = tools;
+        // 選択時に表示されている矩形・ハンドルの基準を保存する（改修）。
+        // この後に本文・appearance を隠しても、編集中はこの位置を使う。
+        frozenSelectionBounds = selectionBounds();
+        handlesTouched = false;
 
-        editor = new TextArea(memo.getText());
-        editor.getStyleClass().add("memo-editor");
-        editor.setWrapText(true);
-        editor.setManaged(false);
-        // 改修: 枠は鎖線で別途描くため、エディタ本体は透過にする
-        editor.setStyle("-fx-text-fill: " + colorWeb(memo.getColor()) + ";");
-
-        // 鎖線の入力用バウンディングボックス（イベントは拾わない）
-        editFrame = new Rectangle();
-        editFrame.getStyleClass().add("memo-edit-frame");
-        editFrame.setMouseTransparent(true);
-        content.getChildren().add(editFrame);
+        // 作成直後の入力と Select ツールでの編集で、同じ入力エリアを使う（改修）
+        editor = createEditor(memo);
 
         // 4隅に拡縮ハンドル
         for (ResizeHandle position : ResizeHandle.values()) {
             Rectangle handle = createEditHandle(position);
             editHandles.put(position, handle);
-            content.getChildren().add(handle);
+            // 選択矩形（content）の外側へ配置するため、ノード直下に置く（改修）
+            getChildren().add(handle);
         }
 
         // 改修: エディタはズーム等の変換を持つノード階層の外（シーンのルート直下）に置く。
@@ -428,6 +475,12 @@ public final class TextMemoNode extends AnnotationNode {
                 commitEdit(vm);
             }
         });
+        // 入力に合わせて本文を矩形の中心に保つ（改修）
+        editor.textProperty().addListener((o, ov, nv) -> {
+            if (editor != null) {
+                layoutEditingOverlay();
+            }
+        });
         // 改修: 未入力の新規ドラフト中に他のツールへ切り替えたら、生成した
         // テキストボックスを破棄する（入力済みなら確定して残す）。
         if (newDraft && tools != null) {
@@ -446,7 +499,7 @@ public final class TextMemoNode extends AnnotationNode {
         }
     }
 
-    /** 編集中のUI（エディタ・鎖線枠・ハンドル）を表示バウンディングボックスへ配置する。
+    /** 編集中のUI（エディタ・ハンドル）を表示バウンディングボックスへ配置する。
      * エディタはシーン直下のため、ノードの表示座標を localToScene でシーン座標へ
      * 変換し、フォントサイズも実効ズーム倍率で伸ばす。 */
     private void layoutEditingOverlay() {
@@ -468,23 +521,68 @@ public final class TextMemoNode extends AnnotationNode {
             editor.setFont(Font.font(displayFontFamily(memo.getFontFamily()),
                     Math.max(6, memo.getFontSize() * (float) zoom)));
             editor.setRotate(memo.getRotation());
-            editor.resizeRelocate(cx - w / 2, cy - h / 2, Math.max(60, w), Math.max(18, h));
+            // 描画状態と同じ不透明度で入力する（透過メモでも見た目を揃える・改修）
+            editor.setOpacity(memo.getOpacity());
+            double editorW = Math.max(60, w);
+            double editorH = Math.max(18, h);
+            editor.resizeRelocate(cx - w / 2, cy - h / 2, editorW, editorH);
+            centerEditorText(editorW, editorH);
         }
 
-        // 鎖線枠とハンドルはノード内（表示空間）に配置する
-        editFrame.setX(d.getMinX());
-        editFrame.setY(d.getMinY());
-        editFrame.setWidth(d.getWidth());
-        editFrame.setHeight(d.getHeight());
-        for (Map.Entry<ResizeHandle, Rectangle> entry : editHandles.entrySet()) {
+        // ハンドルはノード内（表示空間）に、点線矩形に重ならない外側へ配置する
+        layoutHandles(editHandles);
+    }
+
+    /**
+     * 編集中のエディタ内で本文ブロックを矩形の中心に置く（改修）。
+     *
+     * <p>TextArea の内容は左上基準のため、本文の実寸（折り返し後の高さと
+     * 最長行の幅）に合わせた余白を四方に取り、描画状態の中央揃えに合わせる。</p>
+     */
+    private void centerEditorText(double width, double height) {
+        if (editor == null) {
+            return;
+        }
+        String value = editor.getText() == null ? "" : editor.getText();
+        Font font = editor.getFont();
+        double maxLine = maxExplicitLineWidth(value, font);
+        double blockW = Math.max(8, Math.min(width, maxLine));
+        Text measure = new Text(value);
+        measure.setFont(font);
+        measure.setWrappingWidth(Math.max(8, blockW));
+        double blockH = measure.getLayoutBounds().getHeight();
+        double padX = Math.max(0, (width - blockW) / 2);
+        double padY = Math.max(0, (height - blockH) / 2);
+        // 左だけ余白を取る: 内容幅が本文幅より十分広くなり、余白による
+        // 意図しない折り返しを避けつつ、本文ブロックを左右中央に置ける（改修）
+        editor.setStyle("-fx-text-fill: " + colorWeb(getModel().getColor())
+                + "; -fx-padding: " + padY + " 0 " + padY + " " + padX + ";");
+    }
+
+    /**
+     * 4隅のハンドルを、点線の選択矩形（選択基準±{@link #selectionMargin()}）に
+     * 重ならない外側へ配置する（改修）。
+     */
+    private void layoutHandles(Map<ResizeHandle, Rectangle> handles) {
+        Bounds b = selectionBounds();
+        double minX = b.getMinX();
+        double minY = b.getMinY();
+        double maxX = b.getMaxX();
+        double maxY = b.getMaxY();
+        double margin = selectionMargin();
+        double outerLeft = minX - margin - HANDLE_GAP;
+        double outerTop = minY - margin - HANDLE_GAP;
+        double outerRight = maxX + margin + HANDLE_GAP;
+        double outerBottom = maxY + margin + HANDLE_GAP;
+        for (Map.Entry<ResizeHandle, Rectangle> entry : handles.entrySet()) {
             ResizeHandle position = entry.getKey();
             Rectangle handle = entry.getValue();
             boolean left = position == ResizeHandle.TOP_LEFT
                     || position == ResizeHandle.BOTTOM_LEFT;
             boolean top = position == ResizeHandle.TOP_LEFT
                     || position == ResizeHandle.TOP_RIGHT;
-            handle.setX((left ? d.getMinX() : d.getMaxX()) - HANDLE_SIZE / 2);
-            handle.setY((top ? d.getMinY() : d.getMaxY()) - HANDLE_SIZE / 2);
+            handle.setX(left ? outerLeft - HANDLE_SIZE : outerRight);
+            handle.setY(top ? outerTop - HANDLE_SIZE : outerBottom);
         }
     }
 
@@ -499,6 +597,20 @@ public final class TextMemoNode extends AnnotationNode {
             }
             resizingHandle = position;
             resizeOriginalUser = getModel().getBounds();
+            // ハンドルは枠の角より外側にあるため、押下位置と角との差を保持する（改修）
+            Point2D mouse = sceneToLocal(e.getSceneX(), e.getSceneY());
+            Rectangle2D d = displayBounds();
+            boolean left = position == ResizeHandle.TOP_LEFT
+                    || position == ResizeHandle.BOTTOM_LEFT;
+            boolean top = position == ResizeHandle.TOP_LEFT
+                    || position == ResizeHandle.TOP_RIGHT;
+            double cx = left ? d.getMinX() : d.getMaxX();
+            double cy = top ? d.getMinY() : d.getMaxY();
+            editResizeOffset = mouse.subtract(new Point2D(cx, cy));
+            // ハンドルを触ったら、確定時のサイズ自動調整は行わない（改修）
+            handlesTouched = true;
+            // 拡縮を始めたら、固定していた選択基準を解除して新しい枠に追従させる
+            frozenSelectionBounds = null;
             e.consume();
         });
         handle.addEventFilter(MouseEvent.MOUSE_DRAGGED, e -> {
@@ -513,6 +625,7 @@ public final class TextMemoNode extends AnnotationNode {
                 return;
             }
             resizingHandle = null;
+            editResizeOffset = new Point2D(0, 0);
             if (resizeOriginalUser != null) {
                 Rectangle2D original = resizeOriginalUser;
                 resizeOriginalUser = null;
@@ -530,8 +643,10 @@ public final class TextMemoNode extends AnnotationNode {
 
     /** 拡縮ドラッグ中: 対角（アンカー）を固定してバウンディングボックスをマウスへ追従させる。 */
     private void resizeEditingBox(MouseEvent e) {
-        // ノードの座標系は表示空間のため sceneToLocal でそのまま表示座標が得られる
-        Point2D mouse = sceneToLocal(e.getSceneX(), e.getSceneY());
+        // ノードの座標系は表示空間のため sceneToLocal でそのまま表示座標が得られる。
+        // ハンドルは角の外側にあるため、押下時のオフセットを除いて枠の角を追従させる。
+        Point2D mouse = sceneToLocal(e.getSceneX(), e.getSceneY())
+                .subtract(editResizeOffset);
         Rectangle2D d = displayBounds();
         boolean left = resizingHandle == ResizeHandle.TOP_LEFT
                 || resizingHandle == ResizeHandle.BOTTOM_LEFT;
@@ -600,11 +715,11 @@ public final class TextMemoNode extends AnnotationNode {
             return;
         }
         TextMemoAnnotation memo = getModel();
-        boolean textChanged = !Objects.equals(memo.getText(), newText);
-        // 改修: 本文が変わったら、枠（境界線）を本文に合うサイズへ自動調整する。
-        // 空文字は枠を維持する（新規作成を空のまま確定した場合など）。
-        Rectangle2D fitted = textChanged && !newText.isBlank()
-                ? autoFittedBounds(memo, newText) : null;
+        // 改修: 枠の自動調整は「テキストツールで新規作成し、かつ編集中に
+        // ハンドルを触っていない」場合だけ行う。既存メモの編集や、ハンドルで
+        // サイズを調整した場合は、ユーザーが決めた枠を維持する。
+        Rectangle2D fitted = fittedBoundsOnCommit(memo, newText, draft, handlesTouched,
+                maxWrapLength(memo));
         removeEditingOverlay();
         if (draft) {
             // 新規作成は本文を直接反映し、「追加」1 Undo としてまとめて登録する（改修）
@@ -616,47 +731,60 @@ public final class TextMemoNode extends AnnotationNode {
                 vm.commitNewTextMemo(page, memo);
             }
         } else if (vm != null) {
-            // 本文と自動調整後の枠を 1 Undo で登録する
+            // 本文と（自動調整した場合の）枠を 1 Undo で登録する
             vm.changeMemoText(memo, newText, fitted);
         }
     }
 
     /**
-     * 本文に合わせた枠サイズを計算する（改修）。
+     * 確定時に枠を本文へ自動調整するか（改修）。
      *
-     * <p>幅・高さの両方を本文に合わせる。折り返し幅（回転0/180度は枠の幅、
-     * 90/270度は枠の高さ）は「明示行の最長幅」に合わせて伸縮し、もう一方の寸法は
-     * その幅で折り返した行数に応じた長さにする。伸縮できる範囲はページ内に収まる
-     * 幅までで、それを超える本文は折り返して高さ（90/270度は幅）が伸びる。</p>
+     * <p>テキストツールで新規作成したオブジェクトで、かつ編集中に拡縮ハンドルを
+     * 触っていない場合だけ、本文の長さに合わせて枠を調整する。選択ツールでの
+     * ダブルクリック編集や、ハンドルでサイズを調整した場合は調整しない。</p>
+     *
+     * @param maxWrap 折り返し幅の上限（ページ内で取れる幅）
+     * @return 調整後の枠。調整しない場合は null
      */
-    private Rectangle2D autoFittedBounds(TextMemoAnnotation memo, String newText) {
-        return autoFittedBounds(memo, newText, maxWrapLength(memo));
+    static Rectangle2D fittedBoundsOnCommit(TextMemoAnnotation memo, String newText,
+            boolean newDraft, boolean handlesTouched, double maxWrap) {
+        if (!newDraft || handlesTouched) {
+            return null;
+        }
+        if (newText == null || newText.isBlank()
+                || Objects.equals(memo.getText(), newText)) {
+            return null;
+        }
+        return autoFittedBounds(memo, newText, maxWrap);
     }
 
     /** 回転に応じた「折り返し幅の寸法」がページ内で取れる最大値（改修）。 */
     private double maxWrapLength(TextMemoAnnotation memo) {
         Rectangle2D b = memo.getBounds();
         int rotation = Math.floorMod(memo.getRotation(), 360) / 90 * 90;
+        boolean sideways = rotation == 90 || rotation == 270;
         float left = page.getCropBoxX();
         float bottom = page.getCropBoxY();
         float right = left + page.getWidth();
         float top = bottom + page.getHeight();
-        double available = switch (rotation) {
-            // 0度: 左端を固定して右へ広げる
-            case 0 -> right - b.getMinX();
-            // 180度: 右端を固定して左へ広げる
-            case 180 -> b.getMaxX() - left;
-            // 90度: 上端を固定して下へ広げる
-            case 90 -> b.getMaxY() - bottom;
-            // 270度: 下端を固定して上へ広げる
-            case 270 -> top - b.getMinY();
-            default -> right - b.getMinX();
-        };
+        double cx = b.getMinX() + b.getWidth() / 2;
+        double cy = b.getMinY() + b.getHeight() / 2;
+        // 枠は本文を中心に保ったまま伸縮するため、中心から左右（上下）の
+        // 狭い方の2倍をページ内で取れる最大幅とする（改修）
+        double available = sideways
+                ? 2 * Math.min(cy - bottom, top - cy)
+                : 2 * Math.min(cx - left, right - cx);
         return Math.max(MIN_EDIT_SIZE, available);
     }
 
     /**
      * 本文に合わせた枠サイズを、折り返し幅の上限 {@code maxWrap} で計算する（改修）。
+     *
+     * <p>幅・高さの両方を本文に合わせる。折り返し幅（回転0/180度は枠の幅、
+     * 90/270度は枠の高さ）は「明示行の最長幅」に合わせて伸縮し、もう一方の寸法は
+     * その幅で折り返した行数に応じた長さにする。伸縮できる範囲はページ内に収まる
+     * 幅までで、それを超える本文は折り返して高さ（90/270度は幅）が伸びる。
+     * 枠の中心は変えず、本文が枠の中心に来るように伸縮する。</p>
      */
     static Rectangle2D autoFittedBounds(TextMemoAnnotation memo, String newText,
             double maxWrap) {
@@ -682,22 +810,13 @@ public final class TextMemoNode extends AnnotationNode {
         measure.setWrappingWidth(Math.max(8, wrap));
         double extent = Math.max(MIN_EDIT_SIZE, measure.getLayoutBounds().getHeight());
 
-        if (rotation == 90) {
-            // 幅（行の長さ）は右端、高さ（折り返し幅）は上端を固定
-            return new Rectangle2D(b.getMaxX() - extent, b.getMaxY() - wrap,
-                    extent, wrap);
-        }
-        if (rotation == 270) {
-            // 幅（行の長さ）は右端、高さ（折り返し幅）は下端を固定
-            return new Rectangle2D(b.getMaxX() - extent, b.getMinY(),
-                    extent, wrap);
-        }
-        if (rotation == 180) {
-            // 幅（折り返し幅）は右端、高さ（行の長さ）は下端を固定
-            return new Rectangle2D(b.getMaxX() - wrap, b.getMinY(), wrap, extent);
-        }
-        // 0度: 幅（折り返し幅）は左端、高さ（行の長さ）は上端を固定
-        return new Rectangle2D(b.getMinX(), b.getMaxY() - extent, wrap, extent);
+        double boxWidth = sideways ? extent : wrap;
+        double boxHeight = sideways ? wrap : extent;
+        // 本文を枠の中心に保ったまま伸縮する（中心固定）
+        double cx = b.getMinX() + b.getWidth() / 2;
+        double cy = b.getMinY() + b.getHeight() / 2;
+        return new Rectangle2D(cx - boxWidth / 2, cy - boxHeight / 2,
+                boxWidth, boxHeight);
     }
 
     /** 改行区切りの各行のうち最も広い幅を返す（改修）。 */
@@ -718,16 +837,16 @@ public final class TextMemoNode extends AnnotationNode {
         removeEditingOverlay();
     }
 
-    /** 編集用UI（エディタ・鎖線枠・ハンドル）を取り除く。 */
+    /** 編集用UI（エディタ・ハンドル）を取り除く。 */
     private void removeEditingOverlay() {
         TextArea done = editor;
-        Rectangle frame = editFrame;
         Pane host = editHost;
         editor = null;
-        editFrame = null;
         editHost = null;
         editVm = null;
         newDraft = false;
+        frozenSelectionBounds = null;
+        handlesTouched = false;
         if (toolWeakListener != null && toolPanel != null) {
             toolPanel.selectedToolProperty().removeListener(toolWeakListener);
         }
@@ -736,13 +855,11 @@ public final class TextMemoNode extends AnnotationNode {
         toolPanel = null;
         resizingHandle = null;
         resizeOriginalUser = null;
+        editResizeOffset = new Point2D(0, 0);
         if (done != null && host != null) {
             host.getChildren().remove(done);
         }
-        if (frame != null) {
-            content.getChildren().remove(frame);
-        }
-        content.getChildren().removeAll(editHandles.values());
+        getChildren().removeAll(editHandles.values());
         editHandles.clear();
         // モデル本文／appearance 画像の表示を戻し、選択用ハンドルも戻す
         updateView();

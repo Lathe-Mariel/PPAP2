@@ -488,6 +488,34 @@ public final class PdfViewerView {
         return state;
     }
 
+    /** シーン座標にある実体化済みページのスロット（ページ外は null・改修）。 */
+    PageLayoutEngine.Slot pageSlotAt(double sceneX, double sceneY) {
+        return engine.findSlotAt(sceneX, sceneY);
+    }
+
+    /** スロット内のシーン座標をページの表示空間（PDFポイント）へ変換する（改修）。 */
+    Point2D toPageDisplay(PageLayoutEngine.Slot slot, double sceneX, double sceneY) {
+        if (slot == null || slot.node == null) {
+            return null;
+        }
+        Point2D local = slot.node.sceneToLocal(sceneX, sceneY);
+        double zoom = state.getZoom();
+        if (local == null || zoom <= 0) {
+            return null;
+        }
+        return new Point2D(local.getX() / zoom, local.getY() / zoom);
+    }
+
+    /** ドラッグ中のページを最前面に描画する（改修）。 */
+    void bringPageToFront(int pageIndex) {
+        engine.bringToFront(pageIndex);
+    }
+
+    /** ページの描画順を元に戻す（改修）。 */
+    void resetPageOrder() {
+        engine.resetOrder();
+    }
+
     /** このビューアの Text Select 選択状態（仕様10）。 */
     TextSelectionViewModel getTextSelection() {
         return textSelection;

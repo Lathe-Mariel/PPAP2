@@ -193,6 +193,38 @@ final class PageLayoutEngine extends Region {
     }
 
     /**
+     * シーン座標にある実体化済みページのスロットを返す（改修: ページ間ドラッグ）。
+     * ページ外・未実体化の場合は null。
+     */
+    Slot findSlotAt(double sceneX, double sceneY) {
+        for (Slot slot : slots) {
+            if (!slot.isRealized()) {
+                continue;
+            }
+            Point2D local = slot.node.sceneToLocal(sceneX, sceneY);
+            if (local != null && local.getX() >= 0 && local.getY() >= 0
+                    && local.getX() <= slot.node.getWidth()
+                    && local.getY() <= slot.node.getHeight()) {
+                return slot;
+            }
+        }
+        return null;
+    }
+
+    /** ドラッグ中のページを最前面で描画する（ページ外へのはみ出し表示用・改修）。 */
+    void bringToFront(int pageIndex) {
+        Slot slot = findSlot(pageIndex);
+        if (slot != null) {
+            slot.toFront();
+        }
+    }
+
+    /** スロットの描画順をページ順へ戻す（改修）。 */
+    void resetOrder() {
+        getChildren().setAll(slots);
+    }
+
+    /**
      * シーン上の点に最も近いスロットを実レイアウト（視覚状態）基準で返す
      * （ズーム補正のアンカー用）。
      *

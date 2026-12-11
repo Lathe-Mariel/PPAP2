@@ -39,6 +39,7 @@ import com.ppap2.command.DeleteObjectCommand;
 import com.ppap2.command.ReorderObjectCommand;
 import com.ppap2.command.DuplicateObjectCommand;
 import com.ppap2.command.MoveObjectCommand;
+import com.ppap2.command.MoveObjectToPageCommand;
 import com.ppap2.command.PropertyChangeCommand;
 import com.ppap2.command.UndoManager;
 import com.ppap2.command.UndoableCommand;
@@ -149,6 +150,21 @@ public final class AnnotationViewModel {
 
     public ObjectProperty<PdfPage> selectionPageProperty() {
         return selectionPage;
+    }
+
+    /**
+     * 選択中オブジェクトが現在属するページに {@link #selectionPage} を合わせ直す（改修）。
+     * ページ間移動の Undo/Redo 後に、矢印キー移動の基準ページを正しく保つ。
+     */
+    public void refreshSelectionPage() {
+        if (selection.isEmpty()) {
+            selectionPage.set(null);
+            return;
+        }
+        PdfPage page = pageLookup.pageOf(selection.get(0));
+        if (page != null) {
+            selectionPage.set(page);
+        }
     }
 
     /**
@@ -478,6 +494,39 @@ public final class AnnotationViewModel {
             return;
         }
         undoManager.addExecuted(new MoveObjectCommand(targets, dx, dy));
+        notifyModified();
+    }
+
+    /**
+     * ドラッグ確定時に、別ページへ移動した結果を1 Undo として登録する（改修）。
+     *
+     * <p>呼び出し側で移動先ページの座標系へライブ移動済みであること。
+     * ページ所属の付け替えだけを行い、移動量 {@code dx}/{@code dy} は
+     * 移動元ページ上の元位置から最終位置までの通算値として履歴に残す。</p>
+     */
+    public void commitMoveToPage(List<PdfAnnotationObject> targets, PdfPage targetPage,
+            double dx, double dy) {
+        if (targets == null || targets.isEmpty() || targetPage == null) {
+            return;
+        }
+        Map<PdfAnnotationObject, PdfPage> sourcePages = new LinkedHashMap<>();
+        Map<PdfAnnotationObject, Integer> sourceIndexes = new LinkedHashMap<>();
+        for (PdfAnnotationObject target : targets) {
+            PdfPage source = pageLookup.pageOf(target);
+            if (source != null) {
+                sourcePages.put(target, source);
+                sourceIndexes.put(target, source.getAnnotations().indexOf(target));
+            }
+        }
+        if (sourcePages.isEmpty()) {
+            return;
+        }
+        MoveObjectToPageCommand command = new MoveObjectToPageCommand(
+                targets, sourcePages, sourceIndexes, targetPage, dx, dy);
+        command.applyPageChange();
+        // 選択は移動先ページの上に移ったので、矢印キー移動などの基準ページを更新する
+        selectionPage.set(targetPage);
+        undoManager.addExecuted(command);
         notifyModified();
     }
 

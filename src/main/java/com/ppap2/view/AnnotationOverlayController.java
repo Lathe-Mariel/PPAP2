@@ -45,6 +45,7 @@ import com.ppap2.model.PdfSelection;
 import com.ppap2.model.SearchHit;
 import com.ppap2.model.SquareAnnotation;
 import com.ppap2.model.TextMemoAnnotation;
+import com.ppap2.model.UnsupportedAnnotation;
 import com.ppap2.service.AnnotationHitTestService;
 import com.ppap2.service.InkStrokeSmoother;
 import com.ppap2.service.MarkerHighlightService;
@@ -216,6 +217,9 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             (o, ov, nv) -> updateSearchOverlay();
     private final javafx.beans.value.ChangeListener<SearchHit> currentHitListener =
             (o, ov, nv) -> updateSearchOverlay();
+    /** Link annotation の非表示設定の変更（改修）。 */
+    private final javafx.beans.value.ChangeListener<Boolean> hideLinkListener =
+            (o, ov, nv) -> rebuild();
 
     // --- Selectツールのドラッグ移動状態（グループ選択時は全メンバー） ---
     private List<PdfAnnotationObject> moveTargets = List.of();
@@ -223,6 +227,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private double totalUserDx;
     private double totalUserDy;
     private boolean dragMoved;
+    /** ドラッグ中にページ外への描画を許可しているか（改修: ページ間ドラッグ）。 */
+    private boolean moveVisualActive;
 
     // --- 作成ツールのドラッグ状態 ---
     private Point2D createStart;
@@ -294,6 +300,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     private Point2D lineOriginalEnd;
     /** 直線の端点ハンドルと実際の端点の表示座標オフセット（改修）。 */
     private Point2D lineResizeOffset = new Point2D(0, 0);
+    /** 矩形リサイズのハンドルと枠の角との表示座標オフセット（改修）。 */
+    private Point2D resizeGrabOffset = new Point2D(0, 0);
 
     /** リサイズで縮められる最小サイズ（表示空間pt）。 */
     private static final double MIN_RESIZE_SIZE = 8;
@@ -362,6 +370,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         searchVm.superscriptColorProperty().addListener(specialColorListener);
         searchVm.figureTableColorProperty().addListener(specialColorListener);
         searchVm.currentHitProperty().addListener(currentHitListener);
+        tools.hideLinkAnnotationsProperty().addListener(hideLinkListener);
 
         // 参照オーバレイ / AI校正レイヤの一覧・選択・表示状態（改修）
         MainViewModel mainVm = owner.getMainVm();
@@ -420,6 +429,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         searchVm.superscriptColorProperty().removeListener(specialColorListener);
         searchVm.figureTableColorProperty().removeListener(specialColorListener);
         searchVm.currentHitProperty().removeListener(currentHitListener);
+        tools.hideLinkAnnotationsProperty().removeListener(hideLinkListener);
         MainViewModel mainVm = owner.getMainVm();
         mainVm.getReferenceItems().removeListener(referenceItemsListener);
         mainVm.getAiItems().removeListener(aiItemsListener);
@@ -454,6 +464,12 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         nodes.clear();
         overlay.getChildren().clear();
         for (PdfAnnotationObject model : page.getAnnotations()) {
+            // 設定により Link annotation を非表示にする（改修）
+            if (tools.isHideLinkAnnotations()
+                    && model instanceof UnsupportedAnnotation unsupported
+                    && unsupported.isLink()) {
+                continue;
+            }
             AnnotationNode node = AnnotationNodeFactory.create(model, page);
             node.setInteractionHandler(this);
             node.setOnContextMenuRequested(e -> showContextMenu(model, node, e));
@@ -1166,6 +1182,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     // ---------------------------------------------------------- page mouse
 
     private void handlePagePressed(MouseEvent e) {
+        endMoveVisuals();
         // 右クリックの Ctrl 規則判定用に記録（ContextMenuEvent は修飾キーを持たない）
         lastMouseCtrlDown = e.isControlDown();
         cancelSelectHold();
@@ -1388,6 +1405,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         // 改修: バウンディングボックス内クリックで選択した annotation の
         // ページ起点ドラッグ移動（ノード起点の移動は dragged で扱う）
         if (!moveTargets.isEmpty()) {
+            beginMoveVisuals();
             Point2D now = toDisplay(e);
             Point2D nowUser = toUser(now);
             Point2D lastUser = toUser(lastDisplay);
@@ -1411,6 +1429,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
     }
 
     private void handlePageReleased(MouseEvent e) {
+        endMoveVisuals();
         // 改修: 長押しなら右クリック相当のメニューを表示し、通常の確定処理は行わない
         if (finishSelectHold()) {
             moveTargets = List.of();
@@ -1443,6 +1462,10 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         // （1 Undo として登録。ノード起点の移動は released で確定する）
         if (!moveTargets.isEmpty()) {
             List<PdfAnnotationObject> targets = moveTargets;
+            if (moveToPageUnderCursor(e, targets)) {
+                e.consume();
+                return;
+            }
             moveTargets = List.of();
             annotations.commitMove(targets, totalUserDx, totalUserDy);
             e.consume();
@@ -1837,6 +1860,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     @Override
     public void pressed(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
+        endMoveVisuals();
         cancelSelectHold();
         owner.hideCommentPopup();
         // 改修: テキストメモ入力中のクリック（入力範囲外）は、確定＋選択解除として
@@ -2048,6 +2072,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             return;
         }
         if (!moveTargets.isEmpty()) {
+            beginMoveVisuals();
             Point2D now = toDisplay(e);
             Point2D nowUser = toUser(now);
             Point2D lastUser = toUser(lastDisplay);
@@ -2066,6 +2091,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
 
     @Override
     public void released(PdfAnnotationObject model, AnnotationNode node, MouseEvent e) {
+        endMoveVisuals();
         // 改修: 長押しなら右クリック相当のメニューを表示し、通常の確定処理は行わない
         if (finishSelectHold()) {
             moveTargets = List.of();
@@ -2098,6 +2124,10 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
         if (moveTargets.contains(model)) {
             List<PdfAnnotationObject> targets = moveTargets;
+            if (moveToPageUnderCursor(e, targets)) {
+                e.consume();
+                return;
+            }
             moveTargets = List.of();
             annotations.commitMove(targets, totalUserDx, totalUserDy);
             if (!dragMoved && e.getButton() == MouseButton.PRIMARY
@@ -2159,6 +2189,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         }
         moveTargets = List.of();
         resizeHandle = handle;
+        resizeGrabOffset = new Point2D(0, 0);
         if (model instanceof HighlightAnnotation highlight) {
             // 改修: ハイライトは左右端ハンドルで長さ（横方向）のみ変更する
             resizingHighlight = highlight;
@@ -2200,8 +2231,23 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             resizeStartDisplay = PageCoordinateMapper.rectToDisplay(
                     model.getBounds(), page);
             resizeOriginalUser = model.getBounds();
+            // ハンドルは枠の角より外側に置かれるため、押下位置と角との差を保持し、
+            // ドラッグ開始時に枠が跳ばないようにする（改修）
+            resizeGrabOffset = handleCornerOffset(e, resizeStartDisplay, handle);
         }
         return true;
+    }
+
+    /** ハンドル押下位置と対応する枠の角（表示空間）との差。 */
+    private Point2D handleCornerOffset(MouseEvent e, Rectangle2D start,
+            ResizeHandle handle) {
+        boolean left = handle == ResizeHandle.TOP_LEFT
+                || handle == ResizeHandle.BOTTOM_LEFT;
+        boolean top = handle == ResizeHandle.TOP_LEFT
+                || handle == ResizeHandle.TOP_RIGHT;
+        double x = left ? start.getMinX() : start.getMaxX();
+        double y = top ? start.getMinY() : start.getMaxY();
+        return toDisplay(e).subtract(new Point2D(x, y));
     }
 
     /** リサイズのドラッグ中: 対角（アンカー）を固定して縦横比を保ち矩形を更新する。 */
@@ -2341,7 +2387,8 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         if (resizingShape == null || resizeStartDisplay == null) {
             return;
         }
-        Point2D mouse = toDisplay(e);
+        // ハンドル押下位置のオフセットを除き、枠の角がマウスに追従するようにする
+        Point2D mouse = toDisplay(e).subtract(resizeGrabOffset);
         Rectangle2D start = resizeStartDisplay;
         boolean left = resizeHandle == ResizeHandle.TOP_LEFT
                 || resizeHandle == ResizeHandle.BOTTOM_LEFT;
@@ -2373,6 +2420,7 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
         lineOriginalStart = null;
         lineOriginalEnd = null;
         lineResizeOffset = new Point2D(0, 0);
+        resizeGrabOffset = new Point2D(0, 0);
         if (shape instanceof LineAnnotation line) {
             if (originalStart != null && originalEnd != null) {
                 annotations.commitLineResize(line, originalStart, originalEnd);
@@ -2427,6 +2475,69 @@ final class AnnotationOverlayController implements AnnotationNode.InteractionHan
             }
         }
         return false;
+    }
+
+    /**
+     * ドラッグ中の annotation をページ外へはみ出して表示する（改修: ページ間ドラッグ）。
+     * ページのクリップを外し、隣接ページより前面に描画する。
+     */
+    private void beginMoveVisuals() {
+        if (moveVisualActive) {
+            return;
+        }
+        moveVisualActive = true;
+        pageNode.setAnnotationClipEnabled(false);
+        owner.bringPageToFront(page.getPageIndex());
+    }
+
+    /** ドラッグ中のページ外表示を終了して元に戻す（改修）。 */
+    private void endMoveVisuals() {
+        if (!moveVisualActive) {
+            return;
+        }
+        moveVisualActive = false;
+        pageNode.setAnnotationClipEnabled(true);
+        owner.resetPageOrder();
+    }
+
+    /**
+     * ドラッグ終了位置が別のページ上なら、選択中の annotation をそのページへ移動する
+     * （改修）。
+     *
+     * <p>移動先ページの座標系でカーソル位置を求め、ライブ移動後の位置を移動先の
+     * 座標系へ揃えてから、ページ所属の付け替えを1 Undo として登録する。</p>
+     *
+     * @return 別ページへ移動した場合 true（{@code moveTargets} はクリアされる）
+     */
+    private boolean moveToPageUnderCursor(MouseEvent e,
+            List<PdfAnnotationObject> targets) {
+        if (!dragMoved || targets.isEmpty()) {
+            return false;
+        }
+        PageLayoutEngine.Slot slot = owner.pageSlotAt(e.getSceneX(), e.getSceneY());
+        if (slot == null || slot.node == null) {
+            return false;
+        }
+        PdfPage targetPage = slot.node.getPage();
+        if (targetPage == null || targetPage == page) {
+            return false;
+        }
+        Point2D targetDisplay = owner.toPageDisplay(slot, e.getSceneX(), e.getSceneY());
+        if (targetDisplay == null) {
+            return false;
+        }
+        Point2D currentDisplay = toDisplay(e);
+        Point2D currentUser = PageCoordinateMapper.toUser(
+                currentDisplay.getX(), currentDisplay.getY(), page);
+        Point2D targetUser = PageCoordinateMapper.toUser(
+                targetDisplay.getX(), targetDisplay.getY(), targetPage);
+        double deltaX = targetUser.getX() - currentUser.getX();
+        double deltaY = targetUser.getY() - currentUser.getY();
+        moveTargets = List.of();
+        annotations.translateDirect(targets, deltaX, deltaY);
+        annotations.commitMoveToPage(targets, targetPage,
+                totalUserDx + deltaX, totalUserDy + deltaY);
+        return true;
     }
 
     /**

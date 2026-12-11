@@ -17,6 +17,7 @@
 package com.ppap2.viewmodel;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -175,6 +176,27 @@ class TextSelectionViewModelTest {
         vm.selectWordAt(page, below);
         assertEquals("quick", vm.getSelection().getText(),
                 "文字の直ぐ下のクリックも単語選択になる");
+    }
+
+    @Test
+    void dragFromTitleIntoBodySelectsOnlyBody() {
+        int title = indexOf("P", 0);   // タイトル "Page 1"
+        int body = indexOf("q", 0);    // 本文 "quick"
+        vm.beginDrag(page, center(glyphs.get(title)));
+        vm.dragTo(page, center(glyphs.get(body)));
+        PdfSelection sel = vm.getSelection();
+        assertFalse(sel.getText().contains("Page 1"),
+                "本文を含む選択ではタイトルを選択対象にしない: " + sel.getText());
+        assertTrue(sel.getText().contains("The q"),
+                "本文は選択される: " + sel.getText());
+    }
+
+    @Test
+    void tripleClickOnTitleStillSelectsTitle() {
+        int title = indexOf("P", 0);   // タイトル "Page 1"
+        vm.selectLineAt(page, center(glyphs.get(title)));
+        assertEquals("Page 1", vm.getSelection().getText().strip(),
+                "本文を含まないタイトルだけの選択は従来どおりできる");
     }
 
     @Test

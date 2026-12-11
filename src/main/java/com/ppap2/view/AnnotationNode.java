@@ -55,6 +55,16 @@ public abstract class AnnotationNode extends Group {
     /** リサイズハンドルの一辺の長さ（表示空間pt）。 */
     protected static final double HANDLE_SIZE = 8;
 
+    /** 選択矩形（点線）をコンテンツから外側へ広げる量（表示空間pt）。 */
+    protected static final double SELECTION_MARGIN = 3;
+
+    /**
+     * 選択矩形をコンテンツから外側へ広げる量。サブクラスで調整できる。
+     */
+    protected double selectionMargin() {
+        return SELECTION_MARGIN;
+    }
+
     /** ノード上のマウス操作をコントローラへ横流しする口。 */
     public interface InteractionHandler {
         void pressed(PdfAnnotationObject model, AnnotationNode node, MouseEvent e);
@@ -155,16 +165,26 @@ public abstract class AnnotationNode extends Group {
         if (!selectionRect.isVisible()) {
             return;
         }
+        Bounds b = selectionBounds();
+        double margin = selectionMargin();
+        selectionRect.setX(b.getMinX() - margin);
+        selectionRect.setY(b.getMinY() - margin);
+        selectionRect.setWidth(Math.max(4, b.getWidth() + margin * 2));
+        selectionRect.setHeight(Math.max(4, b.getHeight() + margin * 2));
+    }
+
+    /**
+     * 選択矩形・ハンドルの基準となる表示空間の矩形。
+     * 既定ではコンテンツの外接矩形。コンテンツが空ならモデルの表示矩形。
+     */
+    protected Bounds selectionBounds() {
         Bounds b = content.getLayoutBounds();
-        if (b.isEmpty()) {
-            Rectangle2D d = displayBounds();
-            b = new javafx.geometry.BoundingBox(d.getMinX(), d.getMinY(),
-                    d.getWidth(), d.getHeight());
+        if (!b.isEmpty()) {
+            return b;
         }
-        selectionRect.setX(b.getMinX() - 3);
-        selectionRect.setY(b.getMinY() - 3);
-        selectionRect.setWidth(Math.max(4, b.getWidth() + 6));
-        selectionRect.setHeight(Math.max(4, b.getHeight() + 6));
+        Rectangle2D d = displayBounds();
+        return new javafx.geometry.BoundingBox(d.getMinX(), d.getMinY(),
+                d.getWidth(), d.getHeight());
     }
 
     /** モデルの内容から子ノードを再構築・再配置する。 */
