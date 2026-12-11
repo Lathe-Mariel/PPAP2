@@ -36,7 +36,7 @@ javaコマンドにdist/ppap2-0.1.0.jarを渡すことでも起動できます�
 不定期でFatJARを生成し直します．β機能も入れますが，なるべくβであることを明示します．  
 
 > cd dist  
-> java -jar ppap2-0.1.0.jar  
+> java -jar ppap2-0.2.0-SNAPSHOT-windows-fat.jar  
 
 ## 既知のバグ
 PDFファイルを開くとき，たまにフォントなどがおかしくなります．再度開き直すと治ります．  
