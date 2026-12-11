@@ -39,7 +39,7 @@ javaコマンドにdist/ppap2-0.1.0.jarを渡すことでも起動できます�
 > java -jar ppap2-0.2.0-SNAPSHOT-windows-fat.jar  
 
 ## 既知のバグ
-PDFファイルを開くとき，たまにフォントなどがおかしくなります．再度開き直すと治ります．  
+  
 
 ## License
 Apache License 2.0
